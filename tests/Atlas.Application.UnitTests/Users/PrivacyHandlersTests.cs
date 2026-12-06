@@ -15,18 +15,37 @@ public class PrivacyHandlersTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly IInpiCredentialsRepository _inpi = Substitute.For<IInpiCredentialsRepository>();
     private readonly ISearchHistoryRepository _history = Substitute.For<ISearchHistoryRepository>();
+    private readonly IUserStatusCache _statusCache = Substitute.For<IUserStatusCache>();
 
     [Fact]
     public async Task DeleteAccount_deletes_the_user()
     {
         var userId = Guid.NewGuid();
 
-        Result result = await new DeleteAccountHandler(_users)
+        Result result = await new DeleteAccountHandler(_users, _statusCache)
             .Handle(new DeleteAccountCommand(userId), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         await _users.Received(1).DeleteAsync(
             Arg.Is<UserId>(id => id.Value == userId), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task DeleteAccount_revokes_sessions_once_the_user_is_deleted()
+    {
+        var userId = Guid.NewGuid();
+        using var cancelled = new CancellationTokenSource();
+
+        await new DeleteAccountHandler(_users, _statusCache)
+            .Handle(new DeleteAccountCommand(userId), cancelled.Token);
+
+        // Après la suppression (sinon une requête concurrente pourrait re-retenir l'état « actif »), et sans
+        // jeton d'annulation : une fois le compte supprimé, l'invalidation doit avoir lieu quoi qu'il arrive.
+        Received.InOrder(() =>
+        {
+            _users.DeleteAsync(Arg.Is<UserId>(id => id.Value == userId), Arg.Any<CancellationToken>());
+            _statusCache.InvalidateAsync(Arg.Is<UserId>(id => id.Value == userId), CancellationToken.None);
+        });
     }
 
     [Fact]

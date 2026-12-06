@@ -56,6 +56,8 @@ jobs:
             --collect:"XPlat Code Coverage" --results-directory TestResults
           dotnet test tests/Atlas.Infrastructure.Storage.UnitTests/Atlas.Infrastructure.Storage.UnitTests.csproj -c Release \
             --collect:"XPlat Code Coverage" --results-directory TestResults
+          dotnet test tests/Atlas.Infrastructure.Cache.UnitTests/Atlas.Infrastructure.Cache.UnitTests.csproj -c Release \
+            --collect:"XPlat Code Coverage" --results-directory TestResults
           dotnet test tests/Atlas.Architecture.Tests/Atlas.Architecture.Tests.csproj -c Release
 
       # Tests d'intégration : PostgreSQL réel (Testcontainers) + INPI/RSS mockés (WireMock).
