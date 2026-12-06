@@ -45,7 +45,17 @@ public sealed class InpiPiTrademarkProviderIntegrationTests : IDisposable
     }
     """;
 
+    private const string TrademarkSearchPath = "/services/apidiffusion/api/marques/search";
+    private const string TrademarkNoticePath = "/services/apidiffusion/api/marques/notice/4001234";
+    private const string PatentSearchPath = "/services/apidiffusion/api/brevets/search";
+    private const string PatentNoticePath = "/services/apidiffusion/api/brevets/notice/FR3000000A1";
+
+    // PatentSearchQuery(Title, Inventor, Applicant, Page, PageSize)
+    private static readonly PatentSearchQuery BatteryPatentQuery = new("batterie", null, null, 1, 20);
+
     private readonly WireMockServer _server = WireMockServer.Start();
+
+    private readonly CapturingLogger<InpiPiTrademarkProvider> _log = new();
 
     public void Dispose() => _server.Stop();
 
@@ -152,6 +162,122 @@ public sealed class InpiPiTrademarkProviderIntegrationTests : IDisposable
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("trademarks.not_found");
+    }
+
+    // ── Corps 200 illisibles : jamais une exception (500), toujours inpi.unavailable + Warning sans contenu ──
+
+    [Theory]
+    [MemberData(nameof(UnreadableInpiBodies.All), MemberType = typeof(UnreadableInpiBodies))]
+    public async Task GetTrademark_returns_unavailable_when_the_inpi_body_is_unreadable(string contentType, string body)
+    {
+        StubLogin();
+        StubOk(HttpMethod.Get, TrademarkNoticePath, body, contentType);
+
+        Result<TrademarkDetail> result = await CreateProvider()
+            .GetTrademarkAsync(new DepositNumber("4001234"), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarning("GET services/apidiffusion/api/marques/notice/{numeroDepot}", "4001234");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableInpiBodies.All), MemberType = typeof(UnreadableInpiBodies))]
+    public async Task GetPatent_returns_unavailable_when_the_inpi_body_is_unreadable(string contentType, string body)
+    {
+        StubLogin();
+        StubOk(HttpMethod.Get, PatentNoticePath, body, contentType);
+
+        Result<PatentDetail> result = await CreateProvider()
+            .GetPatentByPublicationNumberAsync(SamplePublicationNumber(), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarning("GET services/apidiffusion/api/brevets/notice/{numeroPublication}", "FR3000000A1");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableInpiBodies.All), MemberType = typeof(UnreadableInpiBodies))]
+    public async Task SearchTrademarks_returns_unavailable_when_the_inpi_body_is_unreadable(
+        string contentType,
+        string body)
+    {
+        // Le jeu de caractères inconnu échappait à la capture de JsonException (InvalidOperationException → 500).
+        StubLogin();
+        StubOk(HttpMethod.Post, TrademarkSearchPath, body, contentType);
+
+        Result<PagedResult<TrademarkSummary>> result = await CreateProvider()
+            .SearchTrademarksAsync(new TrademarkSearchQuery("nike", 1, 20), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarning("POST services/apidiffusion/api/marques/search", "nike");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableInpiBodies.All), MemberType = typeof(UnreadableInpiBodies))]
+    public async Task SearchPatents_returns_unavailable_when_the_inpi_body_is_unreadable(
+        string contentType,
+        string body)
+    {
+        StubLogin();
+        StubOk(HttpMethod.Post, PatentSearchPath, body, contentType);
+
+        Result<PagedResult<PatentSummary>> result = await CreateProvider()
+            .SearchPatentsAsync(BatteryPatentQuery, Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarning("POST services/apidiffusion/api/brevets/search", "batterie");
+    }
+
+    [Fact]
+    public async Task A_null_notice_returns_unavailable_and_is_logged()
+    {
+        StubLogin();
+        StubOk(HttpMethod.Get, TrademarkNoticePath, "null", "application/json");
+        StubOk(HttpMethod.Get, PatentNoticePath, "null", "application/json");
+        InpiPiTrademarkProvider provider = CreateProvider();
+
+        Result<TrademarkDetail> trademark =
+            await provider.GetTrademarkAsync(new DepositNumber("4001234"), Credentials, CancellationToken.None);
+        Result<PatentDetail> patent = await provider
+            .GetPatentByPublicationNumberAsync(SamplePublicationNumber(), Credentials, CancellationToken.None);
+
+        trademark.Error!.Code.Should().Be("inpi.unavailable");
+        patent.Error!.Code.Should().Be("inpi.unavailable");
+        _log.Warnings.Should().HaveCount(2).And.OnlyContain(warning => warning.Message.Contains("hors contrat"));
+    }
+
+    [Fact]
+    public async Task Null_entries_in_result_lists_are_skipped_instead_of_failing()
+    {
+        // JSON valide mais entrées null : le mapper les déréférençait (NullReferenceException → 500).
+        StubLogin();
+        StubOk(
+            HttpMethod.Post,
+            TrademarkSearchPath,
+            """{ "results": [ null, { "marque": "NIKE", "numeroDepot": "4001234" } ], "total": 2 }""",
+            "application/json");
+        StubOk(
+            HttpMethod.Post,
+            PatentSearchPath,
+            """{ "results": [ { "numeroPublication": "fr3000000a1", "titre": "Batterie" }, null ], "total": 2 }""",
+            "application/json");
+        StubOk(
+            HttpMethod.Get,
+            TrademarkNoticePath,
+            """{ "marque": "NIKE", "classes": [ null, { "numero": 25, "libelle": "Vêtements" } ] }""",
+            "application/json");
+        InpiPiTrademarkProvider provider = CreateProvider();
+
+        Result<PagedResult<TrademarkSummary>> trademarks = await provider
+            .SearchTrademarksAsync(new TrademarkSearchQuery("nike", 1, 20), Credentials, CancellationToken.None);
+        Result<PagedResult<PatentSummary>> patents = await provider
+            .SearchPatentsAsync(BatteryPatentQuery, Credentials, CancellationToken.None);
+        Result<TrademarkDetail> notice =
+            await provider.GetTrademarkAsync(new DepositNumber("4001234"), Credentials, CancellationToken.None);
+
+        trademarks.Value.Items.Should().ContainSingle().Which.Denomination.Should().Be("NIKE");
+        patents.Value.Items.Should().ContainSingle().Which.PublicationNumber.Value.Should().Be("FR3000000A1");
+        notice.Value.ClassesNice.Should().ContainSingle().Which.Number.Should().Be(25);
+        _log.Warnings.Should().BeEmpty();
     }
 
     /// <summary>
@@ -395,8 +521,28 @@ public sealed class InpiPiTrademarkProviderIntegrationTests : IDisposable
             BaseAddress = new Uri(_server.Url! + "/"),
         };
         var options = Options.Create(new InpiOptions());
-        return new InpiPiTrademarkProvider(httpClient, new MemoryCache(new MemoryCacheOptions()), options);
+        return new InpiPiTrademarkProvider(httpClient, new MemoryCache(new MemoryCacheOptions()), options, _log);
     }
+
+    private static PublicationNumber SamplePublicationNumber() =>
+        PublicationNumber.Create("FR3000000A1").Value;
+
+    /// <summary>Un seul Warning, sur l'opération attendue, sans exception ni valeur demandée (terme, numéro).</summary>
+    private void AssertSingleWarning(string operation, string requestedValue)
+    {
+        CapturedLogEntry warning = _log.Warnings.Should().ContainSingle().Subject;
+        warning.Properties["Operation"].Should().Be(operation);
+        warning.Exception.Should().BeNull();
+        warning.AllText.Should().NotContain(requestedValue)
+            .And.NotContain(Credentials.Username)
+            .And.NotContain("abc-token", "le cookie de session PI n'est jamais journalisé");
+    }
+
+    /// <summary>Réponse 200 de <paramref name="path"/> avec le corps et le type de contenu donnés.</summary>
+    private void StubOk(HttpMethod method, string path, string body, string contentType) =>
+        _server
+            .Given(Request.Create().WithPath(path).UsingMethod(method.Method))
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", contentType).WithBody(body));
 
     private void StubLogin() =>
         _server
