@@ -6,8 +6,9 @@ namespace Atlas.Infrastructure.Inpi.Pi.DTOs;
 // PatentQueryRequest interne à InpiPiTrademarkProvider (contrat PatentQuery v2 :
 // collections + query SolR + position/size). Plus de PiPatentSearchRequest ici.
 
+// Entrées JSON null possibles dans `results` (System.Text.Json les accepte) : éléments nullables.
 internal sealed record PiPatentSearchResponse(
-    [property: JsonPropertyName("results")] List<PiPatentSummary>? Results,
+    [property: JsonPropertyName("results")] List<PiPatentSummary?>? Results,
     [property: JsonPropertyName("total")] long? Total);
 
 internal sealed record PiPatentSummary(

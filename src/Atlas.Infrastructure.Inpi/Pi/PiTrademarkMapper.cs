@@ -20,6 +20,7 @@ internal static class PiTrademarkMapper
     public static TrademarkDetail MapDetail(PiTrademarkNotice notice, DepositNumber requested)
     {
         IReadOnlyList<NiceClassification> classes = (notice.Classes ?? [])
+            .OfType<PiNiceClass>() // écarte les entrées JSON null
             .Where(nice => nice.Numero is not null)
             .Select(nice => new NiceClassification(nice.Numero!.Value, nice.Libelle))
             .ToList();
