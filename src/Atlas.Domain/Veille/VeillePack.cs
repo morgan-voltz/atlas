@@ -124,8 +124,9 @@ public sealed class VeillePack : Entity<VeillePackId>
     }
 
     /// <summary>
-    /// Normalisation des codes de pack, la même que celle des handlers qui recherchent un pack par code : espaces de
-    /// tête et de queue retirés, minuscules invariantes. Les règles de format portent sur la valeur normalisée.
+    /// Normalisation unique des codes de pack : espaces de tête et de queue retirés, minuscules invariantes. Appliquée
+    /// à la création et par tous les handlers qui retrouvent un pack par son code — un code créé reste donc adressable.
+    /// Les règles de format portent sur la valeur normalisée.
     /// </summary>
     public static string NormalizeCode(string? code) => (code ?? string.Empty).Trim().ToLowerInvariant();
 

@@ -19,7 +19,7 @@ internal sealed class SyncVeillePackHandler(
         CancellationToken cancellationToken)
     {
         var userId = new UserId(request.UserId);
-        string code = (request.PackCode ?? string.Empty).Trim().ToLowerInvariant();
+        string code = VeillePack.NormalizeCode(request.PackCode);
 
         // Même règle de visibilité qu'Apply, vérifiée AVANT l'inscription : un adhérent dont le pack a été
         // repassé en brouillon par son auteur (Unpublish) ne peut plus en tirer l'état courant (404, comme un
