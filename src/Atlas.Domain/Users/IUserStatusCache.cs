@@ -16,6 +16,9 @@ public interface IUserStatusCache
 {
     /// <summary>
     /// Renvoie l'état retenu pour <paramref name="userId"/>, ou le charge via <paramref name="load"/> puis le retient.
+    /// Contrat pour tout adapter : un état chargé <em>avant</em> une invalidation concurrente n'est pas retenu après
+    /// elle — sinon une suppression validée pendant une lecture à cache froid laisserait l'état « actif » en place
+    /// jusqu'à l'expiration de l'entrée.
     /// </summary>
     Task<UserStatus?> GetOrLoadAsync(
         UserId userId,
