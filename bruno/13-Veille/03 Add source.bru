@@ -27,19 +27,24 @@ body:json {
 
 script:pre-request {
   bru.setVar("subscriptionId", "");
+  bru.setVar("feedSourceId", "");
 }
 
 script:post-response {
+  // Abonnement (pour « 06 Unsubscribe ») et source (pour « 05 Timeline ») capturés sur succès seulement.
   const body = res.getBody();
-  bru.setVar("subscriptionId", res.getStatus() === 201 && body && body.subscriptionId ? body.subscriptionId : "");
+  const ok = res.getStatus() === 201 && body && body.subscriptionId && body.sourceId;
+  bru.setVar("subscriptionId", ok ? body.subscriptionId : "");
+  bru.setVar("feedSourceId", ok ? body.sourceId : "");
 }
 
 tests {
   test("statut 201 (compte neuf, jamais abonné)", function () {
     expect(res.getStatus()).to.equal(201);
   });
-  test("subscriptionId capturé", function () {
+  test("subscriptionId et sourceId capturés", function () {
     expect(res.getBody().subscriptionId).to.be.a("string");
+    expect(res.getBody().sourceId).to.be.a("string");
   });
 }
 

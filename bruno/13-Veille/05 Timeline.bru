@@ -1,0 +1,67 @@
+meta {
+  name: 05 Timeline
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/feed/timeline?pageSize=20
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  // Visible, pas silencieux : sans aucun item de veille en base (« 02 Recent items » vide), la
+  // timeline est forcément vide et ce cas n'est pas testable.
+  if (!bru.getVar("feedItemId")) {
+    console.log(`[13-Veille] « ${req.getName()} » NON TESTÉE : aucun item de veille en base (lancer POST /dev/feed/poll ou attendre le job feed-polling).`);
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("items de la source abonnée (DTO discriminé Kind)", function () {
+    const b = res.getBody();
+    const sourceId = bru.getVar("feedSourceId");
+    expect(sourceId, "sourceId non capturé par « 03 Add source »").to.be.a("string").and.not.equal("");
+    expect(b).to.have.property("items").that.is.an("array");
+    expect(b.items.length, `timeline vide alors que la base contient des items : la source abonnée (${bru.interpolate("{{feedSourceUrl}}")}) n'a-t-elle jamais été pollée (POST /dev/feed/poll) ?`).to.be.greaterThan(0);
+    b.items.forEach(item => {
+      // Compte neuf, sans favori : aucun FavoriteEvent possible, seulement les items RSS de la source.
+      expect(item.kind).to.equal("RssItem");
+      expect(item.sourceId).to.equal(sourceId);
+      expect(item).to.have.property("id");
+      expect(item).to.have.property("title");
+      expect(item.occurredAt).to.be.a("string").and.not.equal("");
+    });
+  });
+}
+
+docs {
+  F-044 + F-047 — Timeline unifiée : items RSS des sources abonnées + événements
+  (changements RNE F-019/F-047 v2, annonces BODACC F-048), triés chronologiquement. Pagination
+  keyset : `pageSize` (20 par défaut) et `cursor` opaque (`nextCursor` de la page précédente).
+
+  Jouée APRÈS « 03 Add source » et AVANT « 06 Unsubscribe » : le compte jetable n'est abonné qu'à
+  `feedSourceUrl`, la timeline doit donc contenir des items `RssItem` de cette source (`sourceId`
+  capturé par 03). Sautée avec un message « NON TESTÉE » si la base n'a encore aucun item de veille.
+
+  DTO union discriminée :
+  - `kind = "RssItem"` : items RSS avec `sourceId`, `categories`, `sourceCount`,
+    `mentionedFavorites` (F-047 v1 tagging).
+  - `kind = "FavoriteEvent"` : événements avec `eventType` (`RneChanged`/`BodaccPublished`),
+    `eventSiren` (jamais pour ce compte neuf, sans favori).
+
+  Paramètres optionnels : `sourceId`, `after`, `before`, `keyword`, `unread`, `favorites`,
+  `includeArchived`, `mentionsFavoritesOnly` (F-047 v1, seulement les items qui parlent
+  d'une de mes entreprises favorites).
+
+  Note : les FavoriteEvent sont exclus quand un filtre RSS-only est actif (sourceId,
+  unread, favoritesOnly, mentionsFavoritesOnly).
+}

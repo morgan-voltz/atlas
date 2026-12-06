@@ -1,0 +1,30 @@
+meta {
+  name: 07 Timeline after unsubscribe (empty)
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/feed/timeline?pageSize=20
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("timeline vide après désabonnement", function () {
+    const b = res.getBody();
+    expect(b).to.have.property("items").that.is.an("array").that.is.empty;
+    expect(b.hasMore).to.equal(false);
+  });
+}
+
+docs {
+  F-043 / F-044 — Après « 06 Unsubscribe », le compte jetable n'a plus aucun abonnement ni favori :
+  sa timeline est vide (aucun `RssItem`, aucun `FavoriteEvent`), quel que soit le contenu de la base.
+}

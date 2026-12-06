@@ -1,7 +1,7 @@
 meta {
-  name: 08 Set item state
+  name: 09 Set item state
   type: http
-  seq: 8
+  seq: 9
 }
 
 patch {
@@ -29,7 +29,7 @@ body:json {
 script:pre-request {
   // Visible, pas silencieux : sans item de veille en base, ce cas n'est pas testable.
   if (!bru.getVar("feedItemId")) {
-    console.log("[13-Veille] « 08 Set item state » NON TESTÉE : aucun item de veille en base (lancer POST /dev/feed/poll ou attendre le job feed-polling).");
+    console.log(`[13-Veille] « ${req.getName()} » NON TESTÉE : aucun item de veille en base (lancer POST /dev/feed/poll ou attendre le job feed-polling).`);
     bru.runner.skipRequest();
   }
 }
@@ -48,5 +48,6 @@ docs {
   si l'item est inconnu.
 
   Utilise `feedItemId` (capturé par « 02 Recent items ») ; sautée, avec un message explicite, si la
-  base n'a encore aucun item. Le cas 404 est couvert par « 07 Set item state - unknown item (404) ».
+  base n'a encore aucun item. Le cas 404 est couvert par « 08 Set item state - unknown item
+  (404) ».
 }
