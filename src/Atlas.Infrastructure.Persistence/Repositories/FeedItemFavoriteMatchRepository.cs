@@ -13,7 +13,11 @@ internal sealed class FeedItemFavoriteMatchRepository(AtlasDbContext dbContext)
         CancellationToken ct = default)
     {
         DateTimeOffset cutoff = DateTimeOffset.UtcNow.AddDays(-lookbackDays);
+
+        // Lecture seule (job de matching, qui enregistre compte par compte) : sans AsNoTracking, les candidats
+        // s'accumuleraient dans le change-tracker et chaque enregistrement referait DetectChanges sur tous.
         return await dbContext.FeedItems
+            .AsNoTracking()
             .Where(item => item.PublishedAt >= cutoff)
             .Where(item => !dbContext.FeedItemFavoriteMatches
                 .Any(m => m.UserId == userId && m.FeedItemId == item.Id))
