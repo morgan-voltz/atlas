@@ -19,6 +19,10 @@ public interface IUserRepository
 
     void Update(User user);
 
-    /// <summary>Supprime l'utilisateur et, par cascade, toutes ses données liées (droit à l'effacement RGPD).</summary>
+    /// <summary>
+    /// Supprime l'utilisateur et, par cascade, toutes ses données liées (droit à l'effacement RGPD). Dans la même
+    /// transaction, maintient les compteurs dénormalisés que la cascade ne couvre pas : le <c>LikesCount</c> des packs
+    /// de veille aimés par l'utilisateur est décrémenté (F-049).
+    /// </summary>
     Task DeleteAsync(UserId id, CancellationToken ct = default);
 }

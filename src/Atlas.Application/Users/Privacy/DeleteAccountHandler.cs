@@ -12,7 +12,8 @@ internal sealed class DeleteAccountHandler(IUserRepository userRepository, IUser
         var userId = new UserId(request.UserId);
 
         // Effacement (RGPD art. 17) : la suppression de l'utilisateur cascade sur toutes ses données liées,
-        // refresh tokens compris.
+        // refresh tokens compris ; le repository maintient dans la même transaction les compteurs dénormalisés que
+        // la cascade ne couvre pas (likes des packs de veille).
         await userRepository.DeleteAsync(userId, cancellationToken);
 
         // Révocation des access tokens encore valides : l'état « actif » retenu pour valider les sessions est

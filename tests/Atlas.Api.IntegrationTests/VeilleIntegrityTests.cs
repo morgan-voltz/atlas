@@ -12,7 +12,8 @@ namespace Atlas.Api.IntegrationTests;
 
 /// <summary>
 /// Intégrité de la veille, de bout en bout avec des comptes réels : format et espace de noms des codes de packs
-/// utilisateurs et en-tête <c>Location</c> de leur création.
+/// utilisateurs, en-tête <c>Location</c> de leur création et compteur de likes maintenu à la suppression d'un
+/// compte.
 /// </summary>
 /// <remarks>
 /// Abonnements amorcés directement en base : créer une source par l'API exige un fetch RSS réel (cf.
@@ -62,6 +63,29 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
         (await followed.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()
             .Select(pack => pack.GetProperty("code").GetString())
             .Should().Contain(code);
+    }
+
+    [Fact]
+    public async Task Deleting_an_account_decrements_the_likes_count_of_the_packs_it_liked()
+    {
+        TestUser author = await RegisterAsync("auteur");
+        Guid subscriptionId = await SeedSubscriptionAsync(author.Id);
+        (string code, _) = await CreatePackAsync(author, subscriptionId);
+        (await author.Client.PatchAsync($"/veille/packs/user/{code}/publish", content: null))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        TestUser liker = await RegisterAsync("fan");
+        (await liker.Client.PostAsync($"/veille/packs/{code}/like", content: null))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await LikesCountAsync(author.Client, code)).Should().Be(1);
+
+        (await liker.Client.DeleteAsync("/account")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await LikesCountAsync(author.Client, code)).Should().Be(0, "le like du compte supprimé ne compte plus");
+        JsonElement community = await (await author.Client.GetAsync("/veille/packs/community?page=1&pageSize=100"))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        community.GetProperty("items").EnumerateArray()
+            .Single(pack => pack.GetProperty("code").GetString() == code)
+            .GetProperty("likesCount").GetInt32().Should().Be(0);
     }
 
     // ---- Helpers ----
@@ -122,6 +146,11 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray().ToList();
     }
+
+    private static async Task<int> LikesCountAsync(HttpClient author, string code) =>
+        (await GetAuthoredAsync(author))
+            .Single(pack => pack.GetProperty("code").GetString() == code)
+            .GetProperty("likesCount").GetInt32();
 
     private sealed record TestUser(HttpClient Client, Guid Id);
 }
