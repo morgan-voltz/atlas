@@ -163,6 +163,15 @@ Compléments, valables pour toutes les gardes :
 validation avant toute résolution INPI) ; ils portent quand même `inpi-pi` par politique, que le
 filet par URL applique aussi : **aucun appel aux endpoints PI d'Atlas sans opt-in explicite.**
 
+**Tests de non-régression des gardes** (sans API ni INPI, ~1 min 30) : depuis la racine du dépôt,
+`tools/bruno-guards/check.sh`. Il joue la collection avec le CLI 4.4.0 contre un faux serveur local
+(`mock_api.py`, aucun appel sortant), sur une copie de `bruno/` faite **sans** `bruno/.env`, et
+vérifie 12 scénarios : Connect refusé sans compte orphelin, run racine sans opt-in ni
+`--exclude-tags` sans aucun appel INPI, coupe-circuit PI, nettoyage après un refresh ou un défi 2FA
+refusé, révocation du refresh token au logout (`09-Flows/07` doit échouer sans elle), « Send » isolé
+de l'app simulé (`standalone-shim.js`), version sans `req.getTags()`, filet par URL. À relancer
+après toute modification de `collection.bru` ou des tags.
+
 > **PI : identifiants distincts et risque de verrouillage.** `INPI Connect` ne valide le couple
 > que contre le RNE ; le même couple sert ensuite à la passerelle PI `api-gateway.inpi.fr`, qui a
 > son propre mot de passe depuis son redéploiement du 29/06/2026 (cf. `docs/03` §1.2, F-006). Tant

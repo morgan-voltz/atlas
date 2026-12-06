@@ -115,6 +115,8 @@ npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
   `--exclude-tags`, dans un checkout qui a un `bruno/.env` renseigné, n'envoie aucun
   `POST /inpi/connection` ni aucune requête PI.
 - Lancer depuis `bruno/`, sinon : `You can run only at the root of a collection`.
+- Les gardes INPI et le nettoyage des comptes jetables ont leurs propres tests de non-régression,
+  sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur local, cf. `bruno/README.md`).
 - Le bac à sable de script Bruno (mode sûr par défaut) **n'a pas** `require('crypto')` mais **a
   `crypto-js`** : les codes TOTP sont calculés par l'aide partagée `atlas.totp` (`bruno/collection.bru`).
 
