@@ -8,8 +8,8 @@ namespace Atlas.Infrastructure.Persistence.IntegrationTests;
 
 /// <summary>
 /// Transfert d'un token push au compte connecté sur l'appareil (F-020, <c>docs/17</c> §11) : l'enregistrement de
-/// l'ancien compte est supprimé par une requête ensembliste, qui ne touche que le token donné détenu par un AUTRE compte
-/// et n'échoue pas si l'enregistrement lu a disparu entre-temps.
+/// l'ancien compte est supprimé par une requête ensembliste, qui ne touche que le token donné détenu par un AUTRE
+/// compte et n'échoue pas si l'enregistrement lu a disparu entre-temps.
 /// </summary>
 [Collection(PostgresCollection.Name)]
 public sealed class DeviceRegistrationRepositoryTests(PostgresFixture fixture)
@@ -64,7 +64,8 @@ public sealed class DeviceRegistrationRepositoryTests(PostgresFixture fixture)
         }
 
         await repository.DeleteByTokenOfOtherUsersAsync(shared, bob.Id);
-        DeviceRegistration transferred = DeviceRegistration.Register(bob.Id, DevicePlatform.FcmAndroid, shared, null, Now);
+        DeviceRegistration transferred =
+            DeviceRegistration.Register(bob.Id, DevicePlatform.FcmAndroid, shared, null, Now);
         await repository.AddAsync(transferred);
         (await context.SaveChangesAsync()).Should().Be(1);
 

@@ -179,9 +179,10 @@ public sealed class AvoidableServerErrorsTests(AtlasApiFactory factory)
     }
 
     /// <summary>
-    /// Double de test d'<see cref="IDeviceRegistrationRepository"/> : une fois armé, efface le compte qui détient le token
-    /// juste après que <c>RegisterDeviceHandler</c> a lu son enregistrement — vraie <see cref="DeleteAccountCommand"/>
-    /// dans sa propre portée (cascade), comme un <c>DELETE /account</c> concurrent. Le reste est délégué.
+    /// Double de test d'<see cref="IDeviceRegistrationRepository"/> : une fois armé, efface le compte qui détient le
+    /// token juste après que <c>RegisterDeviceHandler</c> a lu son enregistrement — vraie
+    /// <see cref="DeleteAccountCommand"/> dans sa propre portée (cascade), comme un <c>DELETE /account</c> concurrent.
+    /// Le reste est délégué.
     /// </summary>
     private sealed class DeletingPreviousOwnerAfterRead(
         IDeviceRegistrationRepository inner,

@@ -291,8 +291,9 @@ public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
     private static string UniqueCompanyName() => $"Societe{Guid.NewGuid():N}"[..20];
 
     /// <summary>
-    /// Déclencheur à un coup : efface celui des deux comptes du scénario dont les écritures sont enregistrées en premier,
-    /// juste avant cet enregistrement. L'autre (<see cref="Survivor"/>) est donc toujours traité après l'effacement.
+    /// Déclencheur à un coup : efface celui des deux comptes du scénario dont les écritures sont enregistrées en
+    /// premier, juste avant cet enregistrement. L'autre (<see cref="Survivor"/>) est donc toujours traité après
+    /// l'effacement.
     /// </summary>
     private sealed class FirstWrittenAccountDeletion(User first, User second)
     {
