@@ -1052,7 +1052,7 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   - **Règles de surveillance** : `PATCH` / `DELETE /feed/rules/{id}` sur la règle d'un autre utilisateur
     répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
     supprimé.
-  Détail : `docs/17` §11, `docs/11` (« Codes de pack », `/feed/rules`).
+  Détail : `docs/17` §13, `docs/11` (« Codes de pack », `/feed/rules`).
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

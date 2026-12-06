@@ -5,7 +5,7 @@
 
 **Version** : 1.3
 **Date de l'audit** : 1ᵉʳ juin 2026
-**Date de dernière mise à jour** : 6 décembre 2026 (addenda §10 et §11)
+**Date de dernière mise à jour** : 6 décembre 2026 (addenda §10 et §13)
 
 ---
 
@@ -26,7 +26,7 @@
 - [8. État final & recommandations](#8-état-final--recommandations)
 - [9. Addendum du 25 septembre 2026 — dépendances vulnérables (NuGet Audit)](#9-addendum-du-25-septembre-2026--dépendances-vulnérables-nuget-audit)
 - [10. Addendum du 6 décembre 2026 — jeton d'accès d'un compte supprimé (500 → 401)](#10-addendum-du-6-décembre-2026--jeton-daccès-dun-compte-supprimé-500--401)
-- [11. Addendum du 6 décembre 2026 — intégrité de la veille (packs F-049, règles F-046)](#11-addendum-du-6-décembre-2026--intégrité-de-la-veille-packs-f-049-règles-f-046)
+- [13. Addendum du 6 décembre 2026 — intégrité de la veille (packs F-049, règles F-046)](#13-addendum-du-6-décembre-2026--intégrité-de-la-veille-packs-f-049-règles-f-046)
 
 ---
 
@@ -238,7 +238,7 @@ Le contrôle strict double les allers-retours SQL des endpoints les plus légers
 
 ---
 
-## 11. Addendum du 6 décembre 2026 — intégrité de la veille (packs F-049, règles F-046)
+## 13. Addendum du 6 décembre 2026 — intégrité de la veille (packs F-049, règles F-046)
 
 > Revue de la surface veille à la suite du correctif de visibilité des packs F-049 ([#199](https://github.com/morgan-voltz/atlas/pull/199)), livrée sur la branche `fix/veille-integrite-packs`, **sans migration**. Codes `V` (veille) propres à cet addendum ; sévérités selon la convention du §1.
 
