@@ -86,11 +86,32 @@ public class DownloadCompanyAttachmentHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.ContentType.Should().Be("application/pdf");
         result.Value!.FileName.Should().Be("552032534_acte_2026-08-13_acte-1.pdf");
+        // La pièce est résolue dans la liste du SIREN demandé (garde-fou anti-proxy), et seulement elle.
+        await _companyProvider.Received(1).GetAttachmentsAsync(
+            Arg.Is<Siren>(s => s.Value == Siren), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
         await _companyProvider.Received(1).DownloadAttachmentAsync(
             Arg.Is<Siren>(s => s.Value == Siren),
             Arg.Is<CompanyAttachment>(a => a.Id == "acte-1" && a.Type == AttachmentType.Acte),
             Arg.Any<InpiAccessCredentials>(),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_never_resolves_the_id_in_the_list_of_another_company()
+    {
+        // L'id appartient à une autre entreprise : seule la liste du SIREN demandé fait foi → 404, aucun proxy.
+        Guid userId = ConnectedUser();
+        const string otherSiren = "652014051";
+        StubAttachments(); // liste vide pour le SIREN demandé
+        _companyProvider.GetAttachmentsAsync(
+                Arg.Is<Siren>(s => s.Value == otherSiren), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<CompanyAttachment>>.Ok([PublicActe]));
+
+        Result<AttachmentContent> result = await CreateHandler()
+            .Handle(new DownloadCompanyAttachmentQuery(userId, Siren, "acte-1"), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("companies.attachment_not_found");
+        await AssertNothingDownloaded();
     }
 
     [Fact]
@@ -196,8 +217,11 @@ public class DownloadCompanyAttachmentHandlerTests
         return userId;
     }
 
+    /// <summary>Liste des pièces du SIREN <see cref="Siren"/> uniquement : un handler qui lirait la liste d'un autre
+    /// SIREN n'obtiendrait rien (garde-fou anti-proxy vérifié par chaque test).</summary>
     private void StubAttachments(params CompanyAttachment[] attachments) =>
-        _companyProvider.GetAttachmentsAsync(Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+        _companyProvider.GetAttachmentsAsync(
+                Arg.Is<Siren>(s => s.Value == Siren), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CompanyAttachment>>.Ok(attachments));
 
     private async Task AssertNothingDownloaded() =>
