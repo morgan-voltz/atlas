@@ -30,9 +30,26 @@ internal sealed class UserRepository(AtlasDbContext dbContext) : IUserRepository
 
     public async Task DeleteAsync(UserId id, CancellationToken ct = default)
     {
-        // Les deux écritures réussissent ou échouent ensemble : pas de compteur décrémenté pour un compte conservé,
+        // Les écritures réussissent ou échouent ensemble : pas de compteur décrémenté pour un compte conservé,
         // ni de compte effacé en laissant les compteurs gonflés.
         await using IDbContextTransaction transaction = await dbContext.Database.BeginTransactionAsync(ct);
+
+        // Verrou sur la ligne du compte AVANT le décrément (UPDATE sans effet : verrou de ligne posé en LINQ, sans
+        // SQL brut). Les suppressions concurrentes d'un même compte (double clic, rejeu client) sont ainsi
+        // sérialisées : la suivante attend que la première valide, ne trouve plus le compte et s'arrête sans rien
+        // décrémenter. Sans ce verrou, en READ COMMITTED, une suppression bloquée sur la ligne d'un pack réévaluait
+        // ensuite cette ligne avec son propre instantané, où le like du compte existe encore : un décrément par
+        // suppression, chacun en trop retirant du compteur le like d'un autre utilisateur.
+        int lockedAccounts = await dbContext.Users
+            .Where(user => user.Id == id)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(user => user.FailedLoginAttempts, user => user.FailedLoginAttempts),
+                ct);
+        if (lockedAccounts == 0)
+        {
+            // Compte inexistant ou déjà effacé (suppression concurrente validée entre-temps) : rien à faire.
+            return;
+        }
 
         // La cascade FK efface les likes du compte (veille_pack_like) mais pas le compteur dénormalisé
         // veille_pack.likes_count des packs qu'il aimait (F-049) : on le décrémente ici, côté serveur comme

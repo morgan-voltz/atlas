@@ -1035,7 +1035,9 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   - **`Location`** de `POST /veille/packs/user` : `/veille/packs/mine/authored` (l'ancien chemin
     `/veille/packs/user/{code}` n'avait pas de `GET`).
   - **Compteur de likes** : la suppression d'un compte décrémente le `likesCount` des packs qu'il aimait, dans
-    la même transaction que l'effacement (la cascade FK ne maintenait pas ce compteur dénormalisé).
+    la même transaction que l'effacement (la cascade FK ne maintenait pas ce compteur dénormalisé), une seule
+    fois même si plusieurs suppressions du compte arrivent en même temps (double clic, rejeu) : la ligne du
+    compte est verrouillée avant le décrément.
   - **Règles de surveillance** : `PATCH` / `DELETE /feed/rules/{id}` sur la règle d'un autre utilisateur
     répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
     supprimé.

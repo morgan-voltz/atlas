@@ -22,7 +22,9 @@ public interface IUserRepository
     /// <summary>
     /// Supprime l'utilisateur et, par cascade, toutes ses données liées (droit à l'effacement RGPD). Dans la même
     /// transaction, maintient les compteurs dénormalisés que la cascade ne couvre pas : le <c>LikesCount</c> des packs
-    /// de veille aimés par l'utilisateur est décrémenté (F-049).
+    /// de veille aimés par l'utilisateur est décrémenté (F-049). Idempotent, y compris en concurrence : des
+    /// suppressions simultanées du même compte (double clic, rejeu client) ne décrémentent qu'une fois — une seule
+    /// efface le compte, les autres ne trouvent plus rien à faire.
     /// </summary>
     Task DeleteAsync(UserId id, CancellationToken ct = default);
 }

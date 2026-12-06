@@ -6,6 +6,8 @@ using Atlas.Domain.Users;
 using Atlas.Domain.Veille;
 using Atlas.Infrastructure.Persistence;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Atlas.Api.IntegrationTests;
@@ -120,6 +122,47 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
             .GetProperty("likesCount").GetInt32().Should().Be(0);
     }
 
+    [Fact]
+    public async Task Concurrent_deletions_of_an_account_answer_204_and_remove_its_like_only_once()
+    {
+        TestUser author = await RegisterAsync("auteur");
+        Guid subscriptionId = await SeedSubscriptionAsync(author.Id);
+        (string code, _) = await CreatePackAsync(author, subscriptionId);
+        (await author.Client.PatchAsync($"/veille/packs/user/{code}/publish", content: null))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        TestUser leaver = await RegisterAsync("double-clic");
+        TestUser stayer = await RegisterAsync("fan");
+        foreach (TestUser liker in new[] { leaver, stayer })
+        {
+            (await liker.Client.PostAsync($"/veille/packs/{code}/like", content: null))
+                .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await LikesCountAsync(author.Client, code)).Should().Be(2);
+
+        // Double clic sur « supprimer mon compte » : deux DELETE /account du même compte, authentifiés tous deux avant
+        // l'effacement. Une transaction tierce tient la ligne du pack (comme un like concurrent d'un autre compte)
+        // pour que les deux suppressions se chevauchent.
+        using IServiceScope lockScope = factory.Services.CreateScope();
+        AtlasDbContext lockHolder = lockScope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+        await using IDbContextTransaction packLock = await lockHolder.Database.BeginTransactionAsync();
+        await lockHolder.VeillePacks
+            .Where(pack => pack.Code == code)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(held => held.LikesCount, held => held.LikesCount));
+
+        Task<HttpResponseMessage>[] deletions =
+            [leaver.Client.DeleteAsync("/account"), leaver.Client.DeleteAsync("/account")];
+        (await WaitForLockWaitersAsync(deletions.Length))
+            .Should().BeTrue("les deux suppressions doivent attendre un verrou avant la libération du pack");
+        await packLock.CommitAsync();
+        HttpResponseMessage[] responses = await Task.WhenAll(deletions);
+
+        responses.Select(response => response.StatusCode)
+            .Should().AllBeEquivalentTo(HttpStatusCode.NoContent, "la suppression de compte est idempotente");
+        (await LikesCountAsync(author.Client, code))
+            .Should().Be(1, "le compte supprimé deux fois ne retire que son propre like, pas celui du compte restant");
+    }
+
     // ---- Helpers ----
 
     private async Task<TestUser> RegisterAsync(string label)
@@ -183,6 +226,32 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
         (await GetAuthoredAsync(author))
             .Single(pack => pack.GetProperty("code").GetString() == code)
             .GetProperty("likesCount").GetInt32();
+
+    /// <summary>
+    /// Attend (10 s au plus) qu'au moins <paramref name="expected"/> sessions de la base de test soient bloquées sur un
+    /// verrou.
+    /// </summary>
+    private async Task<bool> WaitForLockWaitersAsync(int expected)
+    {
+        using IServiceScope scope = factory.Services.CreateScope();
+        AtlasDbContext probe = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            int waiting = await probe.Database
+                .SqlQueryRaw<int>(
+                    "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity "
+                    + "WHERE wait_event_type = 'Lock' AND datname = current_database()")
+                .SingleAsync();
+            if (waiting >= expected)
+            {
+                return true;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return false;
+    }
 
     private static async Task<Problem> ProblemAsync(HttpResponseMessage response)
     {

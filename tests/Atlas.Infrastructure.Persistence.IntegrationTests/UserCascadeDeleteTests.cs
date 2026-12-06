@@ -12,6 +12,7 @@ using Atlas.Infrastructure.Persistence;
 using Atlas.Infrastructure.Persistence.Repositories;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Atlas.Infrastructure.Persistence.IntegrationTests;
 
@@ -198,6 +199,60 @@ public sealed class UserCascadeDeleteTests(PostgresFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(5)]
+    public async Task Concurrent_deletions_of_the_same_account_decrement_likes_count_only_once(int concurrentDeletions)
+    {
+        // Double clic, rejeu client après un délai dépassé : plusieurs suppressions du même compte, validées avant
+        // l'effacement, s'exécutent en même temps. Une seule doit décrémenter : chaque décrément en trop retirerait
+        // du compteur le like d'un AUTRE utilisateur (classement du catalogue communautaire faussé).
+        User author = NewUser("auteur");
+        User leaver = NewUser("partant");
+        User[] stayers = [NewUser("restant"), NewUser("restant"), NewUser("restant")];
+        VeillePack pack = PublishedPack(author, "u-concurrence");
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            await context.Users.AddRangeAsync([author, leaver, .. stayers]);
+            await context.VeillePacks.AddAsync(pack);
+            await context.SaveChangesAsync();
+            await LikeAsync(context, pack, [leaver, .. stayers]);
+        }
+
+        // Une transaction tierce tient la ligne du pack (comme un like concurrent d'un autre compte) : toutes les
+        // suppressions démarrent avant que l'une d'elles ne valide. Sans verrou sur la ligne du compte, chaque UPDATE
+        // bloqué sur le pack réévaluait ensuite la ligne avec son propre instantané (READ COMMITTED), où le like du
+        // compte existe encore : un décrément par suppression.
+        await using AtlasDbContext lockHolder = fixture.CreateContext();
+        await using IDbContextTransaction packLock = await lockHolder.Database.BeginTransactionAsync();
+        await lockHolder.VeillePacks
+            .Where(candidate => candidate.Id == pack.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(held => held.LikesCount, held => held.LikesCount));
+
+        Task[] deletions = Enumerable.Range(0, concurrentDeletions)
+            .Select(_ => Task.Run(async () =>
+            {
+                await using AtlasDbContext context = fixture.CreateContext();
+                await new UserRepository(context).DeleteAsync(leaver.Id, CancellationToken.None);
+            }))
+            .ToArray();
+
+        (await WaitForLockWaitersAsync(concurrentDeletions))
+            .Should().BeTrue("toutes les suppressions doivent attendre un verrou avant la libération du pack");
+        await packLock.CommitAsync();
+        await Task.WhenAll(deletions);
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            (await context.Users.CountAsync(user => user.Id == leaver.Id)).Should().Be(0);
+            int remainingLikes = await context.VeillePackLikes.CountAsync(like => like.VeillePackId == pack.Id);
+            remainingLikes.Should().Be(stayers.Length);
+            (await LikesCountAsync(context, pack))
+                .Should().Be(remainingLikes, "un compte supprimé plusieurs fois ne retire que son propre like");
+        }
+    }
+
     private static User NewUser(string label)
     {
         EmailAddress email = EmailAddress.Create($"{label}-{Guid.NewGuid():N}@example.com").Value!;
@@ -227,4 +282,29 @@ public sealed class UserCascadeDeleteTests(PostgresFixture fixture)
 
     private static Task<int> LikesCountAsync(AtlasDbContext context, VeillePack pack) =>
         context.VeillePacks.Where(candidate => candidate.Id == pack.Id).Select(candidate => candidate.LikesCount).SingleAsync();
+
+    /// <summary>
+    /// Attend (10 s au plus) qu'au moins <paramref name="expected"/> sessions de la base de test soient bloquées sur un
+    /// verrou.
+    /// </summary>
+    private async Task<bool> WaitForLockWaitersAsync(int expected)
+    {
+        await using AtlasDbContext probe = fixture.CreateContext();
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            int waiting = await probe.Database
+                .SqlQueryRaw<int>(
+                    "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity "
+                    + "WHERE wait_event_type = 'Lock' AND datname = current_database()")
+                .SingleAsync();
+            if (waiting >= expected)
+            {
+                return true;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return false;
+    }
 }
