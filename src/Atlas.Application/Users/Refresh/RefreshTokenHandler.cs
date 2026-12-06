@@ -47,8 +47,12 @@ internal sealed class RefreshTokenHandler(
             return Result<AuthTokensDto>.Fail(UserErrors.InvalidOrExpiredRefreshToken);
         }
 
+        // Compte supprimé ou plus actif (suspendu…) : la session ne se prolonge pas, même avec un refresh token
+        // valide — sinon le client obtiendrait un access token aussitôt refusé (401) et rejouerait le refresh à
+        // chaque requête. Le verrouillage temporaire (lockout) n'y fait pas obstacle : il ne protège que la saisie
+        // du mot de passe (cf. UserStatusExtensions.AllowsSession).
         User? user = await userRepository.GetByIdAsync(existing.UserId, cancellationToken);
-        if (user is null)
+        if (user is null || !user.Status.AllowsSession())
         {
             return Result<AuthTokensDto>.Fail(UserErrors.InvalidOrExpiredRefreshToken);
         }

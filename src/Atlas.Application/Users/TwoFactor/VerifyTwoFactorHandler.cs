@@ -25,8 +25,11 @@ internal sealed class VerifyTwoFactorHandler(
             return Result<AuthTokensDto>.Fail(UserErrors.InvalidTwoFactorChallenge);
         }
 
+        // Le défi (valable quelques minutes) ne vaut plus si, depuis l'étape mot de passe, le compte a été supprimé,
+        // n'est plus actif (suspendu : même règle que la validation des sessions) ou a désactivé son 2FA. Contrôlé
+        // avant le code : un compte non actif ne consomme pas de code de secours et n'obtient aucun jeton.
         User? user = await userRepository.GetByIdAsync(challengedUserId.Value, cancellationToken);
-        if (user is null || !user.TwoFactorEnabled || user.TwoFactorSecret is null)
+        if (user is null || !user.Status.AllowsSession() || !user.TwoFactorEnabled || user.TwoFactorSecret is null)
         {
             return Result<AuthTokensDto>.Fail(UserErrors.InvalidTwoFactorChallenge);
         }

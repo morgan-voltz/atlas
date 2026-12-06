@@ -3,8 +3,8 @@
 > Document de référence sur les exigences de sécurité technique et organisationnelle pour la mise en conformité du projet avec le RGPD et les bonnes pratiques de cybersécurité.
 > **Disclaimer** : ce document est rédigé par un dev pour un dev. Il pose 90% du chemin technique et conceptuel. Avant la mise en production avec de vrais utilisateurs payants, **une revue par un avocat data privacy est fortement recommandée** (compter 500–1500€ pour une analyse complète + rédaction des CGU/politique de confidentialité).
 
-**Version** : 1.0
-**Date de dernière mise à jour** : 26 mai 2026
+**Version** : 1.1
+**Date de dernière mise à jour** : 6 décembre 2026 (révocation des sessions à l'effacement, §5.4.3 et §8.1)
 
 ---
 
@@ -258,7 +258,9 @@ Si plusieurs services backend communiquent (futur) : **mTLS** (mutual TLS), où 
 
 - **JWT courts** : 15 à 60 minutes max
 - **Refresh tokens** stockés en httpOnly cookie, durée de vie 30 jours, rotation à chaque usage
-- **Révocation** possible côté serveur (liste noire en Redis)
+- **Révocation à l'effacement et à la suspension** : à chaque requête authentifiée, l'API vérifie que la session portée par l'access token est toujours honorée — compte existant **et** `Active` (`UserStatus.AllowsSession()`). Le jeton d'un compte supprimé (art. 17) ou suspendu est refusé en **401** (`WWW-Authenticate: Bearer error="invalid_token"`) sans attendre son expiration, et son refresh échoue. L'état du compte est retenu au plus `Auth:UserStatusCacheDuration` (30 s) par instance ; la suppression l'invalide immédiatement — dès la requête suivante — sur l'instance qui la traite, tandis qu'une **suspension** ne prend effet qu'à l'expiration de cette rétention tant qu'aucun use case ne l'invalide (aucun ne pose encore `Suspended`). Détail, mesures et limites multi-instance : `docs/17` §10.
+- **Le verrouillage temporaire (lockout) ne révoque pas les sessions** : il ne protège que la saisie du mot de passe (sinon, cinq échecs provoqués par un tiers déconnecteraient l'utilisateur de tous ses appareils).
+- **Pas encore de révocation des access tokens d'un compte actif** : après reset de mot de passe (qui révoque les refresh tokens) ou désactivation 2FA (qui ne révoque ni l'access token ni les refresh tokens), l'access token déjà émis reste valide ≤ 15 min : *security stamp* envisagé, cf. `docs/17` §10.
 - Sur mobile : tokens stockés dans **Keychain (iOS)** ou **Android Keystore**, jamais dans SharedPreferences/UserDefaults
 
 ### 5.5 Sécurité applicative — OWASP Top 10 (2021/2025)
@@ -458,7 +460,7 @@ Le RGPD donne 7 droits aux personnes concernées. Tu dois pouvoir les **honorer 
 | **Information** | 13-14 | Politique de confidentialité accessible partout |
 | **Accès** | 15 | Bouton "Télécharger mes données" → ZIP contenant un JSON structuré |
 | **Rectification** | 16 | Interface de modification du profil |
-| **Effacement** | 17 | Bouton "Supprimer mon compte" → suppression effective sous 30 jours |
+| **Effacement** | 17 | Bouton "Supprimer mon compte" → suppression effective sous 30 jours. Implémenté : `DELETE /account` efface immédiatement le compte et, en cascade, toutes ses données ; ses sessions sont révoquées dans la foulée (access token encore valide refusé en 401, refresh impossible — §5.4.3) |
 | **Limitation** | 18 | Possibilité de "geler" un compte sans le supprimer |
 | **Portabilité** | 20 | Export en format JSON/CSV structuré |
 | **Opposition** | 21 | Pour traitement basé sur intérêt légitime, possibilité de s'y opposer |

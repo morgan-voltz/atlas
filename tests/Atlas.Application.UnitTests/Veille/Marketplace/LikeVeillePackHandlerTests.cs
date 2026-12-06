@@ -60,19 +60,40 @@ public sealed class LikeVeillePackHandlerTests
         await _likes.DidNotReceive().AddAsync(Arg.Any<VeillePackLike>(), Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task Handle_returns_not_public_when_pack_is_private()
+    [Theory]
+    [InlineData(PackAccessCase.System)]
+    [InlineData(PackAccessCase.OwnPrivate)]
+    public async Task Handle_returns_not_public_for_visible_pack_outside_marketplace(PackAccessCase accessCase)
     {
-        VeillePack pack = VeillePack.CreateUserPack(
-            new UserId(Guid.NewGuid()), "p", "P", string.Empty, Now).Value!;
-        // Pas de publish() → reste Private
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "p");
         _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
 
         Result result = await CreateHandler().Handle(
-            new LikeVeillePackCommand(Guid.NewGuid(), "p"), CancellationToken.None);
+            new LikeVeillePackCommand(caller.Value, "p"), CancellationToken.None);
 
-        result.IsFailure.Should().BeTrue();
-        result.Error!.Code.Should().Be("veille.veille_pack_not_public");
+        result.Error.Should().Be(VeilleErrors.VeillePackNotPublic);
+        await _likes.DidNotReceive().AddAsync(Arg.Any<VeillePackLike>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(PackAccessCase.PrivateOfOther)]
+    [InlineData(PackAccessCase.InactiveSystem)]
+    [InlineData(PackAccessCase.InactivePublicOfOther)]
+    public async Task Handle_returns_not_found_for_pack_invisible_to_caller(PackAccessCase accessCase)
+    {
+        // Avant F-049 (correctif) : « not_public » sur le brouillon d'autrui, ce qui confirmait son existence.
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "p");
+        _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
+
+        Result result = await CreateHandler().Handle(
+            new LikeVeillePackCommand(caller.Value, "p"), CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
+        await _likes.DidNotReceive().AddAsync(Arg.Any<VeillePackLike>(), Arg.Any<CancellationToken>());
+        await _packs.DidNotReceive().IncrementLikesAsync(Arg.Any<VeillePackId>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

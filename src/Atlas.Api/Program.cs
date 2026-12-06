@@ -7,6 +7,7 @@ using Atlas.Application;
 using Atlas.Application.Common;
 using Atlas.Domain.Notifications;
 using Atlas.Infrastructure.Bodacc;
+using Atlas.Infrastructure.Cache;
 using Atlas.Infrastructure.Inpi;
 using Atlas.Infrastructure.Messaging;
 using Atlas.Infrastructure.Persistence;
@@ -71,6 +72,7 @@ builder.Services.AddInpiInfrastructure(builder.Configuration);
 builder.Services.AddBodaccInfrastructure(builder.Configuration);
 builder.Services.AddVeilleInfrastructure(builder.Configuration);
 builder.Services.AddStorageInfrastructure(builder.Configuration);
+builder.Services.AddCacheInfrastructure();
 builder.Services.AddScoped<FeedPollingJob>();
 builder.Services.AddScoped<FavoriteRefreshJob>();
 builder.Services.AddScoped<BodaccPollingJob>();
@@ -114,16 +116,19 @@ if (builder.Environment.IsDevelopment())
 AuthSettings authSettings = builder.Configuration.GetSection("Auth").Get<AuthSettings>() ?? new AuthSettings();
 builder.Services.AddSingleton(authSettings);
 
-// Validation des JWT via la clé de signature partagée avec l'émetteur.
+// Validation des JWT via la clé de signature partagée avec l'émetteur, puis de la session qu'ils portent
+// (compte existant et actif) : un jeton de compte supprimé ou suspendu est refusé en 401 (docs/17 §10).
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer();
+builder.Services.AddScoped<SessionValidationJwtBearerEvents>();
 
 builder.Services
     .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<ISigningKeyProvider>((options, keyProvider) =>
     {
         options.MapInboundClaims = false;
+        options.EventsType = typeof(SessionValidationJwtBearerEvents);
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -192,6 +197,10 @@ app.UseAuthorization();
 
 // Rate limiter après authentification pour partitionner par sub quand le user est connu.
 app.UseRateLimiter();
+
+// Filet de la révocation de session : un compte supprimé PENDANT une requête authentifiée (course, cache d'une
+// autre instance) fait échouer l'écriture (clé étrangère, ligne disparue) → 401 au lieu de 500 (docs/17 §10).
+app.UseRevokedSessionGuard();
 
 app.MapGet("/", () => Results.Ok(new { name = "Atlas API", status = "ok" }))
     .WithName("Root");

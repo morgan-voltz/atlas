@@ -98,6 +98,45 @@ public class RefreshTokenHandlerTests
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Handle_for_an_account_that_is_not_active_fails_without_rotating()
+    {
+        // Compte non actif (ici : email non vérifié ; idem pour un compte suspendu) : la session ne se prolonge
+        // pas, même avec un refresh token valide.
+        UserId userId = UserId.New();
+        RefreshToken active = RefreshToken.Issue(RefreshTokenId.New(), userId, "incoming-hash", Now, TimeSpan.FromDays(7));
+        _refreshTokens.GetByHashAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(active);
+        _users.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns(PendingUser(userId));
+
+        Result<AuthTokensDto> result = await CreateHandler()
+            .Handle(new RefreshTokenCommand("valid"), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("users.invalid_refresh_token");
+        active.RevokedAt.Should().BeNull();
+        await _refreshTokens.DidNotReceive().AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_for_a_temporarily_locked_out_account_still_rotates()
+    {
+        // Le verrouillage (lockout) ne protège que la saisie du mot de passe : il ne coupe pas les sessions
+        // ouvertes, sinon des échecs de connexion provoqués par un tiers déconnecteraient l'utilisateur.
+        UserId userId = UserId.New();
+        RefreshToken active = RefreshToken.Issue(RefreshTokenId.New(), userId, "incoming-hash", Now, TimeSpan.FromDays(7));
+        _refreshTokens.GetByHashAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(active);
+        User lockedOut = ActiveUser(userId);
+        lockedOut.RegisterFailedLogin(Now, maxAttempts: 1, lockoutDuration: TimeSpan.FromMinutes(15));
+        _users.GetByIdAsync(userId, Arg.Any<CancellationToken>()).Returns(lockedOut);
+
+        Result<AuthTokensDto> result = await CreateHandler()
+            .Handle(new RefreshTokenCommand("valid"), CancellationToken.None);
+
+        lockedOut.LockoutEndsAt.Should().BeAfter(Now);
+        result.IsSuccess.Should().BeTrue();
+    }
+
     private RefreshTokenHandler CreateHandler()
     {
         var factory = new AuthTokenFactory(_jwt, _tokens, _refreshTokens, _settings);
@@ -107,9 +146,14 @@ public class RefreshTokenHandlerTests
 
     private static User ActiveUser(UserId userId)
     {
-        EmailAddress email = EmailAddress.Create("user@example.com").Value!;
-        User user = User.Register(userId, email, PasswordHash.FromHash("stored"), "tok", Now, TimeSpan.FromHours(24));
+        User user = PendingUser(userId);
         user.ConfirmEmail("tok", Now);
         return user;
+    }
+
+    private static User PendingUser(UserId userId)
+    {
+        EmailAddress email = EmailAddress.Create("user@example.com").Value!;
+        return User.Register(userId, email, PasswordHash.FromHash("stored"), "tok", Now, TimeSpan.FromHours(24));
     }
 }

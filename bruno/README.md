@@ -198,8 +198,10 @@ vérification d'email — ce qui automatise entièrement un compte vérifié san
 
 - **`09-Flows`** : parcours de bout en bout sur un compte jetable — register → vérif email → login →
   export RGPD (assertions : bon compte, aucun hash de mot de passe) → logout → refresh refusé (401) →
-  suppression du compte → login impossible (401). Prouve l'invalidation du refresh au logout et
-  l'effacement RGPD.
+  suppression du compte → login impossible (401) → l'access token encore valide du compte supprimé
+  est refusé (401, étape 10 : révocation des sessions, `docs/17` §10). Prouve l'invalidation du
+  refresh au logout et l'effacement RGPD. ⚠️ En fin de dossier, `accessToken` contient le jeton de ce
+  compte **supprimé** : ne pas enchaîner d'autres dossiers derrière sans repasser par `01-Auth/Login`.
 - **`10-2FA-Flow`** : cycle 2FA complet — setup → enable → login renvoie un défi → verify → disable.
   Les codes **TOTP** sont calculés dans les pré-scripts via `crypto-js` (RFC 6238, SHA1 / 6 chiffres / 30 s).
 
@@ -212,8 +214,8 @@ npx @usebruno/cli run 10-2FA-Flow --env Local
 
 Les dossiers `11-Favorites`, `12-Devices`, `13-Veille` et `14-Veille-Packs` testent les
 endpoints individuels. Les requêtes nécessitent une variable `accessToken` valide —
-exécuter d'abord `01-Auth/Login` (capture `accessToken`) ou un flow complet
-(`09-Flows`).
+exécuter d'abord `01-Auth/Login` (capture `accessToken`). Pas `09-Flows` : il se termine
+sur le jeton d'un compte qu'il a supprimé, refusé en 401 partout.
 
 ```bash
 # Test ciblé d'un domaine après login

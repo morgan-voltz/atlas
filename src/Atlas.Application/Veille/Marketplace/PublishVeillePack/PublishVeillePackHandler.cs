@@ -24,9 +24,12 @@ internal sealed class PublishVeillePackHandler(
             return Result<VeillePackMarketplaceDto>.Fail(VeilleErrors.VeillePackNotFound);
         }
 
-        if (!pack.AuthorUserId.HasValue || !pack.AuthorUserId.Value.Equals(userId))
+        // Réservé à l'auteur : 403 sur un pack visible d'autrui (système, publié), 404 sur un brouillon
+        // d'autrui ou un pack désactivé pour ne pas en révéler l'existence (F-049).
+        Result authorized = pack.EnsureAuthoredBy(userId);
+        if (authorized.IsFailure)
         {
-            return Result<VeillePackMarketplaceDto>.Fail(VeilleErrors.VeillePackForbidden);
+            return Result<VeillePackMarketplaceDto>.Fail(authorized.Error!);
         }
 
         Result published = pack.Publish();

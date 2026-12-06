@@ -21,8 +21,11 @@ internal sealed class SyncVeillePackHandler(
         var userId = new UserId(request.UserId);
         string code = (request.PackCode ?? string.Empty).Trim().ToLowerInvariant();
 
+        // Même règle de visibilité qu'Apply, vérifiée AVANT l'inscription : un adhérent dont le pack a été
+        // repassé en brouillon par son auteur (Unpublish) ne peut plus en tirer l'état courant (404, comme un
+        // code inconnu) ; ses abonnements déjà créés lui restent.
         VeillePack? pack = await packRepository.GetByCodeAsync(code, cancellationToken);
-        if (pack is null || !pack.IsActive)
+        if (pack is null || !pack.IsVisibleTo(userId))
         {
             return Result<ApplyVeillePackResult>.Fail(VeilleErrors.VeillePackNotFound);
         }
