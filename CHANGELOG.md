@@ -983,13 +983,19 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   PI (F-007, F-015) — **HTTP 500** au lieu de 502, et interruption du job de rafraîchissement des
   favoris ; la liste des pièces (F-013) et les recherches PI (F-006, F-016) ne capturaient que
   `JsonException` (500 sur un charset inconnu), et une entrée `null` dans une liste de résultats PI
-  faisait échouer toute la recherche. Tous les corps JSON de l'INPI sont désormais lus par
-  `InpiResponseReader` : corps illisible → `inpi.unavailable` (502). Chaque rejet — illisible ou hors
-  contrat (fiche non objet, liste hors contrat, `sso/login` sans jeton, notice `null`, pièce sans
-  `%PDF-`) — est journalisé en `Warning` avec l'opération (route sans SIREN, terme, numéro ni id), le
-  statut, le type et la taille du contenu et la position de l'erreur JSON : jamais le corps ni le
-  message d'exception (jeton, dirigeants), jamais les identifiants. Les entrées `null` des listes PI
-  sont ignorées.
+  faisait échouer toute la recherche. Même issue pour un `charset=utf-7` (`NotSupportedException`)
+  sur toutes ces lectures, et, côté RNE, pour un JSON valide dont une chaîne lue n'est pas décodable
+  (octets UTF-8 invalides — Latin-1 servi sans charset ou sous `charset=utf-8` —, surrogate UTF-16
+  isolé) : System.Text.Json ne décode les chaînes d'un `JsonElement` qu'au mapping. Tous les corps
+  JSON de l'INPI sont désormais lus par `InpiResponseReader` (jeu de caractères vérifié avant
+  lecture, mapping RNE protégé par `TryMap`) : corps illisible → `inpi.unavailable` (502) ; une
+  chaîne non décodable rend indisponible toute la fiche, la page de recherche ou la liste, comme
+  pour un DTO PI. Chaque rejet — illisible ou hors contrat (fiche non objet, liste hors contrat,
+  `sso/login` sans jeton, notice `null`, pièce sans `%PDF-`) — est journalisé en `Warning` avec
+  l'opération (route sans SIREN, terme, numéro ni id), le statut, le type, le jeu de caractères et
+  la taille du contenu et la position de l'erreur JSON (chemin fait de noms de propriétés et
+  d'index) : jamais une valeur du corps ni le message d'exception (jeton, dirigeants), jamais les
+  identifiants. Les entrées `null` des listes PI sont ignorées.
 
 ### Sécurité
 
