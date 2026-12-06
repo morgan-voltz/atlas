@@ -43,9 +43,14 @@ script:pre-request {
       throw new Error(`${message} → envoi bloqué (mode ${mode || "inconnu"} : jouer le dossier dans le Runner, cf. bruno/README.md).`);
     },
 
-    // Code TOTP courant (RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 s) d'un secret Base32.
-    // Le bac à sable de Bruno n'a pas `crypto` mais a `crypto-js`.
-    totp(secret) {
+    // Pas TOTP courant (RFC 6238, « T » : temps Unix ÷ 30 s, arrondi à l'entier inférieur).
+    totpStep() {
+      return Math.floor(Date.now() / 1000 / 30);
+    },
+
+    // Code TOTP (RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 s) d'un secret Base32, au pas `step`
+    // (par défaut le pas courant). Le bac à sable de Bruno n'a pas `crypto` mais a `crypto-js`.
+    totp(secret, step) {
       const C = require("crypto-js");
       const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
       const clean = String(secret || "").toUpperCase().replace(/=+$/, "").replace(/[^A-Z2-7]/g, "");
@@ -55,7 +60,7 @@ script:pre-request {
       for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.substring(i, i + 8), 2));
       const keyWords = [];
       for (let i = 0; i < key.length; i++) keyWords[i >>> 2] |= (key[i] & 0xff) << (24 - (i % 4) * 8);
-      const counter = Math.floor(Date.now() / 1000 / 30);
+      const counter = Number.isInteger(step) ? step : this.totpStep();
       const message = C.lib.WordArray.create([Math.floor(counter / 0x100000000), counter >>> 0], 8);
       const hex = C.HmacSHA1(message, C.lib.WordArray.create(keyWords, key.length)).toString(C.enc.Hex);
       const hmac = [];
@@ -64,6 +69,29 @@ script:pre-request {
       const binary = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16)
         | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
       return (binary % 1000000).toString().padStart(6, "0");
+    },
+
+    // Code TOTP inédit pour la requête courante. L'API n'accepte chaque pas qu'une fois par compte
+    // (anti-rejeu, RFC 6238 §5.2) et seulement dans une fenêtre de ±1 pas autour du sien : deux
+    // étapes qui présentent le code du même pas de 30 s (enable puis verify, verify puis disable)
+    // prennent 401 `users.invalid_two_factor_code`. `stepVar` (variable runtime, vidée par le setup
+    // qui crée le secret) retient le dernier pas présenté. Vide : le pas courant. Sinon, le pas qui
+    // le suit, au plus tôt le pas courant ; si l'horloge n'a pas encore atteint le pas retenu, ce
+    // pas suivant sortirait de la fenêtre : on attend d'abord le changement de pas (≤ 30 s). Le pas
+    // est retenu dès l'envoi, que la requête aboutisse ou non : un code présenté n'est jamais rejoué.
+    async freshTotp(secret, stepVar) {
+      const last = Number(bru.getVar(stepVar));
+      let step = this.totpStep();
+      if (Number.isInteger(last) && last > 0) {
+        const waitMs = last * 30 * 1000 - Date.now();
+        if (waitMs > 0) {
+          console.log(`[atlas] code TOTP : le pas ${last} a déjà servi, attente du pas suivant (${Math.ceil(waitMs / 1000)} s).`);
+          await bru.sleep(waitMs + 250);
+        }
+        step = Math.max(this.totpStep(), last + 1);
+      }
+      bru.setVar(stepVar, step);
+      return this.totp(secret, step);
     },
 
     // Email unique d'un compte jetable : <préfixe>-<horodatage>-<aléa>@atlas.test.
@@ -257,7 +285,9 @@ docs {
   - **`atlas.createVerifiedAccount(emailVar, prefix, tokenVar)`** : compte jetable vérifié
     (inscription → `GET /dev/verification-token` → vérification), session préalablement remise à
     zéro.
+  - **`atlas.freshTotp(secret, stepVar)`** : code TOTP jamais présenté (l'API refuse le rejeu d'un
+    pas, RFC 6238 §5.2) ; attend au besoin le pas suivant (≤ 30 s).
   - **`atlas.resetSession()`**, **`atlas.forgetRefreshCookie()`**, **`atlas.prepareCleanup()`**,
     **`atlas.skip(message)`**, **`atlas.verifyAccount(email)`**, **`atlas.login(email, tokenVar)`**,
-    **`atlas.totp(secret)`**.
+    **`atlas.totp(secret, step)`**, **`atlas.totpStep()`**.
 }

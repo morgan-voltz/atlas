@@ -17,6 +17,8 @@ auth:bearer {
 script:post-response {
   const body = res.getBody();
   bru.setVar("tfaSecret", res.getStatus() === 200 && body && body.secret ? body.secret : "");
+  // Nouveau secret : aucun code encore présenté (cf. atlas.freshTotp).
+  bru.setVar("tfaLastStep", "");
 }
 
 assert {
@@ -25,5 +27,6 @@ assert {
 }
 
 docs {
-  Démarre la config 2FA et renvoie le secret Base32 (réutilisé pour calculer les codes TOTP).
+  Démarre la config 2FA et renvoie le secret Base32 (réutilisé pour calculer les codes TOTP, un code
+  inédit par étape : `atlas.freshTotp`, dernier pas présenté dans `tfaLastStep`, vidé ici).
 }

@@ -543,6 +543,10 @@ namespace Atlas.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("two_factor_enabled");
 
+                    b.Property<long?>("TwoFactorLastAcceptedStep")
+                        .HasColumnType("bigint")
+                        .HasColumnName("two_factor_last_accepted_step");
+
                     b.Property<string>("TwoFactorSecret")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")

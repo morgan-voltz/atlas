@@ -6,6 +6,7 @@ using Atlas.Domain.Security;
 using Atlas.Domain.Users;
 using Atlas.Shared.Result;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace Atlas.Application.UnitTests.Users;
@@ -13,6 +14,7 @@ namespace Atlas.Application.UnitTests.Users;
 public class VerifyTwoFactorHandlerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 27, 12, 0, 0, TimeSpan.Zero);
+    private const long Step = 59_400_000;
 
     private readonly ITwoFactorChallengeService _challenge = Substitute.For<ITwoFactorChallengeService>();
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
@@ -41,7 +43,8 @@ public class VerifyTwoFactorHandlerTests
         User user = EnabledUser();
         _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
-        _totp.VerifyCode("SECRET", "123456").Returns(true);
+        GivenTotpMatches("123456", Step);
+        _users.TryAcceptTwoFactorStepAsync(user.Id, Step, Arg.Any<CancellationToken>()).Returns(true);
 
         Result<AuthTokensDto> result = await CreateHandler()
             .Handle(new VerifyTwoFactorCommand("challenge", "123456"), CancellationToken.None);
@@ -49,6 +52,30 @@ public class VerifyTwoFactorHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.AccessToken.Should().Be("access-token");
         await _refreshTokens.Received(1).AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
+        await _users.Received(1).TryAcceptTwoFactorStepAsync(user.Id, Step, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_with_a_replayed_totp_issues_no_tokens()
+    {
+        // Défi + code interceptés, ou deux vérifications simultanées du même code : le pas est déjà consommé, la
+        // session ne s'ouvre pas (et ce code à 6 chiffres n'est pas un code de secours).
+        User user = EnabledUser();
+        _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        GivenTotpMatches("123456", Step);
+        _users.TryAcceptTwoFactorStepAsync(user.Id, Step, Arg.Any<CancellationToken>()).Returns(false);
+        _recoveryCodes.GetActiveByHashAsync(Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns((TwoFactorRecoveryCode?)null);
+
+        Result<AuthTokensDto> result = await CreateHandler()
+            .Handle(new VerifyTwoFactorCommand("challenge", "123456"), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("users.invalid_two_factor_code");
+        _jwt.DidNotReceive().Issue(Arg.Any<UserId>(), Arg.Any<EmailAddress>());
+        await _refreshTokens.DidNotReceive().AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -58,7 +85,7 @@ public class VerifyTwoFactorHandlerTests
         var recoveryCode = TwoFactorRecoveryCode.Create(user.Id, "code-hash", Now);
         _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
-        _totp.VerifyCode(Arg.Any<string>(), Arg.Any<string>()).Returns(false);
+        _totp.TryVerifyCode(Arg.Any<string>(), Arg.Any<string>(), out Arg.Any<long>()).Returns(false);
         _recoveryCodes.GetActiveByHashAsync(user.Id, "code-hash", Arg.Any<CancellationToken>()).Returns(recoveryCode);
 
         Result<AuthTokensDto> result = await CreateHandler()
@@ -91,7 +118,8 @@ public class VerifyTwoFactorHandlerTests
         Suspend(user);
         _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
-        _totp.VerifyCode("SECRET", "123456").Returns(true);
+        GivenTotpMatches("123456", Step);
+        _users.TryAcceptTwoFactorStepAsync(user.Id, Step, Arg.Any<CancellationToken>()).Returns(true);
 
         Result<AuthTokensDto> result = await CreateHandler()
             .Handle(new VerifyTwoFactorCommand("challenge", "123456"), CancellationToken.None);
@@ -101,6 +129,8 @@ public class VerifyTwoFactorHandlerTests
         _jwt.DidNotReceive().Issue(Arg.Any<UserId>(), Arg.Any<EmailAddress>());
         await _refreshTokens.DidNotReceive().AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _users.DidNotReceive()
+            .TryAcceptTwoFactorStepAsync(Arg.Any<UserId>(), Arg.Any<long>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -109,7 +139,7 @@ public class VerifyTwoFactorHandlerTests
         User user = EnabledUser();
         _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
-        _totp.VerifyCode(Arg.Any<string>(), Arg.Any<string>()).Returns(false);
+        _totp.TryVerifyCode(Arg.Any<string>(), Arg.Any<string>(), out Arg.Any<long>()).Returns(false);
         _recoveryCodes.GetActiveByHashAsync(Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns((TwoFactorRecoveryCode?)null);
 
@@ -123,9 +153,18 @@ public class VerifyTwoFactorHandlerTests
     private VerifyTwoFactorHandler CreateHandler()
     {
         var factory = new AuthTokenFactory(_jwt, _tokens, _refreshTokens, _settings);
+        var verifier = new TotpCodeVerifier(_totp, _users, NullLogger<TotpCodeVerifier>.Instance);
         return new VerifyTwoFactorHandler(
-            _challenge, _users, _recoveryCodes, _totp, _crypto, _tokens, _clock, _unitOfWork, factory);
+            _challenge, _users, _recoveryCodes, verifier, _crypto, _tokens, _clock, _unitOfWork, factory);
     }
+
+    private void GivenTotpMatches(string code, long timeStep) =>
+        _totp.TryVerifyCode("SECRET", code, out Arg.Any<long>())
+            .Returns(call =>
+            {
+                call[2] = timeStep;
+                return true;
+            });
 
     private static User EnabledUser()
     {

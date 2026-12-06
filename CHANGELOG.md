@@ -951,6 +951,13 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ; tests de
   non-régression des gardes sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur
   local) ; `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
+- **Liens d'email invalides en 400, doc alignée (6 décembre 2026)** : `docs/11` annonçait
+  `users.invalid_password_reset_token` en 401 alors que l'API répondait 400 (cas par défaut
+  d'`ErrorHttpMapping`, sans entrée), comme pour `users.invalid_verification_token`, absent de la doc.
+  400 est retenu et rendu explicite : jeton transmis en donnée sur un endpoint anonyme (pas une
+  authentification HTTP, RFC 9110 §15.5.2), et un 401 serait lu comme une session expirée par les
+  clients (refresh, rejeu, code métier perdu). Tests `EmailLinkTokenErrorTests` (verrous de
+  non-régression : le comportement était déjà 400). Détail : `docs/17` §11.3.
 
 ### Corrigé
 
@@ -1024,6 +1031,27 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   visible comme inexistant (`404 veille.veille_pack_not_found`, sans `403` ni `not_public` révélant un
   brouillon). Un adhérent dont le pack est dépublié perd l'accès au pack mais garde ses abonnements.
   Détail : fiche F-049 § « Règles de visibilité », `docs/11`.
+- **Anti-rejeu des codes TOTP (6 décembre 2026)** : un code 2FA restait accepté pendant toute sa
+  fenêtre de validité (jusqu'à 90 s) — au défi de connexion comme à l'activation et à la désactivation
+  (`VerifyTotp` ignorait le pas reconnu) : un couple défi + code intercepté rouvrait une session, deux
+  requêtes simultanées en ouvraient deux. Le dernier pas de temps accepté est désormais retenu par
+  compte (colonne `users.two_factor_last_accepted_step`, migration `AddTwoFactorLastAcceptedStep`) et
+  consommé par compare-and-set atomique en base (`IUserRepository.TryAcceptTwoFactorStepAsync`, valable
+  entre instances), depuis un point de vérification unique (`TotpCodeVerifier`) : un code dont le pas
+  est inférieur ou égal est refusé (`users.invalid_two_factor_code`, 401) et, de requêtes simultanées
+  portant le même code, une seule aboutit. La colonne est exclue des enregistrements de l'agrégat
+  `User` (pas de *lost update*) ; le point de vérification unique est verrouillé par un test
+  d'architecture (seuls `TotpCodeVerifier` et le setup dépendent d'`ITotpProvider`). Bruno `02-2FA` et
+  `10-2FA-Flow` adaptés : un code inédit par étape (aide de collection `atlas.freshTotp`), d'où jusqu'à
+  30 s d'attente du pas suivant par dossier. Constat annexe, non corrigé : les codes de secours ne
+  sont pas à usage unique en concurrence. Détail : `docs/17` §11.
+- **Lien de vérification d'email valable 24 jours au lieu de 24 h (6 décembre 2026)** :
+  `Auth:EmailVerificationTokenLifetime` valait `"24:00:00"`, que `TimeSpan` lit « j:hh:mm » dès que la
+  première composante atteint 24, soit 24 jours ; ramené à `"1.00:00:00"`. Inspection de toutes les
+  durées des `appsettings*.json` (les autres sont correctes ; `Auth:AccessTokenLifetime` n'est lue
+  nulle part, doublon de `Jwt:AccessTokenMinutes`) et verrou de régression `ConfigurationDurationsTests`
+  sur la configuration réelle de l'API, avec une garde contre toute durée « h:mm:ss » d'au moins 24 h.
+  Les liens déjà émis gardent leur échéance. Détail : `docs/17` §11.2.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

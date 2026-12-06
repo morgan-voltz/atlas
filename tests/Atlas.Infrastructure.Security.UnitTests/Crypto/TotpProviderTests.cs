@@ -40,31 +40,50 @@ public sealed class TotpProviderTests
     }
 
     [Fact]
-    public void VerifyCode_accepts_a_code_computed_for_the_current_time()
+    public void TryVerifyCode_accepts_a_code_computed_for_the_current_time_and_returns_its_time_step()
     {
         string secret = _provider.GenerateSecret();
         var totp = new Totp(Base32Encoding.ToBytes(secret));
-        string code = totp.ComputeTotp();
+        DateTime now = DateTime.UtcNow;
+        string code = totp.ComputeTotp(now);
 
-        _provider.VerifyCode(secret, code).Should().BeTrue();
+        _provider.TryVerifyCode(secret, code, out long timeStep).Should().BeTrue();
+        timeStep.Should().Be(TimeStepOf(now));
     }
 
     [Fact]
-    public void VerifyCode_rejects_a_random_code()
+    public void TryVerifyCode_returns_the_time_step_of_the_code_when_the_client_clock_is_one_step_ahead()
+    {
+        // Toléré par la fenêtre (+1 pas) : le pas rendu est celui du code, pas celui de l'horloge du serveur — c'est
+        // lui que l'anti-rejeu consomme.
+        string secret = _provider.GenerateSecret();
+        var totp = new Totp(Base32Encoding.ToBytes(secret));
+        DateTime ahead = DateTime.UtcNow.AddSeconds(30);
+        string code = totp.ComputeTotp(ahead);
+
+        _provider.TryVerifyCode(secret, code, out long timeStep).Should().BeTrue();
+        timeStep.Should().Be(TimeStepOf(ahead));
+    }
+
+    [Fact]
+    public void TryVerifyCode_rejects_a_random_code()
     {
         string secret = _provider.GenerateSecret();
 
-        _provider.VerifyCode(secret, "000000").Should().BeFalse();
+        _provider.TryVerifyCode(secret, "000000", out _).Should().BeFalse();
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void VerifyCode_rejects_empty_or_whitespace_code(string? code)
+    public void TryVerifyCode_rejects_empty_or_whitespace_code(string? code)
     {
         string secret = _provider.GenerateSecret();
 
-        _provider.VerifyCode(secret, code!).Should().BeFalse();
+        _provider.TryVerifyCode(secret, code!, out _).Should().BeFalse();
     }
+
+    // RFC 6238 §4 : T = ⌊(temps Unix − T0) / X⌋, avec T0 = 0 et X = 30 s.
+    private static long TimeStepOf(DateTime utc) => new DateTimeOffset(utc).ToUnixTimeSeconds() / 30;
 }

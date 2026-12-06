@@ -101,8 +101,9 @@ cd bruno                    # racine de la collection (obligatoire)
 npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
 ```
 
-- Environ 170 requêtes en ~40 s. Résultat attendu : tout vert ; les requêtes de `90-INPI-E2E-CI`
-  non taguées apparaissent « skipped » (dossier réservé à `--env CI`).
+- Environ 170 requêtes en ~40 s, plus jusqu'à 30 s d'attente dans chacun des dossiers `02-2FA` et
+  `10-2FA-Flow` (codes TOTP à usage unique, cf. ci-dessous). Résultat attendu : tout vert ; les
+  requêtes de `90-INPI-E2E-CI` non taguées apparaissent « skipped » (dossier réservé à `--env CI`).
 - Un dossier seul, ou une combinaison, passe de la même façon (`run 11-Favorites --env Local`,
   `run 22-Veille-Marketplace 08-Scenarios -r --env Local`) : chaque dossier crée et supprime ses
   propres comptes jetables, rien ne dépend d'un autre dossier ni d'un run précédent.
@@ -118,6 +119,11 @@ npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
   sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur local, cf. `bruno/README.md`).
 - Le bac à sable de script Bruno (mode sûr par défaut) **n'a pas** `require('crypto')` mais **a
   `crypto-js`** : les codes TOTP sont calculés par l'aide partagée `atlas.totp` (`bruno/collection.bru`).
+- **Un code TOTP ne sert qu'une fois** : l'API refuse tout code d'un pas de 30 s égal ou antérieur au
+  dernier accepté pour le compte (anti-rejeu, `docs/17` §11.1), en 401 `users.invalid_two_factor_code`.
+  Les parcours 2FA présentent donc à chaque étape (`enable`, `verify`, `disable`) un code inédit
+  (`atlas.freshTotp`) : pas courant, puis pas suivant (toléré par la fenêtre de ±1 pas), puis attente
+  du changement de pas (≤ 30 s) avant la désactivation.
 
 ### Run avec l'INPI RNE réel
 
