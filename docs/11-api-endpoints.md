@@ -82,7 +82,9 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `POST` | `/auth/2fa/disable` | 🔐 | Désactive la 2FA. Body `{ code }`. |
 | `POST` | `/auth/2fa/verify` | 🔓 🚦 | Valide le code TOTP lors d'une connexion. Body `{ challengeToken, code }`. Retourne `{ accessToken, expiresAt }` + cookie refresh. |
 
-**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Les codes de secours restent acceptés par `verify`. Cf. `docs/17` §11.
+**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Cf. `docs/17` §11.
+
+**Codes de secours à usage unique** : seul `verify` accepte un code de secours (en repli du TOTP, même champ `code`) ; `enable` et `disable` n'acceptent qu'un code TOTP — un code de secours y est refusé sans être consommé. Chaque code de secours n'ouvre qu'une session : rejoué, même avec un défi encore valide, ou présenté au même instant par plusieurs requêtes (une seule aboutit), il reçoit la réponse d'un code faux, `users.invalid_two_factor_code` (401). Cf. `docs/17` §15.
 
 ### Codes d'erreur principaux
 
@@ -93,7 +95,7 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `users.email_not_verified` | 403 | Compte non vérifié |
 | `users.account_locked` | 423 | Trop d'échecs (verrouillage temporaire) |
 | `users.invalid_refresh_token` | 401 | Cookie refresh invalide/expiré |
-| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide |
+| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide **ou déjà utilisé** |
 | `users.invalid_two_factor_challenge` | 401 | Challenge token expiré/invalide |
 | `users.invalid_verification_token` | 400 | Lien de vérification d'email invalide ou expiré (`GET /auth/verify-email`) |
 | `users.invalid_password_reset_token` | 400 | Lien de réinitialisation invalide ou expiré (`POST /auth/reset-password`) |
