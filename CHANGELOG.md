@@ -934,6 +934,16 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `subscription_limit_reached`, `already_subscribed`, …) explicitement traduits
   en 404 / 409 / 403 / 502 par `ErrorHttpMapping` au lieu de retomber en 400
   par défaut.
+- **Collection Bruno autonome (décembre 2026)** : chaque dossier crée ses comptes jetables
+  vérifiés (`GET /dev/verification-token`) et les supprime en fin de dossier ; jetons vidés en
+  début de dossier, capturés seulement sur succès ; plus aucune étape manuelle (vérification
+  d'email, TOTP). Script de collection `bruno/collection.bru` : gardes par tag (`inpi-pi` exige
+  `ATLAS_BRUNO_ALLOW_PI=1`, `inpi-rne` exige `bruno/.env` avec coupe-circuit après un Connect
+  refusé), `90-INPI-E2E-CI` sauté hors `--env CI`. `14-Veille-Packs` et `22-Veille-Marketplace`
+  réalignés sur l'API réelle (`cabinet-pi`, Apply / Sync 200, `authorUserId` / `visibility`,
+  deux comptes). Commande locale par défaut :
+  `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ;
+  `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
 
 ### Sécurité
 

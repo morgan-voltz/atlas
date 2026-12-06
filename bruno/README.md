@@ -1,11 +1,15 @@
 # Collection Bruno — Atlas API
 
 Tests d'API versionnés avec [Bruno](https://www.usebruno.com/) (fichiers `.bru` en clair,
-git-friendly). Couvre tout le parcours backend : auth, 2FA, connexion INPI, entreprises,
-marques, historique, compte/RGPD, **favoris (F-017 + F-018 marques/brevets), devices push
-(F-020), veille (F-041 à F-048), packs (F-042), téléchargements en masse (F-014), actes /
-bilans individuels (F-013), brevets (F-015 / F-016), exports CSV favoris (F-021) et rapport
-PDF de fiche entreprise (F-022)**.
+git-friendly). Ils couvrent l'auth (inscription, vérification, login, refresh, 2FA, verrouillage),
+la connexion INPI, les entreprises, marques et brevets, l'historique, le compte / RGPD, les favoris
+(F-017, F-018), les devices push (F-020), la veille (F-041 à F-049), les téléchargements en masse
+(F-014), les actes / bilans (F-013), les exports CSV (F-021), le rapport PDF (F-022) et les
+préférences d'accessibilité. Ne sont pas couverts : `resend-verification`, `forgot-password` et
+`reset-password` (aucun `.bru`).
+
+Mode d'emploi complet du harness (base, migrations, API, INPI) :
+[`docs/13-harness-test-local-e2e.md`](../docs/13-harness-test-local-e2e.md).
 
 ## Prérequis : démarrer le harness local
 
@@ -13,7 +17,7 @@ Depuis la racine du dépôt :
 
 ```bash
 # 1. PostgreSQL de dev (conteneur sur le port hôte 5433, pour ne pas heurter un PG natif sur 5432)
-docker compose up -d
+docker compose up -d        # ou, sans Docker : podman compose up -d
 
 # 2. Appliquer le schéma
 dotnet ef database update --project src/Atlas.Infrastructure.Persistence
@@ -24,217 +28,261 @@ dotnet run --project src/Atlas.Api --launch-profile http
 
 L'API démarre en environnement `Development` :
 - clés JWT (RS256) et clé de chiffrement générées automatiquement ;
-- emails **non envoyés** — le lien de vérification est écrit dans les logs (`LoggingEmailSender`) ;
-- push **non envoyés** — `LoggingNotificationDispatcher` log à la place (sauf si `Fcm:*` / `Apns:*` / `Wns:*` configurés) ;
-- cache en mémoire (pas de Redis requis).
+- emails **non envoyés** : le lien de vérification est écrit dans les logs et le token est capturé
+  pour `GET /dev/verification-token` (`CapturingEmailSender`) ;
+- endpoints `/dev/*` mappés (absents en production), dont `GET /dev/verification-token?email=`
+  qu'utilise toute la collection pour vérifier ses comptes sans lire les logs ;
+- push **non envoyés** (`LoggingNotificationDispatcher`, sauf `Fcm:*` / `Apns:*` / `Wns:*` configurés) ;
+- cache en mémoire (pas de Redis requis) ; jobs Hangfire actifs (sources et packs de veille seedés).
 
-## Utilisation dans l'app Bruno
+## Principes de la collection
 
-1. Ouvrir le dossier `bruno/` dans Bruno (*Open Collection*).
-2. Sélectionner l'environnement **Local** (en haut à droite).
-3. Jouer les requêtes dans l'ordre des dossiers (`01-Auth` → `14-Veille-Packs`).
+- **Chaque dossier est autonome et idempotent.** Il crée ses propres comptes jetables
+  (`<préfixe>-<horodatage>-<aléa>@atlas.test`, inscription → `GET /dev/verification-token` →
+  vérification → login), ne dépend d'aucun état laissé par un autre dossier et les supprime en
+  fin de dossier (`DELETE /account` : la cascade RGPD efface favoris, abonnements, packs, likes,
+  signalements, credentials INPI…). Un dossier passe seul, dans n'importe quelle combinaison et
+  deux fois de suite. **Aucune étape manuelle.**
+- **Aucune fuite de jeton entre dossiers.** `accessToken` est vidé au début de chaque dossier,
+  capturé uniquement sur succès et vidé en cas d'échec : une étape ratée fait échouer la suite du
+  dossier en 401, jamais avec le jeton d'un autre compte ni un `Bearer {{accessToken}}` littéral.
+- **Gardes INPI par tag**, appliquées par le script de collection (cf. ci-dessous) : un run
+  récursif à la racine reste sûr quel que soit l'environnement, même sans `--exclude-tags`.
 
-### Organisation des dossiers
+Le script de collection [`collection.bru`](collection.bru) s'exécute avant celui de chaque requête
+(app et CLI). Il porte les gardes et des aides partagées, appelées depuis les pré-scripts :
 
-| Dossier | Feature | Endpoints |
-|---|---|---|
-| `01-Auth` | F-001 | Register, Verify Email, Login, Refresh, Logout |
-| `02-2FA` | F-002 | Setup, Enable, Disable, Verify Challenge |
-| `03-INPI` | F-003 | Connect, Status, Disconnect |
-| `04-Companies` | F-004 / F-005 | Search, Detail |
-| `05-Trademarks` | F-006 / F-007 | Search, Detail, Image |
-| `06-Search History` | F-008 | List |
-| `07-Account` | F-012 (RGPD) | Export, Delete (destructif) |
-| `08-Scenarios` | tests négatifs / sécurité | sans accès INPI |
-| `09-Flows` | E2E inscription → RGPD | sans accès INPI |
-| `10-2FA-Flow` | E2E cycle 2FA | sans accès INPI |
-| `11-Favorites` | **F-017** | Add, List, Remove |
-| `12-Devices` | **F-020** | Register, List, Unregister |
-| `13-Veille` | **F-041 / F-043 / F-044** | Recent items, Add source, Subscriptions, Unsubscribe, Timeline, Set item state |
-| `14-Veille-Packs` | **F-042** | Catalog, Mine, Apply, Sync |
-| `15-Downloads` | **F-014** | Request bulk (empty/invalid/too-many/accepted), Get status, Not found, Download archive |
-| `16-Company-Attachments` | **F-013** | List (capture `attachmentId` / `confidentialAttachmentId`), Download (PDF), Download not found (404), Download confidential (403) |
-| `17-Patents` | **F-015 / F-016** | Search (capture `publicationNumber`), Search empty (400), Detail, Detail not found (404) |
-| `18-IP-Favorites` | **F-018** | Trademarks Add/List/Remove (+ Add invalid 400) + Patents Add/List/Remove (+ Add invalid 400) |
-| `19-Favorites-Export` | **F-021** | Companies CSV, Trademarks CSV, Patents CSV, Empty CSV (header only) |
-| `20-Company-Report` | **F-022** | Report PDF, Report not found (404) |
-| `21-Feed-Rules` | **F-046** | 01 Create rule, 02 List, 03 Update, 04 Delete + Create empty (400) |
-| `22-Veille-Marketplace` | **F-049** | 01 List community, 02 Create user pack, 03 My authored, 04 Publish, 05 Like, 06 Unlike, 07 Report, 08 Unpublish |
-| `23-Accessibility` | **Lot 5c** | 01 Get defaults, 02 Update, 03 Round-trip (GET reflects PUT) |
-| `24-Rules-Flow` | E2E F-046 | 01 Create → 02 List contains → 03 Patch → 04 Delete → 05 List excludes |
-| `90-INPI-E2E-CI` | **Lot 10 — E2E INPI réel** | Register → Verify → Login → INPI Connect → Status → Company Detail/Search → Trademark Search/Detail → Patent Search → Attachments → INPI Disconnect → Account Delete (cleanup) |
-
-### `90-INPI-E2E-CI` — workflow GitHub Actions automatisé
-
-Ce dossier est orchestré pour tourner dans GitHub Actions contre l'INPI **réel** :
-le workflow `.github/workflows/bruno-inpi-e2e.yml` se déclenche manuellement
-(bouton « Run workflow ») ou en nightly (cron `0 2 * * *` UTC).
-
-**Secrets repo requis** (Settings → Secrets and variables → Actions → New repository secret) :
-
-| Secret | Contenu |
+| Aide | Rôle |
 |---|---|
-| `INPI_USERNAME` | Identifiant API INPI (data.inpi.fr > « Mes accès API ») |
-| `INPI_PASSWORD` | Mot de passe associé (sera entouré de quotes simples si caractères spéciaux) |
+| `atlas.createVerifiedAccount(emailVar, prefix, tokenVar)` | Compte jetable vérifié (inscription → token de dev → vérification) ; vide `tokenVar` d'abord, pose l'email dans `emailVar`. La requête qui l'appelle (`POST /auth/login`) se connecte et capture le jeton. |
+| `atlas.verifyAccount(email)` / `atlas.login(email, tokenVar)` | Vérifie / connecte un compte existant (nettoyage d'un compte laissé non vérifié). |
+| `atlas.totp(secret)` | Code TOTP courant (RFC 6238, SHA1 / 6 chiffres / 30 s) via `crypto-js`. |
+| `atlas.uniqueEmail(prefix)` | Email jetable unique. |
 
-**Environnement Bruno** : `environments/CI.bru` — `baseUrl=http://localhost:5023`,
-email unique par run (`e2e-{{GITHUB_RUN_ID}}@atlas-ci.test`), credentials INPI
-injectés via `bruno/.env` créé à la volée depuis les secrets GitHub.
+## Commandes (CLI)
 
-**Étapes PI exclues par défaut** (décembre 2026) : les requêtes qui appellent la PI de l'INPI
-(`05-Trademarks`, `17-Patents` et les étapes 09-11 de ce dossier) portent le tag `inpi-pi`. Le
-workflow les filtre avec `--exclude-tags inpi-pi` tant que le login de la passerelle
-`api-gateway.inpi.fr` refuse le mot de passe du compte (cf. `docs/03`) : chaque requête PI y fait une
-tentative de login ratée, avec un risque de verrouillage du compte réel. Pour les rejouer après
-réinitialisation du mot de passe : « Run workflow » avec `include_pi` coché.
-
-**Lancement local équivalent** (Bruno CLI installé via `npm install -g @usebruno/cli@4.4.0`,
-API démarrée sur `localhost:5023`, `bruno/.env` rempli). `GITHUB_RUN_ID` rend l'email unique :
+Toujours depuis `bruno/` (sinon : `You can run only at the root of a collection`). CLI épinglé
+en 4.4.0 (comme le nightly) : `--exclude-tags` et l'héritage des tags de dossier en dépendent.
 
 ```bash
 cd bruno
-GITHUB_RUN_ID=local-$(date +%s) bru run "90-INPI-E2E-CI" --env CI --exclude-tags inpi-pi
+
+# Commande sûre par défaut : toute la collection, sans INPI réel ni PI (~40 s, ~170 requêtes)
+npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
+
+# Un dossier seul, ou plusieurs dans un même run (joués dans l'ordre donné)
+npx --yes @usebruno/cli@4.4.0 run 11-Favorites --env Local
+npx --yes @usebruno/cli@4.4.0 run 22-Veille-Marketplace 14-Veille-Packs 08-Scenarios -r --env Local
+
+# Rapport JSON (ou --reporter-junit / --reporter-html)
+npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne --reporter-json ../bruno-results.json
 ```
 
-### Étape manuelle : vérification de l'email
+- **`-r`** descend dans les sous-dossiers (nécessaire pour `08-Scenarios/Lockout`). `run` **sans
+  chemin** joue toute la collection récursivement, même sans `-r`.
+- Les dossiers listés partagent les variables runtime ; c'est sans effet sur le résultat puisque
+  chaque dossier repart de zéro (comptes et jetons propres).
+- Résultat attendu de la commande par défaut : tout vert **sauf** les requêtes listées dans
+  « Échecs attendus » ci-dessous, et les 5 requêtes de `90-INPI-E2E-CI` non taguées, **sautées**
+  hors environnement CI.
 
-`Register` n'envoie pas d'email en dev. Après l'avoir joué, récupérer le lien dans les
-logs de l'API :
+### Avec l'INPI RNE réel (`bruno/.env` requis)
 
+```bash
+npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi
 ```
-[DEV] Email de vérification ... ?userId=<GUID>&token=<TOKEN>
+
+Ajoute les requêtes `inpi-rne` : `03-INPI` (Connect, Status connecté), `04-Companies`,
+`16-Company-Attachments`, `20-Company-Report`. Chaque dossier ouvre **sa propre** session INPI sur
+son compte jetable et la ferme (`INPI Disconnect` puis suppression du compte) : environ 4 logins
+SSO RNE et une dizaine d'appels RNE par run. Les identifiants du `.env` ne sont validés que contre
+le RNE (`sso/login`) : aucun appel PI.
+
+### Avec la PI (marques / brevets) — seulement après réinitialisation du mot de passe passerelle
+
+```bash
+ATLAS_BRUNO_ALLOW_PI=1 npx --yes @usebruno/cli@4.4.0 run -r --env Local
 ```
 
-Copier `<GUID>` dans la variable d'env `userId` et `<TOKEN>` dans `verificationToken`,
-puis jouer `Verify Email`. `Login` capture ensuite l'`accessToken` dans une variable
-runtime réutilisée par toutes les requêtes protégées.
+À ne lancer qu'une fois le login de la passerelle `api-gateway.inpi.fr` réparé (cf. ci-dessous).
+Exporter `ATLAS_BRUNO_ALLOW_PI` pour le seul run concerné ; ne pas l'écrire dans `bruno/.env`.
 
-### Variables d'environnement (`environments/Local.bru`)
+### Équivalent local du nightly (`90-INPI-E2E-CI`)
+
+```bash
+npx --yes @usebruno/cli@4.4.0 run 90-INPI-E2E-CI --env CI --exclude-tags inpi-pi
+```
+
+Sans `bruno/.env`, seules les étapes 01-04 et 14 sont jouées (les étapes `inpi-rne` se sautent) ;
+avec `bruno/.env`, l'enchaînement RNE réel complet. `GITHUB_RUN_ID` n'est plus nécessaire en
+local : sans lui, `01 Register` génère `e2e-local-<horodatage>@atlas-ci.test`. Différences avec
+le nightly : build Release, `BackgroundJobs__Enabled=false`, PostgreSQL 16.
+
+## Tags INPI et gardes
+
+| Tag / garde | Requêtes | Exclu par défaut | Garde du script de collection |
+|---|---|---|---|
+| `inpi-rne` | Exigent une vraie session INPI RNE : `03-INPI/03 INPI Connect` et `04 Status - connecté`, dossiers entiers `04-Companies`, `16-Company-Attachments`, `20-Company-Report` (tag de dossier dans `folder.bru`), les `INPI Connect` de `05` et `17`, `90-INPI-E2E-CI` 05-08, 12-13 | oui | Sautée si `INPI_USERNAME` / `INPI_PASSWORD` manquent (jamais de placeholder envoyé), ou si un `INPI Connect` a déjà échoué dans le run (coupe-circuit : un seul login refusé par run). |
+| `inpi-pi` | Endpoints PI d'Atlas (`/trademarks`, `/patents`) : dossiers entiers `05-Trademarks` et `17-Patents`, `08-Scenarios/13`, `90-INPI-E2E-CI` 09-11 | oui | Sautée sauf `ATLAS_BRUNO_ALLOW_PI=1`, **quels que soient l'environnement et les flags**. |
+| `90-INPI-E2E-CI` (`folder.bru`) | Tout le dossier | — | Sauté hors environnement `CI` (pas de `ciEmail`) : un run sous `--env Local` n'envoie jamais son `POST /inpi/connection`. |
+
+`08-Scenarios/13` et `17-Patents/02` n'atteignent pas l'INPI (compte jamais connecté, ou
+validation avant toute résolution INPI) ; ils portent quand même `inpi-pi` par politique :
+**aucun appel aux endpoints PI d'Atlas sans opt-in explicite.**
+
+Hors `90-INPI-E2E-CI` (où l'étape 13 est taguée `inpi-rne` avec le reste de la session), les
+`INPI Disconnect` ne portent pas de tag propre : ils n'appellent pas l'INPI (suppression locale,
+idempotente) et servent de nettoyage garanti. Dans les dossiers tagués en entier, ils héritent du
+tag du dossier. La suppression du compte jetable purge de toute façon ses credentials en cascade.
+
+> **PI : identifiants distincts et risque de verrouillage.** `INPI Connect` ne valide le couple
+> que contre le RNE ; le même couple sert ensuite à la passerelle PI `api-gateway.inpi.fr`, qui a
+> son propre mot de passe depuis son redéploiement du 29/06/2026 (cf. `docs/03` §1.2, F-006). Tant
+> qu'il n'est pas réinitialisé, toute requête PI d'un compte connecté répond
+> `400 inpi.invalid_credentials` et refait un login refusé sur le compte réel (la session PI n'est
+> mise en cache qu'après succès). D'où l'opt-in obligatoire.
+
+> **Accès API requis.** Un compte portail inpi.fr standard n'est **pas** habilité à l'API :
+> `Connect` renvoie **403 `inpi.api_access_not_allowed`**. Activer l'accès via data.inpi.fr →
+> « Mes accès API / SFTP » et utiliser les identifiants techniques fournis.
+
+## Organisation des dossiers
+
+Chaque dossier commence par `01 Compte jetable` (ou un parcours d'inscription explicite) et finit
+par `99 Nettoyage - compte jetable` (ou une suppression de compte équivalente).
+
+| Dossier | Feature | Contenu | Mode |
+|---|---|---|---|
+| `01-Auth` | F-001 | Register (email unique, 200 exigé) → Dev fetch verification token → Verify Email → Login → Refresh → Logout → nettoyage | défaut |
+| `02-2FA` | F-002 | Setup → Enable → Login (défi 2FA) → Verify Challenge → Disable ; TOTP via `atlas.totp` | défaut |
+| `03-INPI` | F-003 | Status non connecté → Connect → Status connecté → Disconnect (idempotent) → Status | défaut + `inpi-rne` |
+| `04-Companies` | F-004 / F-005 | Connect → Search → Detail → Disconnect | `inpi-rne` |
+| `05-Trademarks` | F-006 / F-007 | Connect → Search → Detail → Image → Disconnect | `inpi-pi` |
+| `06-Search History` | F-008 | List (vide pour un compte neuf) | défaut |
+| `07-Account` | F-012 (RGPD) | Export (bon compte, aucune donnée sensible) → Delete (sert de nettoyage) | défaut |
+| `08-Scenarios` | sécurité / validation | mot de passe faible, email invalide, login non vérifié (403), mauvais mot de passe (401), JWT absent / trafiqué (401), SIREN invalide (400), INPI non connecté (`connected:false`, 409), compte non vérifié supprimé en fin ; sous-dossier `Lockout` (5 échecs → 423, compte supprimé avec le jeton obtenu avant le verrou) | défaut (+ `13` en `inpi-pi`) |
+| `09-Flows` | E2E inscription → RGPD | register → vérif → login → export → logout → refresh refusé → suppression → login refusé → ancien jeton refusé | défaut |
+| `10-2FA-Flow` | E2E 2FA | register → vérif → login → setup → enable → défi → verify → disable → suppression | défaut |
+| `11-Favorites` | F-017 | Add (204) → List → Remove (204) → List vide | défaut |
+| `12-Devices` | F-020 | Register (jeton push unique) → List (sans `token`) → Unregister | défaut |
+| `13-Veille` | F-041 / F-043 / F-044 | Recent items → Add source (201) → Subscriptions → Unsubscribe → Timeline → Set item state inconnu (404) → Set item state | défaut |
+| `14-Veille-Packs` | F-042 | Catalog (`cabinet-pi`) → Mine vide → Apply (200) → Mine (`appliedVersion` / `currentVersion`) → Sync (200) | défaut |
+| `15-Downloads` | F-014 | Validations (400) → Request bulk (202) → Get status (jamais Ready sans INPI) → not found (404) → Download archive (409 `downloads.not_ready`) | défaut |
+| `16-Company-Attachments` | F-013 | Connect → List → Download (PDF) → Download not found (404) → cas confidentiel (403, si `confidentialSiren`) → Disconnect | `inpi-rne` |
+| `17-Patents` | F-015 / F-016 | Search sans critère (400) → Connect → Search → Detail → Detail not found (404) → Disconnect | `inpi-pi` |
+| `18-IP-Favorites` | F-018 | Marques et brevets : Add (204) → List → Remove (204), + Add invalide (400) ×2 | défaut |
+| `19-Favorites-Export` | F-021 | CSV vide (en-tête seule) → favori entreprise / marque / brevet + CSV correspondant (une ligne) | défaut |
+| `20-Company-Report` | F-022 | Connect → Report PDF → Report not found (404) → Disconnect | `inpi-rne` |
+| `21-Feed-Rules` | F-046 | Create (201) → List → Update → Delete → Create vide (400) | défaut |
+| `22-Veille-Marketplace` | F-049 | **Deux comptes** (auteur, communauté) : source + pack brouillon (201) → code déjà pris (409) → mine/authored → catalogue F-042 sans le brouillon → like du brouillon refusé (404) → Publish → community → Like ×2 (`likesCount` 1) → Unlike → Report (202) → Unpublish par un non-auteur (403) → Unpublish → like refusé (404) | défaut |
+| `23-Accessibility` | Lot 5c | Valeurs par défaut exactes → Update → Round-trip | défaut |
+| `24-Rules-Flow` | E2E F-046 | Create → List contient → Patch → Delete → List exclut | défaut |
+| `90-INPI-E2E-CI` | Lot 10 — INPI réel | Register → Verify → Login → Connect → Status → fiche / recherche entreprise → (PI 09-11) → actes → Disconnect → suppression | `--env CI` uniquement |
+
+### Échecs attendus (correctifs d'autres chantiers non mergés)
+
+| Requête | Mode | Échoue parce que… | Correctif |
+|---|---|---|---|
+| `09-Flows/10 Old token after delete (401)` | défaut | le jeton (JWT, 15 min) d'un compte supprimé est encore honoré (200 sur `GET /search-history`) | `fix/auth-jeton-compte-supprime` |
+| `22-Veille-Marketplace/08 Catalog excludes draft (F-049)` | défaut | `GET /veille/packs` liste les brouillons privés de tous les utilisateurs | `fix/F-049-packs-prives` |
+| `16-Company-Attachments/04 Download attachment` | `inpi-rne` | l'API appelle une route de téléchargement que l'INPI ne documente pas | `fix/F-013-telechargement-rne` |
+
+Le cas 403 de `16-Company-Attachments` (07) n'est pas couvert tant que `confidentialSiren` est vide :
+la requête est alors sautée avec un message « NON TESTÉ » explicite (RENAULT, le SIREN par défaut,
+n'a aucun document confidentiel).
+
+## Variables (`environments/Local.bru`)
 
 | Variable | Rôle |
 |---|---|
 | `baseUrl` | URL de l'API (`http://localhost:5023`) |
-| `email` / `password` | Compte de test |
-| `userId` / `verificationToken` | Vérification email (copiés depuis les logs) |
-| `challengeToken` / `totpCode` | Parcours 2FA (TOTP à générer depuis le `secret` de Setup) |
-| `siren` | SIREN pour la fiche entreprise (défaut RENAULT) |
-| `companyName` | Nom snapshot pour le marquage favori (défaut Renault) |
-| `depositNumber` | Numéro de dépôt pour la notice de marque |
-| `inpiUsername` / `inpiPassword` | **Identifiants techniques API INPI** — lus depuis `bruno/.env` (cf. ci-dessous) |
-| `feedSourceUrl` | URL d'un flux RSS pour `13-Veille/Add source` (défaut .NET Blog) |
-| `feedItemId` / `subscriptionId` | Capturés runtime par `13-Veille/Recent items` et `Add source` |
-| `packCode` | Code de pack pour `Apply`/`Sync` (défaut `pi-cabinet`) |
-| `deviceToken` / `devicePlatform` / `deviceId` | Pour `12-Devices` ; `deviceId` capturé runtime par `Register` |
-| `bulkJobId` | Capturé runtime par `15-Downloads/04 Request bulk (accepted)` et réutilisé par les calls suivants |
-| `attachmentId` / `confidentialAttachmentId` | IDs d'attachments (F-013) — capturés runtime par `16-Company-Attachments/List` (premier item ouvert + premier confidentiel) |
-| `publicationNumber` | Numéro de publication brevet (F-015 / F-018) — capturé runtime par `17-Patents/Search` |
-| `patentTitle` / `patentInventor` / `patentApplicant` | Critères de recherche brevet (F-016) — au moins un requis |
-| `siren404` | SIREN Luhn-valide mais inexistant côté INPI (défaut `123456782`) — utilisé pour `20-Company-Report/Report not found (404)` |
-| `ruleId` | ID de règle de surveillance (F-046) — capturé runtime par `21-Feed-Rules/01 Create rule` et `24-Rules-Flow/01` |
-| `userPackCode` | Code de pack utilisateur (F-049) — défaut `bruno-test-pack`, capturé par `22-Veille-Marketplace/02 Create user pack` |
-| `communityPackCode` | Code d'un pack publié à liker / unliker / signaler (F-049) — défaut `pi-cabinet` (pack système) |
+| `password` | Mot de passe de tous les comptes jetables |
+| `accessToken` | Jeton du compte jetable du dossier en cours (runtime ; vide dans l'environnement pour ne jamais envoyer de littéral) |
+| `communityAccessToken` / `freshAccessToken` / `lockAccessToken` | Jetons secondaires : compte communauté (22), compte non vérifié et compte verrouillé (08) |
+| `email` / `accountEmail` | Emails jetables (runtime) : `01-Auth` / les autres dossiers |
+| `userId` / `verificationToken` | Capturés par `01-Auth/02 Dev fetch verification token` |
+| `challengeToken` / `totpCode` | Parcours 2FA (runtime, calculés) |
+| `siren` / `companyName` | SIREN et nom de test (défaut RENAULT, 552032534) |
+| `siren404` | SIREN valide (Luhn) mais inexistant (défaut `123456782`) pour `20/04` |
+| `confidentialSiren` | SIREN d'une société ayant déclaré ses comptes confidentiels, pour le cas 403 de `16` (vide par défaut → cas non testé) |
+| `depositNumber` / `publicationNumber` | Marque (4074462) et brevet (EP2937234A1) de test ; `publicationNumber` est recapturé par `17/04 Search` |
+| `patentTitle` / `patentInventor` / `patentApplicant` | Critères de `17/04 Search` (déposant `renault` par défaut) |
+| `inpiUsername` / `inpiPassword` | **Identifiants techniques API INPI**, lus dans `bruno/.env` |
+| `feedSourceUrl` | Flux RSS de test (.NET Blog, source seedée : aucun appel réseau à l'ajout) |
+| `packCode` | Pack système pour Apply / Sync (`cabinet-pi`, cf. `src/Atlas.Api/Veille/VeilleCatalog.cs`) |
+| `packSubscriptionId` / `userPackCode` | Abonnement source et code (unique) du pack utilisateur de `22` (runtime) |
+| `deviceToken` / `devicePlatform` / `deviceId` | `12-Devices` (jeton push régénéré à chaque run, `deviceId` capturé) |
+| `feedItemId` / `subscriptionId` / `ruleId` / `bulkJobId` / `manySirens` / `attachmentId` / `confidentialAttachmentId` | Capturés en cours de dossier (runtime) |
+
+Une variable capturée n'est posée que sur succès et vidée sinon.
 
 ### Secrets : `bruno/.env` (jamais commité)
 
-Les identifiants INPI ne vivent **pas** dans le fichier d'environnement versionné. Copier
-`bruno/.env.example` en `bruno/.env` (gitignoré) et y renseigner :
+Les identifiants INPI ne vivent **pas** dans un fichier versionné. Copier `bruno/.env.example` en
+`bruno/.env` (gitignoré) et y renseigner :
 
 ```dotenv
 INPI_USERNAME=...
 INPI_PASSWORD='...'   # quotes simples si caractères spéciaux ($ % !)
 ```
 
-`environments/Local.bru` les référence via `{{process.env.INPI_USERNAME}}` /
-`{{process.env.INPI_PASSWORD}}`. Bruno (app et CLI) charge automatiquement le `.env`.
+`environments/Local.bru` et `CI.bru` les référencent via `{{process.env.INPI_USERNAME}}` /
+`{{process.env.INPI_PASSWORD}}` ; Bruno (app et CLI) charge automatiquement le `.env`. Sans lui,
+les requêtes `inpi-rne` se sautent.
 
-> **Accès API requis.** Un compte portail inpi.fr standard n'est **pas** habilité à l'API :
-> `Connect` renvoie alors **403 `inpi.api_access_not_allowed`** (l'INPI répond
-> `connection_type_not_allowed`). Activer l'accès via data.inpi.fr → « Mes accès API / SFTP »
-> et utiliser les identifiants techniques fournis.
+## Utilisation dans l'app Bruno
 
-> Tant qu'aucune connexion INPI n'est configurée, `04-Companies` et `05-Trademarks`
-> renvoient **409 `inpi.not_connected`** : c'est le comportement attendu. Les favoris
-> (`11-Favorites`) et la veille (`13-Veille`, `14-Veille-Packs`) **n'ont pas besoin** d'INPI.
+1. Ouvrir le dossier `bruno/` dans Bruno (*Open Collection*), environnement **Local**.
+2. Lancer un dossier entier avec le *Runner* : il crée son compte, joue ses requêtes et le supprime.
+   Pour jouer une requête isolée, jouer d'abord `01 Compte jetable` du même dossier.
+3. Les tags `inpi-pi` / `inpi-rne` se filtrent aussi dans le Runner ; les gardes du script de
+   collection s'y appliquent.
 
-## Automatisation en ligne de commande
+Validé avec le CLI 4.4.0. L'app (Flatpak v4.3.0 sur le poste de dev) embarque les mêmes API de
+script (`bru.sendRequest`, `bru.runner.skipRequest`, `req.getTags`) mais n'a pas été rejouée.
 
-Avec le CLI Bruno (`@usebruno/cli`) :
+## `90-INPI-E2E-CI` — workflow GitHub Actions
 
-```bash
-# Un seul dossier
-npx @usebruno/cli run 01-Auth --env Local
+Orchestré par `.github/workflows/bruno-inpi-e2e.yml` (bouton « Run workflow » ou nightly `0 2 * * *`
+UTC) contre l'INPI **réel**, avec l'environnement `environments/CI.bru` (email
+`e2e-{{process.env.GITHUB_RUN_ID}}@atlas-ci.test`) et un `bruno/.env` écrit à la volée depuis les
+secrets du dépôt :
 
-# Scénarios de sécurité / validation / RGPD (ne nécessitent PAS d'accès INPI)
-npx @usebruno/cli run 08-Scenarios --env Local
-npx @usebruno/cli run 08-Scenarios/Lockout --env Local   # verrouillage : 5 échecs → 423
+| Secret | Contenu |
+|---|---|
+| `INPI_USERNAME` | Identifiant API INPI (data.inpi.fr > « Mes accès API ») |
+| `INPI_PASSWORD` | Mot de passe associé (entouré de quotes simples si caractères spéciaux) |
 
-# Injecter des variables (ex. token déjà obtenu) et un rapport JSON
-npx @usebruno/cli run "06-Search History" --env Local \
-  --env-var accessToken=<JWT> --reporter-json results.json
-```
+Les étapes PI (09-11) sont exclues par défaut (`--exclude-tags inpi-pi`) ; « Run workflow » avec
+`include_pi` coché les rejoue en exportant `ATLAS_BRUNO_ALLOW_PI=1`. Ne le faire qu'après
+réinitialisation du mot de passe de la passerelle PI.
 
-> **Flag `-r`** : `bru run <dossier>` ne descend PAS dans les sous-dossiers par défaut.
-> Ajouter `-r` pour inclure les sous-dossiers (ex. `08-Scenarios/Lockout`). Éviter de jouer
-> toute la collection d'un coup avec `-r` : elle contient `07-Account/Delete (RGPD)` (destructif)
-> et `03-INPI/Connect` (qui appelle l'INPI réel).
+## Nettoyage
 
-### Le dossier `08-Scenarios`
-
-Tests négatifs et de sécurité **jouables sans accès INPI** (idéal en attendant l'habilitation) :
-validation (mot de passe faible, email invalide), login non vérifié (403) / mauvais mot de passe
-(401), JWT absent/trafiqué (401), SIREN mal formé ou clé de Luhn invalide (400), blocage INPI
-(`connected:false`, 409), et sous-dossier `Lockout` (verrouillage après 5 échecs → 423). Chaque
-scénario crée ses propres comptes jetables (emails horodatés), sans toucher au compte `e2e`.
-
-> ⚠️ `07-Account/Delete (RGPD)` est **destructif** (supprime le compte de test). Il est
-> exclu d'un run complet automatisé sauf intention explicite : le rejouer impose de
-> recréer le compte via `Register` + `Verify Email`.
-
-### Parcours complets : `09-Flows` et `10-2FA-Flow`
-
-Ces dossiers s'appuient sur un endpoint de **développement** `GET /dev/verification-token?email=…`,
-actif **uniquement en environnement Development** (absent en production), qui renvoie le token de
-vérification d'email — ce qui automatise entièrement un compte vérifié sans lire les logs.
-
-- **`09-Flows`** : parcours de bout en bout sur un compte jetable — register → vérif email → login →
-  export RGPD (assertions : bon compte, aucun hash de mot de passe) → logout → refresh refusé (401) →
-  suppression du compte → login impossible (401). Prouve l'invalidation du refresh au logout et
-  l'effacement RGPD.
-- **`10-2FA-Flow`** : cycle 2FA complet — setup → enable → login renvoie un défi → verify → disable.
-  Les codes **TOTP** sont calculés dans les pré-scripts via `crypto-js` (RFC 6238, SHA1 / 6 chiffres / 30 s).
+Les comptes jetables sont supprimés en fin de dossier (cascade RGPD). Un run interrompu peut en
+laisser (et, en mode `inpi-rne`, des credentials INPI chiffrés rattachés à un compte orphelin) :
 
 ```bash
-npx @usebruno/cli run 09-Flows --env Local
-npx @usebruno/cli run 10-2FA-Flow --env Local
+# Comptes résiduels des runs Bruno (podman ; ou docker exec)
+podman exec atlas-postgres psql -U atlas -d atlas -c \
+  "select email, status, created_at from users where email like '%@atlas.test' or email like '%@atlas-ci.test' order by created_at"
 ```
 
-### Nouveaux dossiers Favoris / Devices / Veille / Packs
+Les supprimer via l'API (login puis `DELETE /account`, ou `GET /dev/verification-token` d'abord
+pour un compte non vérifié) ou repartir d'une base vierge (`docker compose down -v`, cf. `docs/13`).
+Un compte `lock-*` reste verrouillé 15 min.
 
-Les dossiers `11-Favorites`, `12-Devices`, `13-Veille` et `14-Veille-Packs` testent les
-endpoints individuels. Les requêtes nécessitent une variable `accessToken` valide —
-exécuter d'abord `01-Auth/Login` (capture `accessToken`) ou un flow complet
-(`09-Flows`).
+## Notes par domaine
 
-```bash
-# Test ciblé d'un domaine après login
-npx @usebruno/cli run 11-Favorites --env Local --env-var accessToken=<JWT>
-npx @usebruno/cli run 12-Devices --env Local --env-var accessToken=<JWT>
-npx @usebruno/cli run 13-Veille --env Local --env-var accessToken=<JWT>
-npx @usebruno/cli run 14-Veille-Packs --env Local --env-var accessToken=<JWT>
-```
-
-Notes :
-- `13-Veille/Add source` valide l'URL (parsing + anti-SSRF) ; le polling effectif des
-  items se fait en background via le job Hangfire `feed-polling` (cron `*/30 * * * *`).
-  Pour forcer un polling immédiat en dev : `POST /dev/feed/poll`.
-- `12-Devices/Register` n'envoie **pas vraiment de push** en dev : sans `Fcm:*` / `Apns:*` /
-  `Wns:*` configurés, le `LoggingNotificationDispatcher` se contente de logger les
-  notifications dans la console de l'API.
-- `13-Veille/Timeline` renvoie un DTO union discriminé (`kind = "RssItem" | "FavoriteEvent"`) ;
-  les `FavoriteEvent` apparaissent uniquement après un cycle de `favorite-refresh`
-  (cron `0 3 * * *`) ou `bodacc-polling` (cron `0 4 * * *`) qui détecte un changement.
-- `15-Downloads/04 Request bulk (accepted)` enqueue un job Hangfire qui appelle l'INPI
-  pour récupérer les actes et bilans des SIREN demandés. Sans compte INPI connecté,
-  le job passe rapidement en `Failed` avec `inpi.not_connected` — c'est visible dans le
-  call `05 Get status`. Avec INPI connecté, prévoir quelques secondes avant que le
-  statut ne passe à `Ready`, puis lancer `07 Download archive`.
+- `13-Veille/03 Add source` valide l'URL (parsing + anti-SSRF) ; le polling des items se fait en
+  background via le job Hangfire `feed-polling` (`*/30 * * * *`). Forcer un polling : `POST /dev/feed/poll`.
+  Sans aucun item en base, `13-Veille/08 Set item state` est sautée avec un message explicite.
+- `13-Veille/06 Timeline` renvoie un DTO union discriminé (`kind = "RssItem" | "FavoriteEvent"`) ;
+  les `FavoriteEvent` n'apparaissent qu'après un `favorite-refresh` (`0 3 * * *`) ou un
+  `bodacc-polling` (`0 4 * * *`) qui détecte un changement.
+- `12-Devices/02 Register` n'envoie **pas** de push en dev (`LoggingNotificationDispatcher`).
+- `15-Downloads/05 Request bulk (accepted)` : le compte jetable n'étant jamais connecté à l'INPI, le
+  job Hangfire passe en `Failed` (« Aucun compte INPI connecté. ») sans aucun appel INPI. Le chemin
+  `Ready` → archive ZIP n'est pas couvert (plus de 200 appels RNE pour RENAULT).
+- `14-Veille-Packs` et `22-Veille-Marketplace` supposent les packs et sources seedés au démarrage
+  (`BackgroundJobs:Enabled=true`, défaut local ; désactivé dans le nightly).
