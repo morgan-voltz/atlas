@@ -76,8 +76,9 @@ builder.Services.AddCacheInfrastructure();
 builder.Services.AddScoped<FeedPollingJob>();
 builder.Services.AddScoped<FavoriteRefreshJob>();
 builder.Services.AddScoped<BodaccPollingJob>();
-// F-014 — job Hangfire à la demande (Enqueue depuis l'endpoint).
+// F-014 — job Hangfire à la demande (Enqueue depuis l'endpoint), et purge récurrente des archives expirées.
 builder.Services.AddScoped<Atlas.Api.Downloads.BulkDownloadJob>();
+builder.Services.AddScoped<Atlas.Api.Downloads.BulkArchivePurgeJob>();
 
 // Jobs en arrière-plan (Hangfire, stockage PostgreSQL). Désactivable via BackgroundJobs:Enabled=false
 // (les tests d'intégration le coupent : ils utilisent une autre base que la chaîne de connexion app).
@@ -245,6 +246,9 @@ if (backgroundJobsEnabled)
         recurringJobs.AddOrUpdate<FavoriteRefreshJob>("favorite-refresh", job => job.RunAsync(), "0 3 * * *");
         // Polling BODACC (F-048) : tous les jours à 04:00 UTC, après le refresh RNE.
         recurringJobs.AddOrUpdate<BodaccPollingJob>("bodacc-polling", job => job.RunAsync(), "0 4 * * *");
+        // Purge des archives F-014 expirées (doc 04 §12.5) : toutes les heures.
+        recurringJobs.AddOrUpdate<Atlas.Api.Downloads.BulkArchivePurgeJob>(
+            "bulk-archive-purge", job => job.RunAsync(), "15 * * * *");
     }
 
     if (app.Environment.IsDevelopment())

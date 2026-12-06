@@ -99,4 +99,15 @@ public sealed class BulkDownloadJob : Entity<BulkDownloadJobId>
     }
 
     public bool IsExpired(DateTimeOffset now) => now >= ExpiresAt;
+
+    /// <summary>
+    /// Archive expirée supprimée du stockage (purge F-014, doc 04 §12.5) : la clé est oubliée, le job reste « Ready »
+    /// et expiré (410 au téléchargement). Renvoie la clé à supprimer, ou <c>null</c> s'il n'y en a plus.
+    /// </summary>
+    public string? ForgetArchive()
+    {
+        string? key = ArchiveKey;
+        ArchiveKey = null;
+        return key;
+    }
 }
