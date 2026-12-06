@@ -31,7 +31,7 @@ internal sealed class RneCompanyProvider(
     ILogger<RneCompanyProvider> logger) : ICompanyDataProvider
 {
     // Opérations journalisées : routes RNE sans aucune valeur (ni SIREN, ni terme recherché, ni id de pièce).
-    private const string FicheOperation = "GET companies/{siren}";
+    private const string GetBySirenOperation = "GET companies/{siren}";
     private const string SearchOperation = "GET companies?companyName={terme}";
     private const string AttachmentsOperation = "GET companies/{siren}/attachments";
 
@@ -132,7 +132,7 @@ internal sealed class RneCompanyProvider(
             }
 
             (bool readable, JsonElement body) =
-                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, FicheOperation, ct);
+                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, GetBySirenOperation, ct);
             if (!readable)
             {
                 return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
@@ -140,12 +140,12 @@ internal sealed class RneCompanyProvider(
 
             if (body.ValueKind != JsonValueKind.Object)
             {
-                InpiResponseReader.LogUnexpectedBody(logger, FicheOperation, response, "un objet JSON");
+                InpiResponseReader.LogUnexpectedBody(logger, GetBySirenOperation, response, "un objet JSON");
                 return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
             }
 
             (bool mapped, UniteLegale? company) = InpiResponseReader.TryMap(
-                response, logger, FicheOperation, () => RneCompanyMapper.Map(siren, body));
+                response, logger, GetBySirenOperation, () => RneCompanyMapper.Map(siren, body));
             if (!mapped)
             {
                 return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
