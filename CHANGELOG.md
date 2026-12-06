@@ -956,7 +956,8 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   d'`ErrorHttpMapping`, sans entrée), comme pour `users.invalid_verification_token`, absent de la doc.
   400 est retenu et rendu explicite : jeton transmis en donnée sur un endpoint anonyme (pas une
   authentification HTTP, RFC 9110 §15.5.2), et un 401 serait lu comme une session expirée par les
-  clients (refresh, rejeu, code métier perdu). Tests `EmailLinkTokenErrorTests`. Détail : `docs/17` §11.3.
+  clients (refresh, rejeu, code métier perdu). Tests `EmailLinkTokenErrorTests` (verrous de
+  non-régression : le comportement était déjà 400). Détail : `docs/17` §11.3.
 
 ### Corrigé
 
@@ -1039,8 +1040,11 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   entre instances), depuis un point de vérification unique (`TotpCodeVerifier`) : un code dont le pas
   est inférieur ou égal est refusé (`users.invalid_two_factor_code`, 401) et, de requêtes simultanées
   portant le même code, une seule aboutit. La colonne est exclue des enregistrements de l'agrégat
-  `User` (pas de *lost update*). Bruno `10-2FA-Flow` adapté (un pas neuf par étape). Constat annexe,
-  non corrigé : les codes de secours ne sont pas à usage unique en concurrence. Détail : `docs/17` §11.
+  `User` (pas de *lost update*) ; le point de vérification unique est verrouillé par un test
+  d'architecture (seuls `TotpCodeVerifier` et le setup dépendent d'`ITotpProvider`). Bruno `02-2FA` et
+  `10-2FA-Flow` adaptés : un code inédit par étape (aide de collection `atlas.freshTotp`), d'où jusqu'à
+  30 s d'attente du pas suivant par dossier. Constat annexe, non corrigé : les codes de secours ne
+  sont pas à usage unique en concurrence. Détail : `docs/17` §11.
 - **Lien de vérification d'email valable 24 jours au lieu de 24 h (6 décembre 2026)** :
   `Auth:EmailVerificationTokenLifetime` valait `"24:00:00"`, que `TimeSpan` lit « j:hh:mm » dès que la
   première composante atteint 24, soit 24 jours ; ramené à `"1.00:00:00"`. Inspection de toutes les
