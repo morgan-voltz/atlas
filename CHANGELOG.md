@@ -956,6 +956,23 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `Atlas.Infrastructure.Storage.UnitTests` ; le nightly `bruno-inpi-e2e` expose Postgres sur 5433
   (port de la factory design-time et du harness `docs/13` — il n'avait jamais passé l'étape de
   migration). Détail : `docs/17` §9.
+- **Révocation des sessions d'un compte supprimé ou suspendu (6 décembre 2026)** : l'access token
+  (JWT, 15 min) d'un compte effacé restait accepté — toute écriture liée à l'utilisateur échouait en
+  **500** (violation de clé étrangère vers `users`), les lectures servaient des listes vides. La
+  validation du jeton vérifie désormais que le compte existe et est `Active` (`ValidateSessionQuery`,
+  règle `UserStatus.AllowsSession()`) : sinon **401** `WWW-Authenticate: Bearer error="invalid_token"`
+  sur tous les endpoints protégés ; le refresh et la vérification 2FA d'un compte non actif sont
+  refusés. Coût absorbé par un cache court de l'état des comptes (`IUserStatusCache`, adapter
+  `InMemoryUserStatusCache`, `Auth:UserStatusCacheDuration` = 30 s, invalidé à la suppression du
+  compte ; un état lu avant l'invalidation n'est pas retenu). Filet `RevokedSessionMiddleware` : une
+  requête authentifiée dont le compte disparaît en cours de route (course, autre instance) reçoit 401
+  au lieu de 500 quand son écriture échoue — insertion liée au compte (clé étrangère) ou mise à jour
+  d'une ligne effacée en cascade (`DbUpdateConcurrencyException`) ; un handler qui relit d'abord le
+  compte répond 404 `users.not_found`. Hors filet (pas d'utilisateur authentifié) : les chemins
+  anonymes d'émission de jetons (login, refresh, vérification 2FA) peuvent encore répondre 500 si le
+  compte est effacé pendant la requête (course préexistante). Le lockout ne révoque pas les sessions
+  (anti déni de service). Nouveau projet `Atlas.Infrastructure.Cache.UnitTests` (ajouté à `ci.yml`).
+  Détail, options comparées, mesures et limites : `docs/17` §10.
 - **Contrôle d'accès des packs de veille (F-049, 6 décembre 2026)** : le catalogue F-042
   `GET /veille/packs` listait les brouillons (`Private`) de tous les utilisateurs et `apply` / `sync`
   permettaient d'adopter le brouillon d'autrui. Règle de visibilité unique dans le domaine

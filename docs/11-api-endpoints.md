@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
 
 ---
 
@@ -17,6 +17,7 @@
 | **Émission** | `POST /auth/login` ou `POST /auth/2fa/verify` |
 | **Durée de vie** | 15 minutes (`Jwt:AccessTokenMinutes`) |
 | **Refresh** | `POST /auth/refresh` (cookie HttpOnly `atlas_refresh`, rotatif) |
+| **Révocation** | Le jeton d'un compte **supprimé** (`DELETE /account`) ou **suspendu** est refusé sur tous les endpoints 🔐 même avant son expiration : `401` + `WWW-Authenticate: Bearer error="invalid_token"`, sans corps (comme un jeton expiré). Suppression : effet immédiat (dès la requête suivante) sur l'instance qui la traite. Suspension : effet sous `Auth:UserStatusCacheDuration` (30 s) tant qu'aucun use case n'invalide le cache d'état des comptes. Son refresh échoue (`users.invalid_refresh_token`), de même que la vérification 2FA d'un compte suspendu depuis le login (`users.invalid_two_factor_challenge`). Le verrouillage temporaire (`users.account_locked`) ne coupe pas les sessions ouvertes. Cf. `docs/17` §10. |
 
 Légende dans le tableau d'inventaire :
 - 🔓 **Anonyme** — pas d'authentification requise.
@@ -190,7 +191,7 @@ Cf. [`AccountEndpoints.cs`](../src/Atlas.Api/Endpoints/AccountEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/account/export` | 🔐 | Export RGPD (art. 20) — JSON structuré, **sans** hash de mot de passe ni credentials INPI. |
-| `DELETE` | `/account` | 🔐 | Suppression du compte (art. 17). **Cascade FK** sur tout : refresh tokens, INPI credentials, codes 2FA, historique, favoris, snapshots, devices, mentions, événements. |
+| `DELETE` | `/account` | 🔐 | Suppression du compte (art. 17). **Cascade FK** sur tout : refresh tokens, INPI credentials, codes 2FA, historique, favoris, snapshots, devices, mentions, événements. **Révoque les sessions** : l'access token encore valide est ensuite refusé en `401` sur tous les endpoints 🔐. |
 
 ---
 

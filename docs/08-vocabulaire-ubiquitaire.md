@@ -251,13 +251,16 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Type | Entité |
 | Langue | EN |
 | Définition | Session active d'un utilisateur (JWT + refresh token associé). |
+| Validité | Honorée tant que le compte existe et est `Active` (`UserStatus.AllowsSession()`), vérifié à chaque requête authentifiée (`ValidateSessionQuery`) ; sinon la session est **révoquée** (`users.session_revoked`, code interne : le client ne reçoit que le challenge 401). Le verrouillage temporaire (lockout) ne la révoque pas. |
 
 ### 4.6 Concepts liés
 
 | Concept | Nom canonique | Notes |
 |---|---|---|
 | Adresse email | `EmailAddress` | Value object validé et normalisé (minuscules, trim). Identifiant de connexion, unique par user |
-| État du compte user | `UserStatus` | Énum : `PendingEmailVerification`, `Active`, `Suspended` |
+| État du compte user | `UserStatus` | Énum : `PendingEmailVerification`, `Active`, `Suspended`. Seul `Active` permet d'utiliser une session (`AllowsSession()`) |
+| Session révoquée | `SessionRevoked` (code `users.session_revoked`) | Jeton encore valide cryptographiquement mais dont le compte est supprimé ou n'est plus actif : refusé (401, `WWW-Authenticate: Bearer error="invalid_token"`). Code **interne** (motif d'échec d'authentification, journaux) : la réponse n'a pas de corps ProblemDetails, le client ne voit que le challenge Bearer — d'où son absence du tableau des codes de `docs/11` |
+| Cache d'état des comptes | `IUserStatusCache` | Port : état d'un compte (ou son absence) retenu `Auth:UserStatusCacheDuration` pour valider les sessions sans relire la base à chaque requête ; à invalider après tout changement d'état (suppression, suspension, réactivation) |
 | Mot de passe | `Password` (en input), `PasswordHash` (en stockage) | Jamais en clair. Hash Argon2id (ADR-010) |
 | Token JWT | `AccessToken` | Émis en RS256 (ADR-010) |
 | Token de rafraîchissement | `RefreshToken` | Rotatif, révocable, seul le hash est persisté |

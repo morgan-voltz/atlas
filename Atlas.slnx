@@ -24,6 +24,7 @@
     <Project Path="tests/Atlas.Application.UnitTests/Atlas.Application.UnitTests.csproj" />
     <Project Path="tests/Atlas.Architecture.Tests/Atlas.Architecture.Tests.csproj" />
     <Project Path="tests/Atlas.Domain.UnitTests/Atlas.Domain.UnitTests.csproj" />
+    <Project Path="tests/Atlas.Infrastructure.Cache.UnitTests/Atlas.Infrastructure.Cache.UnitTests.csproj" />
     <Project Path="tests/Atlas.Infrastructure.Inpi.IntegrationTests/Atlas.Infrastructure.Inpi.IntegrationTests.csproj" />
     <Project Path="tests/Atlas.Infrastructure.Messaging.UnitTests/Atlas.Infrastructure.Messaging.UnitTests.csproj" />
     <Project Path="tests/Atlas.Infrastructure.Persistence.IntegrationTests/Atlas.Infrastructure.Persistence.IntegrationTests.csproj" />
