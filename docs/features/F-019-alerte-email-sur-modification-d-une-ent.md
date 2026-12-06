@@ -4,6 +4,8 @@
 
 > **Architecture liée** : F-019 est la **première implémentation** du patron formalisé par **ADR-013** (substrat de surveillance — stratégie `IStateMonitor<UniteLegale>` : retraits détectés, état comparé). F-048 (BODACC) est la première instance du patron `IItemStreamMonitor<TItem>` (flux append-only). L'extraction effective du runner mutualisé est planifiée pour F-057 (3ᵉ instance).
 
+> **Robustesse (6 décembre 2026, `docs/17` §12)** : un compte supprimé (RGPD, cascade) pendant que le job l'interroge à l'INPI faisait échouer l'enregistrement de ses snapshots et l'exception interrompait **tout** le job jusqu'au retry Hangfire. Les écritures sont désormais enregistrées compte par compte via `PerUserSaver` : un compte disparu est ignoré (ligne `Information`), les suivants sont traités ; tout autre échec fait toujours échouer le job.
+
 **Description** : un job quotidien re-fetch les fiches favorites. Si une modification est détectée (changement d'adresse, de dirigeant, dépôt d'un bilan, etc.), l'utilisateur reçoit un email résumant les changements.
 
 **Valeur user** : première fonction de veille — passage d'un outil de consultation à un outil pro-actif.

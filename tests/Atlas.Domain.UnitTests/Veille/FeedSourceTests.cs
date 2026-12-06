@@ -30,6 +30,34 @@ public sealed class FeedSourceTests
     }
 
     [Fact]
+    public void Create_measures_the_url_length_after_canonicalization()
+    {
+        // L'URL enregistrée est la forme canonique (Uri.ToString()), qui peut être plus longue que la saisie : ici
+        // « / » ajouté au chemin vide. Saisie de 2048 caractères acceptée jusqu'ici → 2049 en base, au-delà de la
+        // colonne url (varchar(2048)) : PostgreSQL refusait l'insertion (SQLSTATE 22001) → 500 sur POST /feed/sources.
+        string prefix = "https://example.com?q=";
+        string url = prefix + new string('a', FeedSource.MaxUrlLength - prefix.Length);
+        url.Length.Should().Be(FeedSource.MaxUrlLength);
+
+        var result = FeedSource.Create("Source", url, FeedSourceType.Rss, TimeSpan.FromMinutes(30), Now);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("veille.invalid_feed_source");
+    }
+
+    [Fact]
+    public void Create_accepts_a_canonical_url_at_the_column_size()
+    {
+        string prefix = "https://example.com/?q=";
+        string url = prefix + new string('a', FeedSource.MaxUrlLength - prefix.Length);
+
+        var result = FeedSource.Create("Source", url, FeedSourceType.Rss, TimeSpan.FromMinutes(30), Now);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Url.Length.Should().Be(FeedSource.MaxUrlLength);
+    }
+
+    [Fact]
     public void Create_with_empty_name_fails()
     {
         var result = FeedSource.Create("   ", "https://example.com/feed", FeedSourceType.Rss, TimeSpan.FromMinutes(30), Now);

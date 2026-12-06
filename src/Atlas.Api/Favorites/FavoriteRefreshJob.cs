@@ -21,11 +21,13 @@ public sealed class FavoriteRefreshJob(ISender sender, ILogger<FavoriteRefreshJo
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(
-                    "Favoris : {Users} user(s), {Favorites} favori(s) traité(s), {Changes} changement(s), {Failed} échec(s).",
+                    "Favoris : {Users} user(s), {Favorites} favori(s) traité(s), {Changes} changement(s), "
+                    + "{Failed} échec(s), {Skipped} user(s) ignoré(s) (supprimé(s) en cours de route).",
                     summary.UsersProcessed,
                     summary.FavoritesProcessed,
                     summary.FavoritesWithChanges,
-                    summary.FavoritesFailed);
+                    summary.FavoritesFailed,
+                    summary.UsersSkipped);
             }
         }
         else if (logger.IsEnabled(LogLevel.Warning))

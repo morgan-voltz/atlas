@@ -951,6 +951,13 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ; tests de
   non-régression des gardes sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur
   local) ; `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
+- **Liens d'email invalides en 400, doc alignée (6 décembre 2026)** : `docs/11` annonçait
+  `users.invalid_password_reset_token` en 401 alors que l'API répondait 400 (cas par défaut
+  d'`ErrorHttpMapping`, sans entrée), comme pour `users.invalid_verification_token`, absent de la doc.
+  400 est retenu et rendu explicite : jeton transmis en donnée sur un endpoint anonyme (pas une
+  authentification HTTP, RFC 9110 §15.5.2), et un 401 serait lu comme une session expirée par les
+  clients (refresh, rejeu, code métier perdu). Tests `EmailLinkTokenErrorTests` (verrous de
+  non-régression : le comportement était déjà 400). Détail : `docs/17` §11.3.
 - ⚠️ **Rupture de contrat — packs utilisateurs et règles de surveillance (F-049, F-046 — 6 décembre 2026)**,
   pour les clients de l'API :
   - `POST /veille/packs/user` : le `code` doit commencer par `u-` et être bien formé (`[a-z0-9]` et tirets
@@ -987,6 +994,54 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
 - **F-003 — cache de jeton RNE partagé (6 décembre 2026)** : le jeton obtenu par le test de
   connexion (`POST /inpi/connection`) alimente le cache (`InpiTokenCache`) que lit le client RNE ;
   lier un compte puis faire sa première requête RNE ne coûte plus qu'un `sso/login` au lieu de deux.
+- **INPI — réponses illisibles (6 décembre 2026, M10)** : un 200 de l'INPI au corps vide, en page
+  HTML (WAF), en JSON tronqué ou d'un jeu de caractères inconnu faisait lever une exception au
+  parsing de la fiche entreprise (F-004, rapport PDF F-022 compris), de la recherche (F-005), de
+  `sso/login` (F-003 : `POST /inpi/connection` et toute requête RNE à authentifier) et des notices
+  PI (F-007, F-015) — **HTTP 500** au lieu de 502, et interruption du job de rafraîchissement des
+  favoris ; la liste des pièces (F-013) et les recherches PI (F-006, F-016) ne capturaient que
+  `JsonException` (500 sur un charset inconnu), et une entrée `null` dans une liste de résultats PI
+  faisait échouer toute la recherche. Même issue pour un `charset=utf-7` (`NotSupportedException`)
+  sur toutes ces lectures, et, côté RNE, pour un JSON valide dont une chaîne lue n'est pas décodable
+  (octets UTF-8 invalides — Latin-1 servi sans charset ou sous `charset=utf-8` —, surrogate UTF-16
+  isolé) : System.Text.Json ne décode les chaînes d'un `JsonElement` qu'au mapping. Tous les corps
+  JSON de l'INPI sont désormais lus par `InpiResponseReader` (jeu de caractères vérifié avant
+  lecture, mapping RNE protégé par `TryMap`) : corps illisible → `inpi.unavailable` (502) ; une
+  chaîne non décodable rend indisponible toute la fiche, la page de recherche ou la liste, comme
+  pour un DTO PI. Chaque rejet — illisible ou hors contrat (fiche non objet, liste hors contrat,
+  `sso/login` sans jeton, notice `null`, pièce sans `%PDF-`) — est journalisé en `Warning` avec
+  l'opération (route sans SIREN, terme, numéro ni id), le statut, le type, le jeu de caractères et
+  la taille du contenu et la position de l'erreur JSON (chemin fait de noms de propriétés et
+  d'index) : jamais une valeur du corps ni le message d'exception (jeton, dirigeants), jamais les
+  identifiants. Les entrées `null` des listes PI sont ignorées.
+
+### Corrigé
+
+- **Erreurs 500 évitables (6 décembre 2026)** : contraintes de la base violées de façon prévisible.
+  - `POST /devices` avec un token push encore enregistré par un **autre** compte (autre compte
+    connecté sur l'appareil) répondait 500 (index unique sur le token) : le token est réattribué
+    au compte connecté — ancien enregistrement supprimé (l'appareil ne reçoit plus les
+    notifications de l'ancien compte), nouvel enregistrement sans rien reprendre de l'ancien,
+    réponse identique à un premier enregistrement. Suppression ensembliste
+    (`IDeviceRegistrationRepository.DeleteByTokenOfOtherUsersAsync`) : pas de 500 non plus si
+    l'ancien enregistrement disparaît pendant la requête (compte effacé, appareil retiré).
+  - Jobs de fond (favoris F-019, BODACC F-048, matching F-047, règles F-046) : un compte supprimé
+    pendant le job (cascade RGPD) faisait échouer l'enregistrement — clé étrangère ou ligne déjà
+    effacée — et interrompait **tout** le job jusqu'au retry Hangfire (BODACC et matching
+    perdaient les écritures de tous les comptes). Enregistrement par compte (`PerUserSaver`,
+    nouveau `IUnitOfWork.DiscardPendingChanges`) : le compte disparu est ignoré et journalisé
+    (ligne nommant l'étape, compteur `UsersSkipped` dans le bilan du job), les autres sont
+    traités ; tout autre échec fait toujours échouer le job. Candidats du matching lus sans
+    suivi EF (un enregistrement par compte ne refait plus `DetectChanges` sur tous).
+  - Polling BODACC : une annonce remontée pour plusieurs SIREN suivis par un même compte n'y est
+    créée qu'une fois (sinon violation de l'index unique `(user_id, external_id)` à chaque
+    exécution).
+  - `POST /favorites/trademarks` : numéro de dépôt borné à 64 caractères (400 au lieu de 500) ;
+    `POST /feed/sources` : longueur de l'URL vérifiée aussi sous sa forme normalisée enregistrée
+    (400 au lieu de 500 après le fetch). Restent possibles (non déterministes) : les courses
+    entre deux insertions concurrentes d'une même valeur unique, et l'échec de tout le
+    `feed-polling` quand une règle est supprimée pendant son évaluation (préexistant). Détail :
+    `docs/17` §12.
 
 ### Sécurité
 
@@ -1035,6 +1090,27 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   visible comme inexistant (`404 veille.veille_pack_not_found`, sans `403` ni `not_public` révélant un
   brouillon). Un adhérent dont le pack est dépublié perd l'accès au pack mais garde ses abonnements.
   Détail : fiche F-049 § « Règles de visibilité », `docs/11`.
+- **Anti-rejeu des codes TOTP (6 décembre 2026)** : un code 2FA restait accepté pendant toute sa
+  fenêtre de validité (jusqu'à 90 s) — au défi de connexion comme à l'activation et à la désactivation
+  (`VerifyTotp` ignorait le pas reconnu) : un couple défi + code intercepté rouvrait une session, deux
+  requêtes simultanées en ouvraient deux. Le dernier pas de temps accepté est désormais retenu par
+  compte (colonne `users.two_factor_last_accepted_step`, migration `AddTwoFactorLastAcceptedStep`) et
+  consommé par compare-and-set atomique en base (`IUserRepository.TryAcceptTwoFactorStepAsync`, valable
+  entre instances), depuis un point de vérification unique (`TotpCodeVerifier`) : un code dont le pas
+  est inférieur ou égal est refusé (`users.invalid_two_factor_code`, 401) et, de requêtes simultanées
+  portant le même code, une seule aboutit. La colonne est exclue des enregistrements de l'agrégat
+  `User` (pas de *lost update*) ; le point de vérification unique est verrouillé par un test
+  d'architecture (seuls `TotpCodeVerifier` et le setup dépendent d'`ITotpProvider`). Bruno `02-2FA` et
+  `10-2FA-Flow` adaptés : un code inédit par étape (aide de collection `atlas.freshTotp`), d'où jusqu'à
+  30 s d'attente du pas suivant par dossier. Constat annexe, non corrigé : les codes de secours ne
+  sont pas à usage unique en concurrence. Détail : `docs/17` §11.
+- **Lien de vérification d'email valable 24 jours au lieu de 24 h (6 décembre 2026)** :
+  `Auth:EmailVerificationTokenLifetime` valait `"24:00:00"`, que `TimeSpan` lit « j:hh:mm » dès que la
+  première composante atteint 24, soit 24 jours ; ramené à `"1.00:00:00"`. Inspection de toutes les
+  durées des `appsettings*.json` (les autres sont correctes ; `Auth:AccessTokenLifetime` n'est lue
+  nulle part, doublon de `Jwt:AccessTokenMinutes`) et verrou de régression `ConfigurationDurationsTests`
+  sur la configuration réelle de l'API, avec une garde contre toute durée « h:mm:ss » d'au moins 24 h.
+  Les liens déjà émis gardent leur échéance. Détail : `docs/17` §11.2.
 - **Intégrité de la veille (packs F-049, règles F-046 — 6 décembre 2026)** :
   - **Squat de code système** : l'amorçage du catalogue (`VeillePackSeeder`) appliquait `BumpVersion` /
     `SetSources` au pack trouvé par code, même créé par un utilisateur ; il ne modifie plus jamais un pack non

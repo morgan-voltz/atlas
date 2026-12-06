@@ -22,8 +22,8 @@ body:json {
 }
 
 script:pre-request {
-  // Code TOTP courant (aide partagée `atlas.totp`, cf. collection.bru).
-  bru.setVar("totpCode", atlas.totp(bru.getVar("tfaSecret")));
+  // Code TOTP inédit : le pas de 06 a servi, on présente le suivant (aide partagée `atlas.freshTotp`).
+  bru.setVar("totpCode", await atlas.freshTotp(bru.getVar("tfaSecret"), "tfaLastStep"));
 }
 
 script:post-response {
@@ -38,5 +38,7 @@ assert {
 }
 
 docs {
-  Seconde étape de connexion : échange challengeToken + code TOTP contre un accessToken.
+  Seconde étape de connexion : échange challengeToken + code TOTP contre un accessToken. Le code est
+  celui du pas qui suit l'activation (06) : un code n'est accepté qu'une fois (anti-rejeu) et la
+  fenêtre de ±1 pas de l'API tolère ce pas « en avance ».
 }

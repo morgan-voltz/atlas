@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Application.Favorites.FavoriteRefresh;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -41,7 +42,7 @@ public class RefreshFavoritesHandlerTests
         _crypto,
         _companyProvider,
         _clock,
-        _unitOfWork,
+        new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance),
         _publisher,
         NullLogger<RefreshFavoritesHandler>.Instance);
 
@@ -122,6 +123,7 @@ public class RefreshFavoritesHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.FavoritesWithChanges.Should().Be(1);
+        result.Value.UsersSkipped.Should().Be(0);
         await _snapshots.Received(1).RemoveAsync(previousSnap, Arg.Any<CancellationToken>());
         await _snapshots.Received(1).AddAsync(Arg.Is<CompanyFavoriteSnapshot>(s => s.Denomination == "Renault SAS"), Arg.Any<CancellationToken>());
         await _publisher.Received(1).Publish(
@@ -185,6 +187,69 @@ public class RefreshFavoritesHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.FavoritesProcessed.Should().Be(2);
         await _snapshots.Received(2).AddAsync(Arg.Any<CompanyFavoriteSnapshot>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task User_deleted_during_the_refresh_is_skipped_and_the_next_users_are_processed()
+    {
+        // Compte effacé (RGPD, cascade) pendant que le job interroge l'INPI pour lui : l'enregistrement de ses
+        // snapshots échoue. Avant correctif, l'exception interrompait tout le job jusqu'au retry Hangfire.
+        User deleted = NewUser(out _);
+        User other = NewUser(out _);
+        Siren siren = Siren.Create("552032534").Value;
+        _snapshots.GetUserIdsWithFavoritesAsync(Arg.Any<CancellationToken>())
+            .Returns(new List<UserId> { deleted.Id, other.Id });
+        foreach (User user in new[] { deleted, other })
+        {
+            _inpiCredentials.GetByUserIdAsync(user.Id, Arg.Any<CancellationToken>())
+                .Returns(InpiCredentials.Create(user.Id, "enc-u", "enc-p", Now));
+            _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+            _favorites.GetByUserAsync(user.Id, Arg.Any<CancellationToken>())
+                .Returns(new List<CompanyFavorite> { CompanyFavorite.Mark(user.Id, siren, "Renault", Now) });
+            _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>())
+                .Returns(new List<CompanyFavoriteSnapshot>());
+        }
+        _companyProvider.GetBySirenAsync(siren, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Ok(UniteLegale("552032534", "Renault")));
+
+        // 1er enregistrement (compte supprimé) : refusé par la base ; 2e (compte toujours actif) : accepté.
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(
+            Task.FromException<int>(new InvalidOperationException("Violation de clé étrangère vers users.")),
+            Task.FromResult(1));
+        _users.GetStatusAsync(deleted.Id, Arg.Any<CancellationToken>()).Returns((UserStatus?)null);
+        _users.GetStatusAsync(other.Id, Arg.Any<CancellationToken>()).Returns(UserStatus.Active);
+
+        Result<FavoriteRefreshSummary> result = await CreateHandler()
+            .Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.UsersProcessed.Should().Be(2);
+        result.Value.UsersSkipped.Should().Be(1);
+        _unitOfWork.Received(1).DiscardPendingChanges();
+        await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _snapshots.Received(1).AddAsync(
+            Arg.Is<CompanyFavoriteSnapshot>(snapshot => snapshot.UserId == other.Id), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Write_failure_of_a_user_who_still_exists_still_fails_the_job()
+    {
+        // Garde-fou : seul un compte disparu est ignoré ; un autre échec reste un vrai défaut (retry Hangfire).
+        User user = NewUser(out _);
+        Siren siren = Siren.Create("552032534").Value;
+        SetupConnectedUserWithFavorite(user, siren);
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>())
+            .Returns(new List<CompanyFavoriteSnapshot>());
+        _companyProvider.GetBySirenAsync(siren, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Ok(UniteLegale("552032534", "Renault")));
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<int>(new InvalidOperationException("Panne de la base.")));
+        _users.GetStatusAsync(user.Id, Arg.Any<CancellationToken>()).Returns(UserStatus.Active);
+
+        Func<Task> act = () => CreateHandler().Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Panne de la base.");
+        _unitOfWork.DidNotReceive().DiscardPendingChanges();
     }
 
     private void SetupConnectedUserWithFavorite(User user, Siren siren)

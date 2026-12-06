@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Domain.Common;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.Users;
@@ -12,12 +13,15 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
     ICompanyFavoriteRepository favorites,
     IFeedItemFavoriteMatchRepository matches,
     IDateTimeProvider clock,
-    IUnitOfWork unitOfWork,
+    PerUserSaver userSaver,
     ILogger<MatchFavoritesInFeedItemsHandler> logger)
     : IRequestHandler<MatchFavoritesInFeedItemsCommand, Result<FavoriteMatchSummary>>
 {
     /// <summary>Nom minimal pour être considéré comme un signal de matching exploitable.</summary>
     private const int MinNameLength = 3;
+
+    /// <summary>Étape (du job <c>feed-polling</c>) nommée dans la journalisation d'un compte ignoré.</summary>
+    private const string Operation = "favorite-matching";
 
     public async Task<Result<FavoriteMatchSummary>> Handle(
         MatchFavoritesInFeedItemsCommand request,
@@ -34,6 +38,7 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
         int usersScanned = 0;
         int itemsScanned = 0;
         int matchesCreated = 0;
+        int usersSkipped = 0;
 
         foreach (IGrouping<UserId, CompanyFavorite> group in byUser)
         {
@@ -74,28 +79,37 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
                 }
             }
 
-            if (newMatches.Count > 0)
+            if (newMatches.Count == 0)
             {
-                await matches.AddRangeAsync(newMatches, cancellationToken);
+                continue;
+            }
+
+            // Enregistrement par utilisateur : un compte supprimé pendant le matching voit ses mentions abandonnées
+            // sans empêcher d'enregistrer celles des autres comptes.
+            await matches.AddRangeAsync(newMatches, cancellationToken);
+            if (await userSaver.TrySaveAsync(userId, Operation, cancellationToken))
+            {
                 matchesCreated += newMatches.Count;
             }
-        }
-
-        if (matchesCreated > 0)
-        {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            else
+            {
+                usersSkipped++;
+            }
         }
 
         if (logger.IsEnabled(LogLevel.Debug))
         {
             logger.LogDebug(
-                "Favoris/Veille : {Users} user(s), {Items} item(s) scannés, {Matches} mention(s) créée(s).",
+                "Favoris/Veille : {Users} user(s), {Items} item(s) scannés, {Matches} mention(s) créée(s), "
+                + "{Skipped} user(s) ignoré(s).",
                 usersScanned,
                 itemsScanned,
-                matchesCreated);
+                matchesCreated,
+                usersSkipped);
         }
 
-        return Result<FavoriteMatchSummary>.Ok(new FavoriteMatchSummary(usersScanned, itemsScanned, matchesCreated));
+        return Result<FavoriteMatchSummary>.Ok(
+            new FavoriteMatchSummary(usersScanned, itemsScanned, matchesCreated, usersSkipped));
     }
 
     /// <summary>

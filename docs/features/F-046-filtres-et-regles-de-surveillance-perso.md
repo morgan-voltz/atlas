@@ -6,6 +6,8 @@
 
 > **Architecture liée** : `FeedRule` est le **support d'activation** des `WatchRule` futures. **F-057** étendra cette mécanique pour activer la surveillance sanctions par watchlist (« surveillance sanctions » comme `WatchRule`), réutilisant le moteur d'évaluation existant.
 
+> **Robustesse (6 décembre 2026, `docs/17` §12)** : un compte supprimé pendant l'évaluation (règles effacées en cascade) faisait échouer l'enregistrement de leurs watermarks et interrompait le job. Enregistrement par compte via `PerUserSaver` : le compte disparu est ignoré, les règles des autres comptes sont évaluées et enregistrées. Limite (préexistante) : une règle supprimée par son propriétaire pendant l'évaluation fait encore échouer tout le `feed-polling` jusqu'au retry Hangfire.
+
 **Description** : l'utilisateur configure des **filtres** sur sa timeline (par mot-clé, par entreprise favorite mentionnée, par source). Crée aussi des **règles** ("alerte-moi quand un nouvel item mentionne X").
 
 **Valeur user** : transformer la veille passive en veille active et ciblée.

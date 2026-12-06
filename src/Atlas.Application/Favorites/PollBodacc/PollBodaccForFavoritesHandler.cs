@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Domain.Bodacc;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -14,10 +15,13 @@ internal sealed class PollBodaccForFavoritesHandler(
     IFavoriteEventRepository events,
     IBodaccProvider bodacc,
     IDateTimeProvider clock,
-    IUnitOfWork unitOfWork,
+    PerUserSaver userSaver,
     ILogger<PollBodaccForFavoritesHandler> logger)
     : IRequestHandler<PollBodaccForFavoritesCommand, Result<BodaccPollSummary>>
 {
+    /// <summary>Étape nommée dans la journalisation d'un compte ignoré (<see cref="PerUserSaver"/>).</summary>
+    private const string Operation = "bodacc-polling";
+
     public async Task<Result<BodaccPollSummary>> Handle(
         PollBodaccForFavoritesCommand request,
         CancellationToken cancellationToken)
@@ -34,6 +38,15 @@ internal sealed class PollBodaccForFavoritesHandler(
         int sirensQueried = 0;
         int sirensFailed = 0;
         int eventsCreated = 0;
+        int usersSkipped = 0;
+
+        // Événements à créer, regroupés par utilisateur : chaque compte est enregistré séparément, pour qu'un compte
+        // supprimé pendant le polling (appels BODACC entre-temps) n'empêche pas d'enregistrer ceux des autres.
+        var newEventsByUser = new Dictionary<UserId, List<FavoriteEvent>>();
+
+        // Une même annonce peut remonter pour plusieurs SIREN suivis par un même utilisateur : elle ne lui est créée
+        // qu'une fois (sinon l'index unique (user_id, external_id) ferait échouer l'enregistrement de ce compte).
+        var plannedEvents = new HashSet<(UserId UserId, string ExternalId)>();
 
         foreach (IGrouping<Siren, CompanyFavorite> group in bySiren)
         {
@@ -72,7 +85,7 @@ internal sealed class PollBodaccForFavoritesHandler(
             IReadOnlyDictionary<UserId, IReadOnlyCollection<string>> knownByUser =
                 await events.GetKnownExternalIdsForUsersAsync(userIds, candidateIds, cancellationToken);
 
-            // Pour chaque user qui suit ce SIREN, créer les events manquants.
+            // Pour chaque user qui suit ce SIREN, préparer les events manquants.
             foreach (CompanyFavorite favorite in group)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -97,17 +110,44 @@ internal sealed class PollBodaccForFavoritesHandler(
                         now: announcement.PublishedAt,
                         externalId: announcement.AnnouncementId);
 
-                    await events.AddAsync(favoriteEvent, cancellationToken);
-                    eventsCreated++;
+                    // Clé normalisée par le domaine (celle de l'index unique).
+                    if (!plannedEvents.Add((favorite.UserId, favoriteEvent.ExternalId!)))
+                    {
+                        continue;
+                    }
+
+                    if (!newEventsByUser.TryGetValue(favorite.UserId, out List<FavoriteEvent>? userEvents))
+                    {
+                        userEvents = [];
+                        newEventsByUser.Add(favorite.UserId, userEvents);
+                    }
+
+                    userEvents.Add(favoriteEvent);
                 }
             }
         }
 
-        if (eventsCreated > 0)
+        foreach ((UserId userId, List<FavoriteEvent> userEvents) in newEventsByUser)
         {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            foreach (FavoriteEvent favoriteEvent in userEvents)
+            {
+                await events.AddAsync(favoriteEvent, cancellationToken);
+            }
+
+            // Compte supprimé entre-temps : ses événements sont abandonnés, ceux des autres comptes enregistrés.
+            if (await userSaver.TrySaveAsync(userId, Operation, cancellationToken))
+            {
+                eventsCreated += userEvents.Count;
+            }
+            else
+            {
+                usersSkipped++;
+            }
         }
 
-        return Result<BodaccPollSummary>.Ok(new BodaccPollSummary(sirensQueried, sirensFailed, eventsCreated));
+        return Result<BodaccPollSummary>.Ok(
+            new BodaccPollSummary(sirensQueried, sirensFailed, eventsCreated, usersSkipped));
     }
 }

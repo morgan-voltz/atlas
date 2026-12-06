@@ -26,7 +26,7 @@ internal sealed class TrademarkFavoriteConfiguration : IEntityTypeConfiguration<
         builder.Property(favorite => favorite.DepositNumber)
             .HasColumnName("deposit_number")
             .HasConversion(d => d.Value, value => new DepositNumber(value))
-            .HasMaxLength(64)
+            .HasMaxLength(TrademarkFavorite.MaxDepositNumberLength)
             .IsRequired();
 
         builder.Property(favorite => favorite.NameSnapshot)

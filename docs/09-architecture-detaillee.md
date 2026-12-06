@@ -397,7 +397,7 @@ public interface ICompanyRepository
 
 | Port | Rôle |
 |---|---|
-| `IUserRepository` | CRUD utilisateurs |
+| `IUserRepository` | CRUD utilisateurs ; anti-rejeu TOTP : consommation atomique du pas d'un code 2FA (`TryAcceptTwoFactorStepAsync`, compare-and-set, cf. `docs/17` §11.1) |
 | `IAccountRepository` | CRUD comptes |
 | `ICompanyRepository` | CRUD entreprises (cache local des fiches consultées) |
 | `ITrademarkRepository` | CRUD marques |
@@ -407,7 +407,7 @@ public interface ICompanyRepository
 | `IFeedSourceRepository` | Sources de veille suivies |
 | `IFeedItemRepository` | Items de veille |
 | `IVeilleSubscriptionRepository` | Abonnements à des VeillePacks |
-| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos |
+| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos ; `DiscardPendingChanges` écarte les écritures d'un enregistrement en échec dans un traitement par lots (jobs de fond, `docs/17` §12) |
 
 ### 5.2 Sources externes (lecture de données métier)
 
@@ -441,7 +441,7 @@ public interface ICompanyDataProvider
 | Port | Rôle |
 |---|---|
 | `IPasswordHasher` | Hash et vérification (Argon2id) |
-| `ITotpProvider` | Génération et vérification TOTP (2FA) |
+| `ITotpProvider` | Génération du secret TOTP (2FA) et correspondance cryptographique d'un code (pas reconnu). Pour **vérifier** un code, passer par `TotpCodeVerifier` (Application), seul à en consommer le pas : un code n'est accepté qu'une fois (règle verrouillée par `DependencyRuleTests`) |
 | `IJwtIssuer` | Émission de JWT |
 | `IJwtValidator` | Validation de JWT |
 | `IKmsKeyProvider` | Accès aux clés du KMS pour chiffrement des credentials INPI |

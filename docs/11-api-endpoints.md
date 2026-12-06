@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404).
 
 ---
 
@@ -64,9 +64,9 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification. |
+| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). |
 | `GET` | `/auth/verify-email?userId=&token=` | 🔓 | Active le compte à partir du lien email. |
-| `POST` | `/auth/resend-verification` | 🔓 🚦 | Renvoie le lien de vérification. Body `{ email }`. **Réponse uniforme** (anti-énumération) : 200 même si l'email est inconnu ou déjà vérifié. |
+| `POST` | `/auth/resend-verification` | 🔓 🚦 | Renvoie un lien de vérification neuf (valable 24 h). Body `{ email }`. **Réponse uniforme** (anti-énumération) : 200 même si l'email est inconnu ou déjà vérifié. |
 | `POST` | `/auth/forgot-password` | 🔓 🚦 | Demande de réinitialisation. Body `{ email }`. **Réponse uniforme** : 200 même si l'email est inconnu. Envoie un lien (expire sous 1 h). |
 | `POST` | `/auth/reset-password` | 🔓 🚦 | Réinitialise le mot de passe. Body `{ userId, token, newPassword }` (mdp ≥ 12). Token à usage unique ; **révoque toutes les sessions actives**. |
 | `POST` | `/auth/login` | 🔓 🚦 | Authentification mot de passe. Body `{ email, password }`. Retourne soit `{ accessToken, expiresAt }` + cookie refresh, soit `{ twoFactorRequired: true, challengeToken }`. |
@@ -82,6 +82,8 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `POST` | `/auth/2fa/disable` | 🔐 | Désactive la 2FA. Body `{ code }`. |
 | `POST` | `/auth/2fa/verify` | 🔓 🚦 | Valide le code TOTP lors d'une connexion. Body `{ challengeToken, code }`. Retourne `{ accessToken, expiresAt }` + cookie refresh. |
 
+**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Les codes de secours restent acceptés par `verify`. Cf. `docs/17` §11.
+
 ### Codes d'erreur principaux
 
 | Code | HTTP | Sens |
@@ -91,11 +93,14 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `users.email_not_verified` | 403 | Compte non vérifié |
 | `users.account_locked` | 423 | Trop d'échecs (verrouillage temporaire) |
 | `users.invalid_refresh_token` | 401 | Cookie refresh invalide/expiré |
-| `users.invalid_two_factor_code` | 401 | Code TOTP invalide |
+| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide |
 | `users.invalid_two_factor_challenge` | 401 | Challenge token expiré/invalide |
-| `users.invalid_password_reset_token` | 401 | Lien de réinitialisation invalide ou expiré |
+| `users.invalid_verification_token` | 400 | Lien de vérification d'email invalide ou expiré (`GET /auth/verify-email`) |
+| `users.invalid_password_reset_token` | 400 | Lien de réinitialisation invalide ou expiré (`POST /auth/reset-password`) |
 | `users.two_factor_already_enabled` | 409 | 2FA déjà actif |
 | `users.two_factor_not_enabled` | 409 | 2FA non actif |
+
+Les deux liens d'email répondent **400**, pas 401 : leur jeton est une donnée de la requête, pas une authentification HTTP (endpoints anonymes, aucun défi `WWW-Authenticate` possible, RFC 9110 §15.5.2), et un 401 est lu par les clients comme une session expirée — le client web relancerait un refresh, rejouerait la requête puis afficherait « session expirée » au lieu du message propre au lien. Même logique que `inpi.invalid_credentials` (400).
 
 ---
 
@@ -113,7 +118,7 @@ Cf. [`InpiEndpoints.cs`](../src/Atlas.Api/Endpoints/InpiEndpoints.cs).
 |---|---|---|
 | `inpi.invalid_credentials` | 400 | Test `/sso/login` refusé |
 | `inpi.api_access_not_allowed` | 403 | Compte INPI sans droit API |
-| `inpi.unavailable` | 502 | RNE injoignable |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur ou trop lent (budget du pipeline de résilience dépassé) ; réponse `/sso/login` illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ou sans jeton — jamais une 500 |
 | `inpi.not_connected` | 409 | Aucun compte INPI lié (pour les endpoints qui en ont besoin) |
 
 ---
@@ -137,7 +142,7 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 | `companies.attachment_not_found` | 404 | Id absent de la liste des pièces de ce SIREN (inconnu, supprimé à la source ou d'une autre entreprise), ou inconnu de l'INPI au téléchargement |
 | `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, fail-safe) : refus décidé par Atlas, sans appel de téléchargement INPI (seule la liste est relue) |
 | `inpi.api_access_not_allowed` | 403 | L'INPI refuse la liste ou le téléchargement d'une pièce listée `Public` (403 : « l'utilisateur authentifié n'a pas les habilitations nécessaires ») — compte INPI non habilité |
-| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse illisible — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu ou non pris en charge (UTF-7), chaîne lue non décodable (UTF-8 invalide, surrogate UTF-16 isolé : toute la fiche, la page de recherche ou la liste est alors indisponible) — de la fiche, de la recherche, de la liste ou de `/sso/login` ; fiche qui n'est pas un objet JSON ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF |
 
 ---
 
@@ -155,7 +160,8 @@ Cf. [`TrademarksEndpoints.cs`](../src/Atlas.Api/Endpoints/TrademarksEndpoints.cs
 |---|---|---|
 | `trademarks.not_found` | 404 | Numéro de dépôt inconnu |
 | `trademarks.image_not_found` | 404 | Pas d'image associée |
-| `inpi.pi_unavailable` | 502 | Source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
+| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable ou en erreur (statut non 2xx) ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ; notice `null` |
+| `inpi.pi_unavailable` | 502 | **Prévu par l'ADR-018, pas encore émis par le code** (`inpi.unavailable` en attendant) : source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
 
 ---
 
@@ -173,7 +179,8 @@ Cf. [`PatentsEndpoints.cs`](../src/Atlas.Api/Endpoints/PatentsEndpoints.cs). �
 | `patents.invalid_publication_number` | 400 | Format invalide (longueur 4-32, lettres/chiffres/`-`/`.`/`/`) |
 | `patents.not_found` | 404 | Numéro de publication inconnu |
 | `patents.empty_search` | 400 | Aucun critère de recherche fourni |
-| `inpi.pi_unavailable` | 502 | Source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
+| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable ou en erreur (statut non 2xx) ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ; notice `null` |
+| `inpi.pi_unavailable` | 502 | **Prévu par l'ADR-018, pas encore émis par le code** (`inpi.unavailable` en attendant) : source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
 
 ---
 
@@ -213,7 +220,7 @@ Cf. [`FavoritesEndpoints.cs`](../src/Atlas.Api/Endpoints/FavoritesEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/favorites/trademarks` | 🔐 | Marquer une marque en favori. Body `{ depositNumber, name? }`. |
+| `POST` | `/favorites/trademarks` | 🔐 | Marquer une marque en favori. Body `{ depositNumber, name? }`. `depositNumber` ≤ 64 caractères après trim (taille de la colonne), sinon `400` `validation.failed`. |
 | `DELETE` | `/favorites/trademarks/{depositNumber}` | 🔐 | Retirer un favori. |
 | `GET` | `/favorites/trademarks` | 🔐 | Mes marques favorites (tri AddedAt desc). |
 | `GET` | `/favorites/trademarks/export` | 🔐 | F-021 — export CSV (RFC 4180, UTF-8 + BOM). Fichier `favoris-marques.csv`. |
@@ -236,7 +243,7 @@ Cf. [`FavoritesEndpoints.cs`](../src/Atlas.Api/Endpoints/FavoritesEndpoints.cs).
 | `favorites.invalid_siren` | 400 | SIREN mal formé |
 | `favorites.trademark_already_favorite` | 409 | Marque déjà en favori |
 | `favorites.trademark_not_favorite` | 404 | Marque non favori |
-| `favorites.invalid_deposit_number` | 400 | Numéro de dépôt vide |
+| `favorites.invalid_deposit_number` | 400 | Numéro de dépôt vide (trop long : `validation.failed`, 400) |
 | `favorites.patent_already_favorite` | 409 | Brevet déjà en favori |
 | `favorites.patent_not_favorite` | 404 | Brevet non favori |
 | `favorites.invalid_publication_number` | 400 | Numéro de publication invalide |
@@ -249,7 +256,7 @@ Cf. [`DevicesEndpoints.cs`](../src/Atlas.Api/Endpoints/DevicesEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/devices` | 🔐 | Enregistre / met à jour un token push. Body `{ platform, token, label? }`. `platform ∈ { "FcmAndroid", "ApnsIos", "WindowsWns", "MacOsApns" }`. Upsert sur token. |
+| `POST` | `/devices` | 🔐 | Enregistre / met à jour un token push. Body `{ platform, token, label? }`. `platform ∈ { "FcmAndroid", "ApnsIos", "WindowsWns", "MacOsApns" }`. Upsert sur token : même compte → l'enregistrement existant est « touché » (même `id`). Token encore enregistré par un **autre** compte (autre compte connecté sur l'appareil) → **réattribué** au compte courant : l'ancien enregistrement est supprimé (l'appareil ne reçoit plus les notifications de l'ancien compte), un nouveau est créé (nouvel `id`, rien n'est repris de l'ancien), y compris si l'ancien enregistrement disparaît pendant la requête. Réponse `200 { id }` identique en contenu à un premier enregistrement : rien ne révèle que le token était connu, ni de quel compte (seule la latence diffère légèrement) ; auparavant : `500`. Modèle de confiance : posséder le token vaut preuve de présence sur l'appareil — un token divulgué permet de détacher l'appareil d'un compte et d'y faire afficher les notifications d'un autre. Cf. `docs/17` §12. |
 | `DELETE` | `/devices/{id}` | 🔐 | Désenregistre un device. Refuse les devices d'un autre user (404). |
 | `GET` | `/devices` | 🔐 | Liste de mes devices (sans le token). Tri `lastSeenAt` desc. |
 
@@ -270,7 +277,7 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/feed/items?page=&pageSize=` | 🔐 | Items RSS récents (toutes sources confondues, non personnalisé). |
-| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). |
+| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). |
 | `GET` | `/feed/subscriptions` | 🔐 | Mes abonnements de veille. |
 | `DELETE` | `/feed/subscriptions/{id}` | 🔐 | Désabonnement. |
 | `GET` | `/feed/timeline?…` | 🔐 | Timeline mixte personnalisée (RSS + RNE + BODACC). Voir paramètres ci-dessous. |

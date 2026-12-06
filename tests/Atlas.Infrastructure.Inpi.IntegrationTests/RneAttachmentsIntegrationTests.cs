@@ -8,6 +8,7 @@ using Atlas.Infrastructure.Inpi.Rne;
 using Atlas.Shared.Result;
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -33,6 +34,8 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
         "6a33a929f9e4b401ad07b51a", AttachmentType.Bilan, "Comptes consolidés", new DateOnly(2026, 5, 27), null, false);
 
     private readonly WireMockServer _server = WireMockServer.Start();
+
+    private readonly CapturingLogger<RneCompanyProvider> _log = new();
 
     public void Dispose() => _server.Stop();
 
@@ -82,6 +85,53 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("inpi.unavailable");
+        _log.Warnings.Should().ContainSingle()
+            .Which.Properties["Operation"].Should().Be("GET companies/{siren}/attachments");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableInpiBodies.All), MemberType = typeof(UnreadableInpiBodies))]
+    public async Task GetAttachments_returns_unavailable_when_the_inpi_body_is_unreadable(
+        string contentType,
+        string body)
+    {
+        // Le jeu de caractères inconnu échappait à la capture de JsonException (InvalidOperationException → 500).
+        StubLogin();
+        StubAttachmentList(200, body, contentType);
+
+        Result<IReadOnlyList<CompanyAttachment>> result = await CreateProvider()
+            .GetAttachmentsAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        CapturedLogEntry warning = _log.Warnings.Should().ContainSingle().Subject;
+        warning.Properties["Operation"].Should().Be("GET companies/{siren}/attachments");
+        warning.AllText.Should().NotContain(Siren);
+    }
+
+    [Theory]
+    [MemberData(nameof(UndecodableInpiBodies.Variants), MemberType = typeof(UndecodableInpiBodies))]
+    public async Task GetAttachments_returns_unavailable_when_a_string_of_the_list_is_undecodable(string variant)
+    {
+        // Le libellé n'est décodé qu'au mapping (JsonElement) : avant correctif, InvalidOperationException → 500.
+        // Toute la liste est indisponible (fail-safe), plutôt qu'une pièce écartée ou mal libellée.
+        (byte[] body, string contentType) = UndecodableInpiBodies.Build(
+            variant,
+            """{"actes":[{"id":"acte-1","confidentiality":"Public","libelle":"%VALEUR%"}],"bilans":[]}""");
+        StubLogin();
+        _server
+            .Given(Request.Create().WithPath($"/companies/{Siren}/attachments").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", contentType).WithBody(body));
+
+        Result<IReadOnlyList<CompanyAttachment>> result = await CreateProvider()
+            .GetAttachmentsAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        CapturedLogEntry warning = _log.Warnings.Should().ContainSingle().Subject;
+        warning.Properties["Operation"].Should().Be("GET companies/{siren}/attachments");
+        warning.Exception.Should().BeNull();
+        warning.AllText.Should().NotContain(Siren).And.NotContain("acte-1")
+            .And.NotContain("Soci").And.NotContain("ACME");
     }
 
     [Fact]
@@ -267,6 +317,10 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("inpi.unavailable");
+        // Journalisé avec la route de la famille, sans l'id de la pièce ni le contenu reçu.
+        CapturedLogEntry warning = _log.Warnings.Should().ContainSingle().Subject;
+        warning.Properties["Operation"].Should().Be("GET actes/{id}/download");
+        warning.AllText.Should().NotContain(Acte.Id).And.NotContain("rejected").And.NotContain("Internal error");
     }
 
     [Fact]
@@ -330,8 +384,12 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
             ? new HttpClient { BaseAddress = baseAddress }
             : new HttpClient(rneHandler) { BaseAddress = baseAddress };
         var tokenCache = new InpiTokenCache(new MemoryCache(new MemoryCacheOptions()));
-        var authProvider = new InpiAuthenticationProvider(authClient, Options.Create(new InpiOptions()), tokenCache);
-        return new RneCompanyProvider(rneClient, authProvider, tokenCache);
+        var authProvider = new InpiAuthenticationProvider(
+            authClient,
+            Options.Create(new InpiOptions()),
+            tokenCache,
+            NullLogger<InpiAuthenticationProvider>.Instance);
+        return new RneCompanyProvider(rneClient, authProvider, tokenCache, _log);
     }
 
     private void StubLogin() =>
@@ -342,12 +400,12 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
                 .WithHeader("Content-Type", "application/json")
                 .WithBody("""{"token":"test-rne-token"}"""));
 
-    private void StubAttachmentList(int statusCode, string body) =>
+    private void StubAttachmentList(int statusCode, string body, string contentType = "application/json") =>
         _server
             .Given(Request.Create().WithPath($"/companies/{Siren}/attachments").UsingGet())
             .RespondWith(Response.Create()
                 .WithStatusCode(statusCode)
-                .WithHeader("Content-Type", "application/json")
+                .WithHeader("Content-Type", contentType)
                 .WithBody(body));
 
     private void StubDownload(string path, IResponseBuilder response) =>

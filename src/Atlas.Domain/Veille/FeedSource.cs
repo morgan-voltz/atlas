@@ -68,12 +68,22 @@ public sealed class FeedSource : Entity<FeedSourceId>
             return Result<FeedSource>.Fail(VeilleErrors.InvalidFeedSource("URL http(s) absolue requise."));
         }
 
+        // L'URL enregistrée est la forme canonique, parfois plus longue que la saisie (« / » ajouté à un chemin vide) :
+        // c'est elle qui doit tenir dans la colonne, sinon l'insertion échoue en base (500 au lieu d'un 400).
+        string canonicalUrl = uri.ToString();
+        if (canonicalUrl.Length > MaxUrlLength)
+        {
+            return Result<FeedSource>.Fail(
+                VeilleErrors.InvalidFeedSource("URL trop longue (≤ 2048 caractères une fois normalisée)."));
+        }
+
         if (pollingInterval <= TimeSpan.Zero)
         {
             return Result<FeedSource>.Fail(VeilleErrors.InvalidFeedSource("intervalle de polling positif requis."));
         }
 
-        return Result<FeedSource>.Ok(new FeedSource(FeedSourceId.New(), trimmedName, uri.ToString(), type, pollingInterval, now));
+        return Result<FeedSource>.Ok(
+            new FeedSource(FeedSourceId.New(), trimmedName, canonicalUrl, type, pollingInterval, now));
     }
 
     /// <summary>Vrai si la source est active et n'a pas été pollée depuis au moins son intervalle.</summary>

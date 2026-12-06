@@ -20,6 +20,15 @@ public interface IUserRepository
     void Update(User user);
 
     /// <summary>
+    /// Anti-rejeu TOTP (RFC 6238 §5.2) : enregistre <paramref name="timeStep"/> comme dernier pas de temps TOTP accepté
+    /// pour le compte, à la seule condition qu'il soit strictement postérieur au précédent. Compare-and-set atomique en
+    /// base, exécuté aussitôt (hors unité de travail) : entre requêtes simultanées, y compris sur plusieurs instances,
+    /// une seule consomme un pas donné. Renvoie <c>false</c> — le code doit alors être refusé — si ce pas ou un pas
+    /// ultérieur a déjà été accepté (rejeu, ou requête concurrente admise la première) ou si le compte n'existe plus.
+    /// </summary>
+    Task<bool> TryAcceptTwoFactorStepAsync(UserId id, long timeStep, CancellationToken ct = default);
+
+    /// <summary>
     /// Supprime l'utilisateur et, par cascade, toutes ses données liées (droit à l'effacement RGPD). Dans la même
     /// transaction, maintient les compteurs dénormalisés que la cascade ne couvre pas : le <c>LikesCount</c> des packs
     /// de veille aimés par l'utilisateur est décrémenté (F-049). Idempotent, y compris en concurrence : des

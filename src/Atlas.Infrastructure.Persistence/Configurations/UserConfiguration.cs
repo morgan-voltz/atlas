@@ -1,11 +1,18 @@
 using Atlas.Domain.Users;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Atlas.Infrastructure.Persistence.Configurations;
 
 internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
 {
+    /// <summary>
+    /// Propriété fantôme (sans pendant sur l'entité) du dernier pas de temps TOTP accepté : anti-rejeu, cf.
+    /// <see cref="IUserRepository.TryAcceptTwoFactorStepAsync"/>.
+    /// </summary>
+    internal const string TwoFactorLastAcceptedStep = nameof(TwoFactorLastAcceptedStep);
+
     public void Configure(EntityTypeBuilder<User> builder)
     {
         builder.ToTable("users");
@@ -65,6 +72,13 @@ internal sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(user => user.PendingTwoFactorSecret)
             .HasColumnName("pending_two_factor_secret")
             .HasMaxLength(512);
+
+        // Écrit uniquement par le compare-and-set atomique de UserRepository.TryAcceptTwoFactorStepAsync. Exclu des
+        // UPDATE de l'entité : un enregistrement de l'agrégat chargé avant une acceptation concurrente (connexion,
+        // préférences…) le ramènerait sinon à sa valeur lue — lost update qui rouvrirait le rejeu du dernier code.
+        builder.Property<long?>(TwoFactorLastAcceptedStep)
+            .HasColumnName("two_factor_last_accepted_step")
+            .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
         builder.OwnsOne(user => user.AccessibilityPreferences, prefs =>
         {

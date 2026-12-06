@@ -1,4 +1,5 @@
 using System.Reflection;
+using Atlas.Domain.Security;
 using Atlas.Domain.Users;
 using FluentAssertions;
 using NetArchTest.Rules;
@@ -21,6 +22,7 @@ public class DependencyRuleTests
     private static readonly Assembly PersistenceAssembly = typeof(Atlas.Infrastructure.Persistence.AtlasDbContext).Assembly;
     private static readonly Assembly SharedAssembly = typeof(Atlas.Shared.Result.Result).Assembly;
     private static readonly Assembly WebClientAssembly = typeof(Atlas.Web.Client.AssemblyMarker).Assembly;
+    private static readonly Assembly ApiAssembly = typeof(Program).Assembly;
 
     [Fact]
     public void Domain_should_not_depend_on_application_infrastructure_or_api()
@@ -172,6 +174,51 @@ public class DependencyRuleTests
             .GetResult();
 
         result.IsSuccessful.Should().BeTrue(Describe(result));
+    }
+
+    /// <summary>
+    /// Anti-rejeu TOTP (RFC 6238 §5.2, docs/17 §11.1) : <c>ITotpProvider.TryVerifyCode</c> ne contrôle que la
+    /// correspondance cryptographique ; c'est <c>TotpCodeVerifier</c> qui consomme ensuite le pas du code
+    /// (<c>IUserRepository.TryAcceptTwoFactorStepAsync</c>). Un handler ou un endpoint qui vérifierait un code avec
+    /// le port lui-même rouvrirait le rejeu sans faire échouer aucun autre test. Hors de l'adapter qui l'implémente
+    /// (<c>Atlas.Infrastructure.Security</c>), seuls <c>TotpCodeVerifier</c> (vérification, point unique) et
+    /// <c>SetupTwoFactorHandler</c> (génération du secret et de l'URI de provisioning) dépendent du port. Les types
+    /// générés par le compilateur (machine à états d'une méthode <c>async</c>, closures) sont rattachés au type qui
+    /// les déclare.
+    /// </summary>
+    [Fact]
+    public void Only_the_totp_code_verifier_and_the_setup_handler_depend_on_the_totp_provider()
+    {
+        const string verifier = "Atlas.Application.Users.TwoFactor.TotpCodeVerifier";
+        string[] allowed = [verifier, "Atlas.Application.Users.TwoFactor.SetupTwoFactorHandler"];
+
+        // Un renommage ne doit pas vider la règle en silence : les types autorisés existent.
+        allowed.Should().OnlyContain(name => ApplicationAssembly.GetType(name, false) != null);
+
+        List<string> dependents = Types.InAssemblies([ApplicationAssembly, ApplicationPremiumAssembly, ApiAssembly])
+            .That()
+            .HaveDependencyOn(typeof(ITotpProvider).FullName!)
+            .GetTypes()
+            .Select(OutermostDeclaringType)
+            .Select(type => type.FullName!)
+            .Distinct()
+            .ToList();
+
+        // Témoin : la règle voit bien la dépendance du point de vérification unique.
+        dependents.Should().Contain(verifier);
+        dependents.Except(allowed).Should().BeEmpty(
+            "seul TotpCodeVerifier vérifie un code TOTP (il en consomme le pas : anti-rejeu) ; " +
+            "les autres types doivent l'injecter au lieu d'ITotpProvider");
+    }
+
+    private static Type OutermostDeclaringType(Type type)
+    {
+        while (type.DeclaringType is not null)
+        {
+            type = type.DeclaringType;
+        }
+
+        return type;
     }
 
     private static string Describe(TestResult result) =>

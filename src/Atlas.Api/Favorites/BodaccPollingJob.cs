@@ -21,10 +21,12 @@ public sealed class BodaccPollingJob(ISender sender, ILogger<BodaccPollingJob> l
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(
-                    "BODACC : {Sirens} SIREN interrogé(s), {Failed} échec(s), {Events} événement(s) créé(s).",
+                    "BODACC : {Sirens} SIREN interrogé(s), {Failed} échec(s), {Events} événement(s) créé(s), "
+                    + "{Skipped} user(s) ignoré(s) (supprimé(s) en cours de route).",
                     summary.SirensQueried,
                     summary.SirensFailed,
-                    summary.EventsCreated);
+                    summary.EventsCreated,
+                    summary.UsersSkipped);
             }
         }
         else if (logger.IsEnabled(LogLevel.Warning))
