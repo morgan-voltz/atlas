@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Atlas.Domain.Favorites;
 using FluentAssertions;
 
 namespace Atlas.Api.IntegrationTests;
@@ -57,6 +58,23 @@ public sealed class AvoidableServerErrorsTests(AtlasApiFactory factory)
         aliceDevices.Should().ContainSingle();
         aliceDevices[0].GetProperty("label").ValueKind
             .Should().Be(JsonValueKind.Null, "l'étiquette de Bob n'est pas reprise");
+    }
+
+    [Fact]
+    public async Task Trademark_favorite_with_a_deposit_number_longer_than_the_column_is_a_bad_request()
+    {
+        // La colonne deposit_number est un varchar(64) : au-delà, PostgreSQL refusait l'insertion (SQLSTATE 22001)
+        // → 500. La saisie est désormais bornée en amont (400), comme le token push (audit Lot 4 — F1).
+        HttpClient client = await RegisterAndLoginAsync();
+        string tooLong = new('9', TrademarkFavorite.MaxDepositNumberLength + 1);
+        string longest = new('8', TrademarkFavorite.MaxDepositNumberLength);
+
+        HttpResponseMessage rejected =
+            await client.PostAsJsonAsync("/favorites/trademarks", new { depositNumber = tooLong, name = "Atlas" });
+
+        rejected.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync("/favorites/trademarks", new { depositNumber = longest, name = "Atlas" }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     private static async Task<Guid> RegisterDeviceAsync(HttpClient client, string token, string? label)
