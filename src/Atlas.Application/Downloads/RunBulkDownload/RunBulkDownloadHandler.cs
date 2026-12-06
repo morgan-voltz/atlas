@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Text;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Inpi;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -13,11 +15,16 @@ using Microsoft.Extensions.Logging;
 
 namespace Atlas.Application.Downloads.RunBulkDownload;
 
+/// <summary>
+/// Exécution d'un téléchargement en masse (F-014). Pour chaque SIREN, la fiche est lue d'abord : une entreprise hors
+/// fiche complète (diffusion restreinte, doc 04 §12.5) ou introuvable est <b>exclue</b> de l'archive, sans liste ni
+/// téléchargement, et signalée par une ligne de <c>LISEZMOI.txt</c> à la racine (SIREN seul, jamais un nom).
+/// </summary>
 internal sealed class RunBulkDownloadHandler(
     IBulkDownloadJobRepository jobs,
     IInpiCredentialsRepository inpiCredentials,
     ICryptoService crypto,
-    ICompanyDataProvider companyProvider,
+    DiffusableCompanyReader companyReader,
     IFileStorage storage,
     IDateTimeProvider clock,
     IUnitOfWork unitOfWork,
@@ -75,6 +82,8 @@ internal sealed class RunBulkDownloadHandler(
                         await AppendCompanyDocumentsAsync(archive, parsed.Value, access.Value!, cancellationToken);
                     tally.Add(sirenTally);
                 }
+
+                await AppendExclusionNoticeAsync(archive, tally, cancellationToken);
             }
 
             // Rien d'archivé alors qu'au moins un SIREN ou une pièce a échoué : une archive vide passerait pour
@@ -138,10 +147,60 @@ internal sealed class RunBulkDownloadHandler(
     {
         var tally = new BulkDownloadTally();
 
+        // Fiche d'abord (doc 04 §12.5) : hors fiche complète, aucun document n'est demandé à l'INPI.
+        Result<UniteLegaleDiffusable> companyResult;
+        try
+        {
+            companyResult = await companyReader.GetAsync(siren, credentials, ct);
+        }
+        catch (Exception ex) when (IsNotJobCancellation(ex, ct))
+        {
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    ex,
+                    "Bulk download : fiche du SIREN {Siren} en échec (exception), SIREN ignoré.",
+                    siren.Value);
+            }
+            tally.RecordFailure(error: null);
+            return tally;
+        }
+
+        if (companyResult.IsFailure)
+        {
+            if (companyResult.Error!.Code == "companies.not_found")
+            {
+                tally.RecordExcluded(siren, BulkExclusion.NotFound);
+                return tally;
+            }
+
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "Bulk download : fiche du SIREN {Siren} en échec ({ErrorCode}), SIREN ignoré.",
+                    siren.Value, companyResult.Error!.Code);
+            }
+            tally.RecordFailure(companyResult.Error);
+            return tally;
+        }
+
+        UniteLegaleDiffusable company = companyResult.Value!;
+        if (!company.CanDownloadDocuments)
+        {
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "Bulk download : SIREN {Siren} exclu (diffusion restreinte, niveau {Niveau}).",
+                    siren.Value, company.Niveau);
+            }
+            tally.RecordExcluded(siren, BulkExclusion.DiffusionRestreinte);
+            return tally;
+        }
+
         Result<IReadOnlyList<CompanyAttachment>> attachmentsResult;
         try
         {
-            attachmentsResult = await companyProvider.GetAttachmentsAsync(siren, credentials, ct);
+            attachmentsResult = await companyReader.GetAttachmentsAsync(company, credentials, ct);
         }
         catch (Exception ex) when (IsNotJobCancellation(ex, ct))
         {
@@ -182,7 +241,7 @@ internal sealed class RunBulkDownloadHandler(
             Result<AttachmentContent> contentResult;
             try
             {
-                contentResult = await companyProvider.DownloadAttachmentAsync(siren, attachment, credentials, ct);
+                contentResult = await companyReader.DownloadAttachmentAsync(company, attachment, credentials, ct);
             }
             catch (Exception ex) when (IsNotJobCancellation(ex, ct))
             {
@@ -227,6 +286,41 @@ internal sealed class RunBulkDownloadHandler(
         return tally;
     }
 
+    /// <summary>
+    /// <c>LISEZMOI.txt</c> à la racine de l'archive quand au moins un SIREN a été exclu : une ligne par SIREN, avec son
+    /// motif. SIREN seul (l'« identifiant au répertoire » que la loi laisse diffuser), jamais une dénomination.
+    /// </summary>
+    private static async Task AppendExclusionNoticeAsync(
+        ZipArchive archive,
+        BulkDownloadTally tally,
+        CancellationToken ct)
+    {
+        if (tally.Exclusions.Count == 0)
+        {
+            return;
+        }
+
+        var notice = new StringBuilder();
+        notice.AppendLine("Atlas — téléchargement en masse des actes et comptes annuels (F-014)");
+        notice.AppendLine();
+        notice.AppendLine("Documents non inclus dans cette archive :");
+        foreach ((Siren siren, BulkExclusion reason) in tally.Exclusions)
+        {
+            notice.Append("- ").Append(siren.Value).Append(" : ").AppendLine(reason switch
+            {
+                BulkExclusion.DiffusionRestreinte =>
+                    "diffusion restreinte (statut de diffusion partielle ou non communiqué) ; "
+                    + "seul le SIREN est diffusé.",
+                _ => "introuvable au Registre national des entreprises.",
+            });
+        }
+
+        ZipArchiveEntry entry = archive.CreateEntry("LISEZMOI.txt", CompressionLevel.Optimal);
+        await using Stream entryStream = entry.Open();
+        byte[] bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(notice.ToString());
+        await entryStream.WriteAsync(bytes, ct);
+    }
+
     /// <summary>Seule l'annulation du job interrompt la boucle ; toute autre exception est un échec local.</summary>
     private static bool IsNotJobCancellation(Exception exception, CancellationToken ct) =>
         exception is not OperationCanceledException || !ct.IsCancellationRequested;
@@ -250,10 +344,23 @@ internal sealed class RunBulkDownloadHandler(
         return clean.Length == 0 ? "document.pdf" : clean;
     }
 
-    /// <summary>Bilan d'exécution (par SIREN, puis cumulé) : pièces archivées, écartées, en échec.</summary>
+    private enum BulkExclusion
+    {
+        DiffusionRestreinte,
+        NotFound,
+    }
+
+    /// <summary>
+    /// Bilan d'exécution (par SIREN, puis cumulé) : pièces archivées, écartées, en échec ; SIREN exclus.
+    /// </summary>
     private sealed class BulkDownloadTally
     {
         public int Archived { get; private set; }
+
+        /// <summary>
+        /// SIREN exclus de l'archive (diffusion restreinte, introuvable), dans l'ordre de la demande.
+        /// </summary>
+        public List<(Siren Siren, BulkExclusion Reason)> Exclusions { get; } = [];
 
         /// <summary>Pièces non publiques écartées (fail-safe F-013).</summary>
         public int Confidential { get; private set; }
@@ -268,6 +375,8 @@ internal sealed class RunBulkDownloadHandler(
 
         public void RecordConfidential() => Confidential++;
 
+        public void RecordExcluded(Siren siren, BulkExclusion reason) => Exclusions.Add((siren, reason));
+
         public void RecordFailure(Error? error)
         {
             Failed++;
@@ -280,6 +389,7 @@ internal sealed class RunBulkDownloadHandler(
             Confidential += other.Confidential;
             Failed += other.Failed;
             FirstError ??= other.FirstError;
+            Exclusions.AddRange(other.Exclusions);
         }
     }
 }

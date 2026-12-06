@@ -16,6 +16,9 @@ public sealed class CompanyReportRendererTests
 {
     private static readonly DateTimeOffset GeneratedAt = new(2026, 5, 29, 12, 0, 0, TimeSpan.Zero);
 
+    private static readonly DiffusionDto FullSheet =
+        new("Diffusible", "FicheComplete", "Morale", [], true, true, true, null);
+
     static CompanyReportRendererTests() => CompanyReportRenderer.Configure();
 
     [Fact]
@@ -30,7 +33,8 @@ public sealed class CompanyReportRendererTests
             Adresse: null,
             DateCreation: null,
             IsDiffusible: true,
-            Dirigeants: Array.Empty<DirigeantDto>());
+            Dirigeants: Array.Empty<DirigeantDto>(),
+            Diffusion: FullSheet);
 
         byte[] pdf = CompanyReportRenderer.Render(company, Array.Empty<CompanyAttachmentDto>(), GeneratedAt);
 
@@ -57,7 +61,8 @@ public sealed class CompanyReportRendererTests
             {
                 new DirigeantDto("Luca de Meo", "Directeur général"),
                 new DirigeantDto("Jean-Dominique Senard", "Président"),
-            });
+            },
+            Diffusion: FullSheet);
 
         var attachments = new List<CompanyAttachmentDto>
         {
@@ -76,10 +81,41 @@ public sealed class CompanyReportRendererTests
     {
         var company = new CompanyDto(
             "552032534", "Renault", "SA", "29.10Z", "Construction de véhicules", null, null, true,
-            Array.Empty<DirigeantDto>());
+            Array.Empty<DirigeantDto>(), FullSheet);
 
         Action act = () => CompanyReportRenderer.Render(company, Array.Empty<CompanyAttachmentDto>(), GeneratedAt);
 
         act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData("Partielle", "IdentiteMasquee", "Physique")]
+    [InlineData("Inconnu", "IdentiteMasquee", "Inconnu")]
+    [InlineData("Partielle", "AdresseMasquee", "Morale")]
+    [InlineData("Inconnu", "AdresseMasquee", "Morale")]
+    public void Render_a_masked_company_without_exception(string statut, string niveau, string typePersonne)
+    {
+        // Le contenu du PDF n'est pas inspecté (texte compressé, polices en sous-ensemble) : la garantie de non-fuite
+        // porte sur le DTO (GetCompanyReportHandlerTests) ; ici, le rendu des champs masqués ne doit pas échouer.
+        bool identityMasked = niveau == "IdentiteMasquee";
+        string[] masked = identityMasked
+            ? ["denomination", "adresse.line", "adresse.postalCode", "dirigeants"]
+            : ["adresse.line", "adresse.postalCode"];
+        var company = new CompanyDto(
+            "000000018",
+            identityMasked ? null : "Société",
+            "1000",
+            "4322A",
+            null,
+            new AddressDto(null, null, "Lyon", "France"),
+            new DateOnly(2019, 3, 1),
+            IsDiffusible: false,
+            Dirigeants: [],
+            new DiffusionDto(statut, niveau, typePersonne, masked, true, false, true, OppositionProspection: true));
+
+        byte[] pdf = CompanyReportRenderer.Render(
+            company, [new CompanyAttachmentDto("a1", "Acte", "Acte", new DateOnly(2024, 1, 15), null, false)], GeneratedAt);
+
+        Encoding.ASCII.GetString(pdf, 0, 4).Should().Be("%PDF");
     }
 }

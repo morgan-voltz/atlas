@@ -16,6 +16,12 @@ public static class DependencyInjection
     {
         Assembly assembly = typeof(DependencyInjection).Assembly;
 
+        // Politique de diffusion RNE (doc 04 §12.5). Réglages par défaut (mode minimal) : l'hôte enregistre ensuite
+        // ceux de sa configuration, validés au démarrage (le dernier enregistrement l'emporte).
+        services.AddSingleton(Companies.Diffusion.DiffusionSettings.Default);
+        services.AddSingleton<Companies.Diffusion.DiffusionPolicy>();
+        services.AddScoped<Companies.Diffusion.DiffusableCompanyReader>();
+
         services.AddMediatR(configuration =>
         {
             configuration.RegisterServicesFromAssembly(assembly);

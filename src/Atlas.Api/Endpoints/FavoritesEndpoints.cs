@@ -24,9 +24,10 @@ internal static class FavoritesEndpoints
 
         companies.MapPost("", AddCompanyAsync);
         companies.MapDelete("{siren}", RemoveCompanyAsync);
-        companies.MapGet("", GetMyCompaniesAsync);
+        // Liste et export : no-store (doc 04 §12.5), un nom de favori pouvant être retiré au prochain rafraîchissement.
+        companies.MapGet("", GetMyCompaniesAsync).WithNoStore();
         // F-021 — export CSV
-        companies.MapGet("/export", ExportCompaniesAsync);
+        companies.MapGet("/export", ExportCompaniesAsync).WithNoStore();
 
         // F-018 — favoris marques
         RouteGroupBuilder trademarks = routes.MapGroup("/favorites/trademarks")

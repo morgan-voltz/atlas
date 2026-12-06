@@ -4,6 +4,7 @@ using Atlas.Application.Companies;
 using Atlas.Application.Companies.DownloadCompanyAttachment;
 using Atlas.Application.Companies.GetCompanyAttachments;
 using Atlas.Application.Companies.GetCompanyBySiren;
+using Atlas.Application.Companies.GetCompanyReport;
 using Atlas.Application.Companies.SearchCompaniesByName;
 using Atlas.Domain.Companies.Attachments;
 using Atlas.Shared.Result;
@@ -15,15 +16,21 @@ internal static class CompaniesEndpoints
 {
     public static IEndpointRouteBuilder MapCompaniesEndpoints(this IEndpointRouteBuilder routes)
     {
-        RouteGroupBuilder group = routes.MapGroup("/companies").WithTags("Companies").RequireAuthorization();
+        // Cache-Control: no-store (doc 04 §12.5) : une fiche, un résultat ou un document RNE ne doit survivre dans
+        // aucun cache (navigateur, proxy) au-delà de la réponse — un statut de diffusion peut changer.
+        RouteGroupBuilder group = routes.MapGroup("/companies").WithTags("Companies").RequireAuthorization()
+            .WithNoStore();
 
         group.MapGet("/", SearchByNameAsync);
         group.MapGet("/{siren}", GetBySirenAsync);
-        // F-013 — actes et bilans. Le téléchargement ne prend que l'id (opaque, issu de la liste) : la famille
-        // acte/bilan, qui choisit la route INPI, et la confidentialité sont résolues côté serveur dans la liste
-        // du SIREN (cf. DownloadCompanyAttachmentHandler) — 404 si l'id n'y figure pas, 403 si non public.
-        // Rate limiting dédié (M3) : 2 appels INPI (liste + téléchargement) et un PDF en mémoire par requête.
-        group.MapGet("/{siren}/attachments", GetAttachmentsAsync);
+        // F-013 — actes et bilans. La fiche est lue d'abord (politique de diffusion, doc 04 §12.5) : liste refusée
+        // en mode strict, téléchargement refusé hors fiche complète (403 companies.diffusion_restreinte). Le
+        // téléchargement ne prend que l'id (opaque, issu de la liste) : la famille acte/bilan, qui choisit la route
+        // INPI, et la confidentialité sont résolues côté serveur dans la liste du SIREN (cf.
+        // DownloadCompanyAttachmentHandler) — 404 si l'id n'y figure pas, 403 si non public.
+        // Rate limiting dédié (M3) : liste = 2 appels INPI (fiche + liste) ; téléchargement = 3 appels (fiche, liste,
+        // pièce) et un PDF en mémoire par requête.
+        group.MapGet("/{siren}/attachments", GetAttachmentsAsync).RequireRateLimiting(RateLimitOptions.ExpensivePolicy);
         group.MapGet("/{siren}/attachments/{attachmentId}/download", DownloadAttachmentAsync)
             .RequireRateLimiting(RateLimitOptions.ExpensivePolicy);
         // F-022 — rapport PDF de fiche entreprise. Rate limiting dédié (M3) : génération PDF + 2 appels INPI.
@@ -93,21 +100,15 @@ internal static class CompaniesEndpoints
         TimeProvider clock,
         CancellationToken ct)
     {
-        Result<CompanyDto> companyResult = await sender.Send(new GetCompanyBySirenQuery(user.Id, siren), ct);
-        if (companyResult.IsFailure)
+        // Fiche et pièces soumises à la politique de diffusion (GetCompanyReportHandler) : 403 en mode strict pour
+        // une entité restreinte ; pièces best-effort (liste en échec = liste vide).
+        Result<CompanyReportDto> report = await sender.Send(new GetCompanyReportQuery(user.Id, siren), ct);
+        if (report.IsFailure)
         {
-            return companyResult.Error!.ToProblem();
+            return report.Error!.ToProblem();
         }
 
-        // Les attachments sont best-effort : si la liste échoue (404, INPI down), on génère
-        // le PDF avec une liste vide plutôt que de refuser tout le rapport.
-        Result<IReadOnlyList<CompanyAttachmentDto>> attachmentsResult =
-            await sender.Send(new GetCompanyAttachmentsQuery(user.Id, siren), ct);
-        IReadOnlyList<CompanyAttachmentDto> attachments = attachmentsResult.IsSuccess
-            ? attachmentsResult.Value!
-            : [];
-
-        byte[] pdf = CompanyReportRenderer.Render(companyResult.Value!, attachments, clock.GetUtcNow());
-        return Results.File(pdf, "application/pdf", $"atlas-{siren}.pdf");
+        byte[] pdf = CompanyReportRenderer.Render(report.Value!.Company, report.Value!.Attachments, clock.GetUtcNow());
+        return Results.File(pdf, "application/pdf", $"atlas-{report.Value!.Company.Siren}.pdf");
     }
 }

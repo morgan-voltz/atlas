@@ -11,6 +11,11 @@ namespace Atlas.Api.Reports;
 /// Génère un PDF résumé d'une fiche entreprise (F-022) : identité, NAF, adresse, dirigeants,
 /// liste des documents déposés au RNE. Powered by QuestPDF (community edition).
 /// </summary>
+/// <remarks>
+/// Ne rend que la vue de la politique de diffusion (doc 04 §12.5) : un champ masqué (listé dans
+/// <see cref="DiffusionDto.MaskedFields"/>) est rendu « non diffusé », un champ absent « non communiqué », et une
+/// entreprise en diffusion restreinte porte une mention de son statut.
+/// </remarks>
 public static class CompanyReportRenderer
 {
     /// <summary>Active la licence community QuestPDF — à appeler une fois au démarrage de l'API.</summary>
@@ -43,11 +48,21 @@ public static class CompanyReportRenderer
                 {
                     col.Spacing(15);
 
+                    if (RestrictionNotice(company) is { } notice)
+                    {
+                        col.Item().Border(0.5f).BorderColor(Colors.Grey.Darken1).Padding(8)
+                            .Text(notice).FontSize(9);
+                    }
+
                     col.Item().Column(identity =>
                     {
                         identity.Spacing(3);
                         identity.Item().Text(t => { t.Span("SIREN : ").Bold(); t.Span(company.Siren); });
-                        identity.Item().Text(t => { t.Span("Dénomination : ").Bold(); t.Span(company.Denomination); });
+                        identity.Item().Text(t =>
+                        {
+                            t.Span("Dénomination : ").Bold();
+                            t.Span(DenominationText(company));
+                        });
                         if (!string.IsNullOrWhiteSpace(company.FormeJuridique))
                         {
                             identity.Item().Text(t => { t.Span("Forme juridique : ").Bold(); t.Span(company.FormeJuridique); });
@@ -63,29 +78,47 @@ public static class CompanyReportRenderer
                         {
                             identity.Item().Text(t => { t.Span("Date de création : ").Bold(); t.Span(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)); });
                         }
+                        identity.Item().Text(t =>
+                        {
+                            t.Span("Statut de diffusion : ").Bold();
+                            t.Span(StatutText(company.Diffusion));
+                        });
+                        if (company.Diffusion.OppositionProspection == true)
+                        {
+                            identity.Item().Text(
+                                "Opposition à la prospection commerciale (art. R. 123-320 du code de commerce).");
+                        }
                     });
 
-                    if (company.Adresse is { } address)
+                    bool lineMasked = IsMasked(company, "adresse.line");
+                    if (company.Adresse is not null || lineMasked)
                     {
+                        AddressDto? address = company.Adresse;
                         col.Item().Text("Adresse").FontSize(13).Bold();
                         col.Item().Column(addr =>
                         {
-                            addr.Item().Text(address.Line ?? "(non communiquée)");
+                            addr.Item().Text(
+                                lineMasked ? "Adresse précise non diffusée" : address?.Line ?? "(non communiquée)");
                             string locality = string.Join(' ',
-                                new[] { address.PostalCode, address.City }
+                                new[] { address?.PostalCode, address?.City }
                                     .Where(s => !string.IsNullOrWhiteSpace(s)));
                             if (locality.Length > 0)
                             {
                                 addr.Item().Text(locality);
                             }
-                            if (!string.IsNullOrWhiteSpace(address.Country))
+                            if (!string.IsNullOrWhiteSpace(address?.Country))
                             {
                                 addr.Item().Text(address.Country);
                             }
                         });
                     }
 
-                    if (company.Dirigeants.Count > 0)
+                    if (IsMasked(company, "dirigeants"))
+                    {
+                        col.Item().Text("Dirigeants").FontSize(13).Bold();
+                        col.Item().Text("Dirigeants non diffusés.").Italic().FontColor(Colors.Grey.Darken1);
+                    }
+                    else if (company.Dirigeants.Count > 0)
                     {
                         col.Item().Text("Dirigeants").FontSize(13).Bold();
                         col.Item().Column(dir =>
@@ -101,6 +134,12 @@ public static class CompanyReportRenderer
                     }
 
                     col.Item().Text("Documents déposés").FontSize(13).Bold();
+                    if (!company.Diffusion.DocumentsDownloadable && company.Diffusion.Statut != "Diffusible")
+                    {
+                        col.Item().Text("Diffusion restreinte : documents non téléchargeables dans Atlas, "
+                                + "libellés non affichés.")
+                            .Italic().FontColor(Colors.Grey.Darken1);
+                    }
                     if (attachments.Count == 0)
                     {
                         col.Item().Text("Aucun document disponible.").Italic().FontColor(Colors.Grey.Darken1);
@@ -141,5 +180,62 @@ public static class CompanyReportRenderer
                 });
             });
         }).GeneratePdf();
+    }
+
+    private static bool IsMasked(CompanyDto company, string path) =>
+        company.Diffusion.MaskedFields.Contains(path, StringComparer.Ordinal);
+
+    /// <summary>
+    /// Masquée : « non diffusée » suivi du motif exact (le statut inconnu n'est pas une diffusion partielle).
+    /// </summary>
+    private static string DenominationText(CompanyDto company)
+    {
+        if (IsMasked(company, "denomination"))
+        {
+            return company.Diffusion.Statut == "Partielle"
+                ? "non diffusée (diffusion partielle)"
+                : "non diffusée (statut de diffusion non communiqué)";
+        }
+
+        return company.Denomination ?? "(non communiquée)";
+    }
+
+    private static string StatutText(DiffusionDto diffusion) => diffusion.Statut switch
+    {
+        "Diffusible" => "diffusible",
+        "Partielle" => "diffusion partielle",
+        _ => "non communiqué par le registre (traité comme restreint)",
+    };
+
+    /// <summary>
+    /// Mention d'une entreprise en diffusion restreinte. Elle n'affirme pas la cause : un statut partiel peut venir
+    /// d'une opposition de la personne comme d'une mesure de sécurité du siège (art. R. 123-232-1 C. com.).
+    /// </summary>
+    private static string? RestrictionNotice(CompanyDto company)
+    {
+        DiffusionDto diffusion = company.Diffusion;
+        if (diffusion.Statut == "Diffusible")
+        {
+            return null;
+        }
+
+        bool partielle = diffusion.Statut == "Partielle";
+        string entreprise = diffusion.TypePersonne == "Physique" ? "cet entrepreneur individuel" : "cette entreprise";
+        return diffusion.Niveau switch
+        {
+            "AdresseMasquee" when partielle =>
+                "Diffusion partielle : l'adresse précise de cette entreprise n'est pas diffusée "
+                + "(art. R. 123-232-1 du code de commerce).",
+            "AdresseMasquee" =>
+                "Statut de diffusion non communiqué par le registre : par précaution, l'adresse précise de cette "
+                + "entreprise n'est pas indiquée.",
+            _ when partielle =>
+                $"Diffusion partielle : l'identité de {entreprise} n'est pas diffusée (art. R. 123-232-1 du code de "
+                + "commerce). Ce rapport n'indique ni son nom, ni son nom commercial, ni son adresse précise, ni ses "
+                + "dirigeants.",
+            _ =>
+                "Statut de diffusion non communiqué par le registre : par précaution, ce rapport n'indique ni "
+                + "l'identité, ni l'adresse précise, ni les dirigeants de cette entreprise.",
+        };
     }
 }

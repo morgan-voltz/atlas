@@ -116,6 +116,11 @@ if (builder.Environment.IsDevelopment())
 AuthSettings authSettings = builder.Configuration.GetSection("Auth").Get<AuthSettings>() ?? new AuthSettings();
 builder.Services.AddSingleton(authSettings);
 
+// Politique de diffusion RNE (doc 04 §12.5) : mode minimal par défaut ; une valeur invalide bloque le démarrage.
+Atlas.Application.Companies.Diffusion.DiffusionSettings diffusionSettings =
+    Atlas.Api.Diffusion.DiffusionConfiguration.Read(builder.Configuration);
+builder.Services.AddSingleton(diffusionSettings);
+
 // Validation des JWT via la clé de signature partagée avec l'émetteur, puis de la session qu'ils portent
 // (compte existant et actif) : un jeton de compte supprimé ou suspendu est refusé en 401 (docs/17 §10).
 builder.Services
@@ -145,6 +150,14 @@ builder.Services
 builder.Services.AddAuthorization();
 
 var app = builder.Build();
+
+if (app.Logger.IsEnabled(LogLevel.Information))
+{
+    app.Logger.LogInformation(
+        "Politique de diffusion RNE : mode {DiffusionMode}, {SirensRestreints} SIREN en opposition locale.",
+        diffusionSettings.Mode,
+        diffusionSettings.SirensRestreints.Count);
+}
 
 #if DEBUG
 // DevEye (dev-only) : sert logs Serilog + commandes du backend sur 127.0.0.1.

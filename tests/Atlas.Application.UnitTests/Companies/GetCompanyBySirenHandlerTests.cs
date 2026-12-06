@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Atlas.Application.Companies;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Companies.GetCompanyBySiren;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Inpi;
@@ -7,6 +9,7 @@ using Atlas.Domain.Users;
 using Atlas.Shared.Result;
 using FluentAssertions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Companies;
 
@@ -38,6 +41,50 @@ public class GetCompanyBySirenHandlerTests
         result.Value!.Denomination.Should().Be("RENAULT");
         result.Value!.NafCode.Should().Be("2910Z");
         result.Value!.Dirigeants.Should().ContainSingle(d => d.Nom == "Jean Dupont");
+        result.Value!.IsDiffusible.Should().BeTrue();
+        result.Value!.Diffusion.Should().BeEquivalentTo(new DiffusionDto(
+            "Diffusible", "FicheComplete", "Morale", [], true, true, true, null));
+    }
+
+    [Theory]
+    [InlineData(StatutDiffusion.Partielle, TypePersonne.Physique, DiffusionMode.Minimale, "IdentiteMasquee")]
+    [InlineData(StatutDiffusion.Inconnu, TypePersonne.Physique, DiffusionMode.Minimale, "IdentiteMasquee")]
+    [InlineData(StatutDiffusion.Partielle, TypePersonne.Inconnu, DiffusionMode.Minimale, "IdentiteMasquee")]
+    [InlineData(StatutDiffusion.Partielle, TypePersonne.Morale, DiffusionMode.Minimale, "AdresseMasquee")]
+    [InlineData(StatutDiffusion.Inconnu, TypePersonne.Morale, DiffusionMode.Minimale, "AdresseMasquee")]
+    [InlineData(StatutDiffusion.Partielle, TypePersonne.Physique, DiffusionMode.Stricte, "SirenSeul")]
+    [InlineData(StatutDiffusion.Partielle, TypePersonne.Morale, DiffusionMode.Stricte, "SirenSeul")]
+    [InlineData(StatutDiffusion.Inconnu, TypePersonne.Inconnu, DiffusionMode.Stricte, "SirenSeul")]
+    public async Task A_restricted_company_is_returned_masked_with_its_diffusion_block(
+        StatutDiffusion statut, TypePersonne type, DiffusionMode mode, string niveau)
+    {
+        GiveConnectedAccount();
+        StubSheet(_provider, Company(EiSiren, statut, type));
+
+        Result<CompanyDto> result = await CreateHandler(mode)
+            .Handle(new GetCompanyBySirenQuery(Guid.NewGuid(), EiSiren.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue("une fiche restreinte reste communicable (SIREN, statut)");
+        CompanyDto company = result.Value!;
+        company.Siren.Should().Be(EiSiren.Value);
+        company.Diffusion.Statut.Should().Be(statut.ToString());
+        company.Diffusion.Niveau.Should().Be(niveau);
+        company.Diffusion.DocumentsDownloadable.Should().BeFalse();
+        company.IsDiffusible.Should().BeFalse();
+        company.Diffusion.MaskedFields.Should().Contain(["adresse.line", "adresse.postalCode"]);
+        string json = JsonSerializer.Serialize(company);
+        json.Should().NotContainAny("ZZRUE", "69001");
+        if (niveau == "AdresseMasquee")
+        {
+            company.Denomination.Should().Be(Sentinel, "personne morale : dénomination diffusable (al. 3)");
+        }
+        else
+        {
+            company.Denomination.Should().BeNull();
+            company.Dirigeants.Should().BeEmpty();
+            company.Diffusion.MaskedFields.Should().Contain(["denomination", "dirigeants"]);
+            json.Should().NotContainAny(Sentinel, SentinelDirigeant);
+        }
     }
 
     [Fact]
@@ -81,8 +128,8 @@ public class GetCompanyBySirenHandlerTests
         result.Error!.Code.Should().Be("companies.not_found");
     }
 
-    private GetCompanyBySirenHandler CreateHandler() =>
-        new(_credentials, _crypto, _provider, Substitute.For<MediatR.IPublisher>());
+    private GetCompanyBySirenHandler CreateHandler(DiffusionMode mode = DiffusionMode.Minimale) =>
+        new(_credentials, _crypto, Reader(_provider, mode), Substitute.For<MediatR.IPublisher>());
 
     private void GiveConnectedAccount() =>
         _credentials.GetByUserIdAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>())

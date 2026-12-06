@@ -72,6 +72,7 @@ internal static class ErrorHttpMapping
         "companies.not_found" => StatusCodes.Status404NotFound,
         "companies.attachment_not_found" => StatusCodes.Status404NotFound,
         "companies.attachment_confidential" => StatusCodes.Status403Forbidden,
+        "companies.diffusion_restreinte" => StatusCodes.Status403Forbidden,
         "trademarks.not_found" => StatusCodes.Status404NotFound,
         "trademarks.image_not_found" => StatusCodes.Status404NotFound,
         "patents.invalid_publication_number" => StatusCodes.Status400BadRequest,

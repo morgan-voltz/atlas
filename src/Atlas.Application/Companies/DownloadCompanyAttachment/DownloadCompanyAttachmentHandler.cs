@@ -1,3 +1,4 @@
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Inpi;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Companies.Attachments;
@@ -9,20 +10,22 @@ using MediatR;
 namespace Atlas.Application.Companies.DownloadCompanyAttachment;
 
 /// <summary>
-/// Téléchargement unitaire d'une pièce (F-013). L'identifiant reçu est <b>résolu côté serveur</b> dans la liste
-/// des pièces de l'entreprise avant tout téléchargement :
+/// Téléchargement unitaire d'une pièce (F-013). La fiche est lue d'abord : hors fiche complète (entité en diffusion
+/// restreinte, doc 04 §12.5), le téléchargement est refusé en <c>companies.diffusion_restreinte</c> avant tout appel
+/// de liste ou de téléchargement — un PDF déposé ne se caviarde pas. Puis l'identifiant reçu est <b>résolu côté
+/// serveur</b> dans la liste des pièces de l'entreprise :
 /// <list type="bullet">
 /// <item>la famille (acte / bilan), qui choisit la route INPI, vient de la source et non du client ;</item>
 /// <item>la règle de confidentialité (fail-safe) s'applique à l'identique à la liste et au téléchargement ;</item>
 /// <item>une pièce absente de la liste du SIREN demandé (inconnue, supprimée, ou d'une autre entreprise) est
 /// refusée en 404 — l'API n'est pas un proxy vers n'importe quel document INPI.</item>
 /// </list>
-/// Coût : un appel INPI de liste en plus par téléchargement unitaire.
+/// Coût : trois appels INPI (fiche, liste, pièce).
 /// </summary>
 internal sealed class DownloadCompanyAttachmentHandler(
     IInpiCredentialsRepository inpiCredentialsRepository,
     ICryptoService cryptoService,
-    ICompanyDataProvider companyDataProvider)
+    DiffusableCompanyReader companyReader)
     : IRequestHandler<DownloadCompanyAttachmentQuery, Result<AttachmentContent>>
 {
     public async Task<Result<AttachmentContent>> Handle(
@@ -47,8 +50,21 @@ internal sealed class DownloadCompanyAttachmentHandler(
             return Result<AttachmentContent>.Fail(access.Error!);
         }
 
+        Result<UniteLegaleDiffusable> company =
+            await companyReader.GetAsync(sirenResult.Value, access.Value!, cancellationToken);
+        if (company.IsFailure)
+        {
+            return Result<AttachmentContent>.Fail(company.Error!);
+        }
+
+        UniteLegaleDiffusable view = company.Value!;
+        if (!view.CanDownloadDocuments)
+        {
+            return Result<AttachmentContent>.Fail(CompanyErrors.DiffusionRestreinte(view.Siren));
+        }
+
         Result<IReadOnlyList<CompanyAttachment>> attachments =
-            await companyDataProvider.GetAttachmentsAsync(sirenResult.Value, access.Value!, cancellationToken);
+            await companyReader.GetAttachmentsAsync(view, access.Value!, cancellationToken);
         if (attachments.IsFailure)
         {
             return Result<AttachmentContent>.Fail(attachments.Error!);
@@ -67,7 +83,6 @@ internal sealed class DownloadCompanyAttachmentHandler(
             return Result<AttachmentContent>.Fail(AttachmentErrors.Confidential);
         }
 
-        return await companyDataProvider.DownloadAttachmentAsync(
-            sirenResult.Value, attachment, access.Value!, cancellationToken);
+        return await companyReader.DownloadAttachmentAsync(view, attachment, access.Value!, cancellationToken);
     }
 }
