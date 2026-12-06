@@ -1,0 +1,33 @@
+meta {
+  name: 99 Nettoyage - compte jetable
+  type: http
+  seq: 99
+}
+
+delete {
+  url: {{baseUrl}}/account
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  // Jeton courant du compte, sinon son dernier jeton valide si une étape intermédiaire ratée l'a
+  // vidé (atlas.prepareCleanup, cf. collection.bru) ; sautée si le compte n'a jamais pu se connecter.
+  atlas.prepareCleanup();
+}
+
+script:post-response {
+  bru.setVar("accessToken", "");
+  bru.setVar("cleanupToken", "");
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Supprime le compte jetable du dossier (cascade RGPD sur toutes ses données), puis vide le jeton.
+}

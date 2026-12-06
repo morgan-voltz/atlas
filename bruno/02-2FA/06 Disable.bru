@@ -1,0 +1,37 @@
+meta {
+  name: 06 Disable
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/auth/2fa/disable
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "code": "{{totpCode}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("totpCode", atlas.totp(bru.getVar("totpSecret")));
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Désactive le 2FA après vérification d'un code TOTP courant.
+}

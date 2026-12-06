@@ -1,0 +1,22 @@
+meta {
+  name: 15 Unlike
+  type: http
+  seq: 15
+}
+
+delete {
+  url: {{baseUrl}}/veille/packs/{{userPackCode}}/like
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  F-049 — La COMMUNAUTÉ retire son like : 204 No Content (idempotent sur un pack visible).
+}

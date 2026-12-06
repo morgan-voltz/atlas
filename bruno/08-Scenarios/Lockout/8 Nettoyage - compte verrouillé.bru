@@ -1,0 +1,33 @@
+meta {
+  name: 8 Nettoyage - compte verrouillé
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/account
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{lockAccessToken}}
+}
+
+script:pre-request {
+  if (!bru.getVar("lockAccessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  bru.setVar("lockAccessToken", "");
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Supprime le compte verrouillé avec le jeton obtenu avant le verrouillage (la suppression ne
+  dépend pas de l'état de verrouillage ; un login renverrait 423 pendant 15 min).
+}

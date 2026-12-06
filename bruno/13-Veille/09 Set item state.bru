@@ -1,0 +1,53 @@
+meta {
+  name: 09 Set item state
+  type: http
+  seq: 9
+}
+
+patch {
+  url: {{baseUrl}}/feed/items/{{feedItemId}}/state
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "isRead": true,
+    "isFavorite": false,
+    "isArchived": false
+  }
+}
+
+script:pre-request {
+  // Visible, pas silencieux : sans item de veille en base, ce cas n'est pas testable.
+  if (!bru.getVar("feedItemId")) {
+    console.log(`[13-Veille] « ${req.getName()} » NON TESTÉE : aucun item de veille en base (lancer POST /dev/feed/poll ou attendre le job feed-polling).`);
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("statut 200 et état appliqué", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().feedItemId).to.equal(bru.getVar("feedItemId"));
+    expect(res.getBody().isRead).to.equal(true);
+  });
+}
+
+docs {
+  F-044 — Met à jour l'état (lu/favori/archivé) d'un item de timeline pour l'utilisateur.
+  Tous les champs sont optionnels (PATCH partiel). 404 (`veille.feed_item_not_found`)
+  si l'item est inconnu.
+
+  Utilise `feedItemId` (capturé par « 02 Recent items ») ; sautée, avec un message explicite, si la
+  base n'a encore aucun item. Le cas 404 est couvert par « 08 Set item state - unknown item
+  (404) ».
+}

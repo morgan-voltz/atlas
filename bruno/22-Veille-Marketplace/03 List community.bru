@@ -1,0 +1,32 @@
+meta {
+  name: 03 List community
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/veille/packs/community?page=1&pageSize=20
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("forme PagedResult", function () {
+    const body = res.getBody();
+    expect(body).to.include.all.keys("items", "page", "pageSize", "totalCount");
+    expect(body.items).to.be.an("array");
+  });
+}
+
+docs {
+  F-049 — Catalogue communautaire : packs utilisateurs **publiés** (`visibility: Public`), tri par
+  likes décroissants. `PagedResult<VeillePackMarketplaceDto>` = `{ items, page, pageSize, totalCount,
+  totalPages, hasPreviousPage, hasNextPage }`. Item : `{ code, name, description, version,
+  sourceCount, authorUserId, likesCount, visibility, createdAt }`.
+}

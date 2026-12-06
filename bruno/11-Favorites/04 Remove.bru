@@ -1,0 +1,23 @@
+meta {
+  name: 04 Remove
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/favorites/companies/{{siren}}
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  F-017 — Retire le favori ajouté par « 02 Add ». 404 (`favorites.company_not_favorite`) = SIREN
+  non favori, 400 = SIREN invalide.
+}

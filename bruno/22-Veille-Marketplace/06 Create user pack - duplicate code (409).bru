@@ -1,0 +1,39 @@
+meta {
+  name: 06 Create user pack - duplicate code (409)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/user
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "code": "{{userPackCode}}",
+    "name": "Pack Bruno doublon",
+    "description": "Même code que 05",
+    "subscriptionIds": ["{{packSubscriptionId}}"]
+  }
+}
+
+assert {
+  res.status: eq 409
+  res.body.code: eq veille.veille_pack_code_already_used
+}
+
+docs {
+  F-049 — Cas négatif : code déjà utilisé (celui créé par « 05 ») → 409
+  `veille.veille_pack_code_already_used`. Seule couverture HTTP de ce code d'erreur (le test
+  d'intégration correspondant a été retiré au profit de Bruno, cf. `VeilleErrorMappingTests`).
+}

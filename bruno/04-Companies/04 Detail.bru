@@ -1,0 +1,29 @@
+meta {
+  name: 04 Detail
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/companies/{{siren}}
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("fiche du SIREN demandé, avec dénomination", function () {
+    expect(res.getBody().siren).to.equal(bru.interpolate("{{siren}}"));
+    expect(res.getBody()).to.have.property("denomination");
+  });
+}
+
+docs {
+  F-004 — Fiche entreprise par SIREN (variable `siren`, défaut 552032534 = RENAULT), RNE réel.
+  400 = SIREN invalide, 404 = introuvable, 409 = compte INPI non connecté.
+}

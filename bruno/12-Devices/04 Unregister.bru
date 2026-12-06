@@ -1,0 +1,23 @@
+meta {
+  name: 04 Unregister
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/devices/{{deviceId}}
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  F-020 — Désenregistre le device créé par « 02 Register » (`deviceId`). Un device d'un autre
+  utilisateur ou inconnu → 404 (IDOR-safe).
+}

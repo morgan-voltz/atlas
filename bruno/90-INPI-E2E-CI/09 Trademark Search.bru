@@ -17,12 +17,13 @@ auth:bearer {
 }
 
 script:post-response {
-  if (res.getStatus() === 200) {
-    const items = (res.getBody() && res.getBody().items) || [];
-    if (items.length > 0 && items[0].depositNumber) {
-      bru.setVar("depositNumber", items[0].depositNumber);
-    }
-  }
+  // Numéro propre au dossier (`trademarkDetailNumber`, pour « 10 Trademark Detail ») : premier
+  // résultat, sinon la marque de test de l'environnement. Jamais `depositNumber` (lu tel quel depuis
+  // l'environnement par les autres dossiers).
+  const items = res.getStatus() === 200 && res.getBody() && Array.isArray(res.getBody().items) ? res.getBody().items : [];
+  bru.setVar("trademarkDetailNumber", items.length > 0 && items[0].depositNumber
+    ? items[0].depositNumber
+    : bru.getEnvVar("depositNumber"));
 }
 
 tests {
@@ -36,5 +37,5 @@ tests {
 
 docs {
   Lot 10 — Étape 9/14 (F-006). Recherche de marques INPI. Capture le premier
-  `depositNumber` pour l'étape suivante (Trademark Detail).
+  `depositNumber` dans `trademarkDetailNumber` pour l'étape suivante (Trademark Detail).
 }

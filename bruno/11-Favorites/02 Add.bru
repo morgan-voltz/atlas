@@ -1,0 +1,36 @@
+meta {
+  name: 02 Add
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/favorites/companies
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "siren": "{{siren}}",
+    "name": "{{companyName}}"
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  F-017 — Marque une entreprise en favori (aucun appel INPI : `name` est un snapshot fourni par le
+  client). Compte neuf : 204. 409 (`favorites.company_already_favorite`) = déjà en favori,
+  400 = SIREN invalide.
+}

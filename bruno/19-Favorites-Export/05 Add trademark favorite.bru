@@ -1,0 +1,34 @@
+meta {
+  name: 05 Add trademark favorite
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/favorites/trademarks
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "depositNumber": "{{depositNumber}}",
+    "name": "RENAULT"
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Prépare « 06 Trademarks CSV » : un favori marque sur le compte jetable (aucun appel INPI).
+}

@@ -1,0 +1,38 @@
+meta {
+  name: 07 Download confidential (403)
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/companies/{{confidentialSiren}}/attachments/{{confidentialAttachmentId}}/download
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  if (!atlas.skipped && !bru.getVar("confidentialAttachmentId")) {
+    console.log("[16-Company-Attachments] « 07 Download confidential (403) » NON TESTÉE : aucune pièce confidentielle capturée par la requête 06.");
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("statut 403", function () {
+    expect(res.getStatus()).to.equal(403);
+  });
+  test("ProblemDetails avec title companies.attachment_confidential", function () {
+    expect(res.getBody().title).to.equal("companies.attachment_confidential");
+  });
+}
+
+docs {
+  F-013 — Cas négatif : téléchargement d'une pièce **confidentielle** → 403
+  `companies.attachment_confidential` ; Atlas refuse le proxy sans demander la pièce à l'INPI.
+  Est confidentielle toute pièce dont le champ INPI `confidentiality` n'est pas « Public » (comptes
+  confidentiels des PME / micro-entreprises, valeur absente…, fail-safe). Sautée avec un message
+  « NON TESTÉE » si la requête 06 n'a rien capturé.
+}

@@ -9,17 +9,12 @@ get {
 }
 
 script:post-response {
-  if (res.getStatus() === 200) {
-    const body = res.getBody();
-    if (body && body.token) {
-      bru.setVar("verificationToken", body.token);
-    }
-    // L'endpoint /dev/verification-token renvoie aussi l'userId : c'est ici qu'on le capture
-    // (l'inscription ne le renvoie pas dans sa réponse).
-    if (body && body.userId) {
-      bru.setVar("userId", body.userId);
-    }
-  }
+  // Capture uniquement sur succès, vidé sinon. L'endpoint renvoie aussi l'userId (l'inscription
+  // ne le renvoie pas).
+  const body = res.getBody();
+  const ok = res.getStatus() === 200 && body && body.token && body.userId;
+  bru.setVar("verificationToken", ok ? body.token : "");
+  bru.setVar("userId", ok ? body.userId : "");
 }
 
 tests {
@@ -27,7 +22,7 @@ tests {
     expect(res.getStatus()).to.equal(200);
   });
   test("token capturé", function () {
-    expect(bru.getVar("verificationToken")).to.be.a("string");
+    expect(bru.getVar("verificationToken")).to.be.a("string").and.not.equal("");
   });
 }
 

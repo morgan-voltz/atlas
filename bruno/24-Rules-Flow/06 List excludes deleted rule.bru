@@ -1,0 +1,31 @@
+meta {
+  name: 06 List excludes deleted rule
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/feed/rules
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("la règle supprimée n'apparaît plus (liste vide)", function () {
+    // Compte neuf, une seule règle créée puis supprimée : la liste est exactement vide. Ne pas se
+    // contenter de « ruleId absent », qui passerait à vide si « 02 Create rule » avait échoué.
+    expect(res.getBody(), `règle ${bru.getVar("ruleId")} devrait avoir disparu`).to.be.an("array").that.is.empty;
+  });
+}
+
+docs {
+  E2E Rules — étape 5/5. Confirme que la règle supprimée à l'étape 4 a bien
+  disparu de la liste (cycle complet : create → list → patch → delete → list). Le compte jetable
+  n'ayant que cette règle, la liste doit être exactement vide.
+}

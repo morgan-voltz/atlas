@@ -1,0 +1,44 @@
+meta {
+  name: 05 Detail
+  type: http
+  seq: 5
+  tags: [
+    inpi-pi
+  ]
+}
+
+get {
+  url: {{baseUrl}}/patents/{{patentDetailNumber}}
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  // Jouée seule (sans « 04 Search ») : brevet de test de l'environnement.
+  if (!bru.getVar("patentDetailNumber")) {
+    bru.setVar("patentDetailNumber", bru.getEnvVar("publicationNumber"));
+  }
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("publicationNumber présent", function () {
+    expect(res.getBody()).to.have.property("publicationNumber");
+  });
+}
+
+docs {
+  F-015 — Détail d'un brevet par numéro de publication (FR, EP, WO).
+
+  Requiert : compte INPI connecté.
+  Réponse : PatentDetailDto = `{ publicationNumber, title?, applicants?, inventors?,
+  filingDate?, publicationDate?, status?, classifications?, abstract? }`.
+
+  `patentDetailNumber` : capturé par « 04 Search » (premier résultat), sinon `publicationNumber` de
+  l'environnement (Local.bru : EP2937234A1), lu sans jamais être recapturé.
+}

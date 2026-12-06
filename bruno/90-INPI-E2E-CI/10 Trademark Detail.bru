@@ -8,12 +8,19 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/trademarks/{{depositNumber}}
+  url: {{baseUrl}}/trademarks/{{trademarkDetailNumber}}
   auth: bearer
 }
 
 auth:bearer {
   token: {{accessToken}}
+}
+
+script:pre-request {
+  // Jouée seule (sans « 09 Trademark Search ») : marque de test de l'environnement.
+  if (!bru.getVar("trademarkDetailNumber")) {
+    bru.setVar("trademarkDetailNumber", bru.getEnvVar("depositNumber"));
+  }
 }
 
 tests {

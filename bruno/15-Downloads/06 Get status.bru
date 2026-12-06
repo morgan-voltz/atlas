@@ -1,0 +1,40 @@
+meta {
+  name: 06 Get status
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/downloads/bulk/{{bulkJobId}}
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("jamais Ready sans compte INPI : Pending, Running ou Failed", function () {
+    expect(res.getBody().status).to.be.oneOf(["Pending", "Running", "Failed"]);
+  });
+  test("si Failed : motif « compte INPI non connecté »", function () {
+    if (res.getBody().status === "Failed") {
+      expect(res.getBody().errorMessage).to.match(/INPI/);
+    }
+  });
+  test("sirens et expiresAt présents", function () {
+    const body = res.getBody();
+    expect(body.sirens).to.be.an("array");
+    expect(body).to.have.property("expiresAt");
+  });
+}
+
+docs {
+  F-014 — Statut d'un job (polling client).
+  States : Pending (créé), Running (job Hangfire en cours), Ready (archive
+  disponible), Failed (erreur, voir `errorMessage`). Compte jamais connecté à l'INPI : le job
+  passe en Failed dès que Hangfire le prend (reste Pending si `BackgroundJobs:Enabled=false`).
+}

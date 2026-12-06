@@ -1,0 +1,22 @@
+meta {
+  name: 12 Like
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/{{userPackCode}}/like
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  F-049 — La COMMUNAUTÉ like le pack publié par l'auteur : 204 No Content.
+}

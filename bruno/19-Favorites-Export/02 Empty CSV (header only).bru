@@ -1,0 +1,39 @@
+meta {
+  name: 02 Empty CSV (header only)
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/favorites/companies/export
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Content-Type text/csv même sur liste vide", function () {
+    const contentType = res.getHeaders()["content-type"] || "";
+    expect(contentType.toLowerCase()).to.include("text/csv");
+  });
+  test("le CSV ne contient QUE l'en-tête (compte neuf, aucun favori)", function () {
+    const body = res.getBody();
+    const text = (typeof body === "string" ? body : Buffer.from(body).toString("utf-8")).replace(/^\uFEFF/, "");
+    const lines = text.split(/\r?\n/).filter(line => line.length > 0);
+    expect(lines).to.have.lengthOf(1);
+    expect(lines[0]).to.match(/^SIREN,/);
+  });
+}
+
+docs {
+  F-021 — Cas limite : aucun favori → CSV avec **uniquement l'en-tête**.
+  Pas d'erreur métier (un Excel ou ETL doit pouvoir ingérer un fichier
+  vide-de-données sans casser).
+
+  Déterministe : jouée juste après la création du compte jetable du dossier, avant tout favori.
+}

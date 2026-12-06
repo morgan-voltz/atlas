@@ -1,0 +1,35 @@
+meta {
+  name: 02 Catalog
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/veille/packs
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le pack système `packCode` est au catalogue, avec sa version", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array");
+    const pack = list.find(p => p.code === bru.interpolate("{{packCode}}"));
+    expect(pack, "pack système absent : l'API a-t-elle seedé les packs (BackgroundJobs activés) ?").to.not.be.undefined;
+    expect(pack).to.include.all.keys("code", "name", "description", "version", "sourceCount");
+    expect(pack.sourceCount).to.be.greaterThan(0);
+  });
+}
+
+docs {
+  F-042 — Catalogue des packs de veille système (`VeillePackDto` : `code, name, description, version,
+  sourceCount`). Seedés au démarrage par `VeillePackSeeder` quand `BackgroundJobs:Enabled=true`
+  (défaut du harness local) ; codes : `cabinet-pi`, `compliance`, `developpeur`, `expert-comptable`,
+  `investisseur`, `veille-concurrentielle` (cf. `src/Atlas.Api/Veille/VeilleCatalog.cs`).
+}

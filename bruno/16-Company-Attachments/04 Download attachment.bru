@@ -1,0 +1,52 @@
+meta {
+  name: 04 Download attachment
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/companies/{{siren}}/attachments/{{attachmentId}}/download
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  if (!atlas.skipped && !bru.getVar("attachmentId")) {
+    console.log("[16-Company-Attachments] « 04 Download attachment » non jouée : aucune pièce capturée par « 03 List attachments » (en échec).");
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Content-Type application/pdf", function () {
+    const contentType = res.getHeaders()["content-type"] || "";
+    expect(contentType.toLowerCase()).to.include("application/pdf");
+  });
+  test("signature PDF (%PDF)", function () {
+    const body = res.getBody();
+    const head = typeof body === "string"
+      ? body.slice(0, 4)
+      : Buffer.from(body).slice(0, 4).toString("utf-8");
+    expect(head).to.equal("%PDF");
+  });
+}
+
+docs {
+  F-013 — Téléchargement de la pièce capturée par « 03 List attachments ». L'API relit la liste
+  INPI du SIREN pour en déduire la famille de la pièce, donc la route INPI
+  (`/api/actes/{id}/download` ou `/api/bilans/{id}/download`, doc INPI mai 2024) et sa
+  confidentialité, puis relaie le binaire après avoir vérifié qu'il s'agit d'un PDF (signature
+  `%PDF-`) : `application/pdf`, `Content-Disposition: attachment; filename={siren}_{acte|bilan}_{dateDépôt}_{id}.pdf`.
+  2 appels INPI (liste + téléchargement) : rate limiting `expensive` (20 req/min/compte, 429 au-delà).
+
+  Erreurs métier : 403 `companies.attachment_confidential` (pièce non publique, refus décidé par
+  Atlas), 403 `inpi.api_access_not_allowed` (l'INPI refuse la pièce), 404
+  `companies.attachment_not_found` (id absent de la liste du SIREN), 409 `inpi.not_connected`,
+  502 `inpi.unavailable` (INPI indisponible, trop lent ou réponse non PDF).
+}

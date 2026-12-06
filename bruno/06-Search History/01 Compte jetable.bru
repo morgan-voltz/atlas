@@ -1,0 +1,47 @@
+meta {
+  name: 01 Compte jetable
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "{{accountEmail}}",
+    "password": "{{password}}"
+  }
+}
+
+script:pre-request {
+  // Compte jetable propre au dossier : inscription → GET /dev/verification-token → vérification
+  // (aide `atlas.createVerifiedAccount`, cf. collection.bru). Le jeton est vidé au préalable :
+  // rien n'est hérité d'un dossier précédent.
+  await atlas.createVerifiedAccount("accountEmail", "history", "accessToken");
+}
+
+script:post-response {
+  // Jeton capturé uniquement sur succès, vidé sinon (jamais de jeton étranger).
+  const body = res.getBody();
+  bru.setVar("accessToken", res.getStatus() === 200 && body && body.accessToken ? body.accessToken : "");
+}
+
+tests {
+  test("compte jetable connecté (200 + accessToken)", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().accessToken).to.be.a("string");
+  });
+}
+
+docs {
+  Crée et connecte le compte jetable du dossier (`history-<horodatage>-<aléa>@atlas.test`, variable
+  runtime `accountEmail`, jeton dans `accessToken`). Supprimé par « 99 Nettoyage - compte jetable ».
+}

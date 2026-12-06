@@ -35,7 +35,8 @@ La **recherche PI** (marques / brevets) reste à débloquer côté INPI (cf. sta
 dotnet restore
 dotnet build
 
-# Lancer les tests (Docker requis pour les tests d'intégration)
+# Lancer les tests (Docker ou Podman requis pour les tests d'intégration Testcontainers ;
+# sous Podman : DOCKER_HOST vers le socket Podman, cf. docs/13)
 dotnet test
 
 # Appliquer les migrations sur une base PostgreSQL configurée

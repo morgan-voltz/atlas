@@ -1,0 +1,34 @@
+meta {
+  name: 08 Catalog excludes draft (F-049)
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/veille/packs
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le brouillon d'un autre utilisateur n'est PAS au catalogue F-042", function () {
+    const codes = (res.getBody() || []).map(p => p.code);
+    expect(codes).to.not.include(bru.getVar("userPackCode"));
+  });
+}
+
+docs {
+  F-049 — Le catalogue F-042 (`GET /veille/packs`) ne doit lister que les packs système : un
+  brouillon (`Private`) n'est visible que de son auteur (`/mine/authored`), un pack publié vit dans
+  `/community`. Vu ici par le compte COMMUNAUTÉ.
+
+  ⚠️ Échoue tant que le correctif `fix/F-049-packs-prives` n'est pas mergé : aujourd'hui
+  `GetVeilleCatalogHandler` liste tous les packs actifs, brouillons d'autrui compris (et
+  `POST /veille/packs/{code}/apply` permet de les adopter).
+}

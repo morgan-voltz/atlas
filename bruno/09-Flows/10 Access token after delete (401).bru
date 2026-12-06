@@ -25,13 +25,19 @@ body:json {
   }
 }
 
+script:pre-request {
+  if (!bru.getVar("accessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
 assert {
   res.status: eq 401
 }
 
 docs {
-  Révocation des sessions à l'effacement : l'access token du compte supprimé (JWT encore valide jusqu'à
-  15 min) est refusé en 401 (`WWW-Authenticate: Bearer error="invalid_token"`) sur tous les endpoints
-  protégés. Régression : cette écriture renvoyait 500 (violation de FK_company_favorites_users_user_id).
-  Cf. docs/17 §10.
+  Révocation des sessions à l'effacement, cas ÉCRITURE : l'access token du compte supprimé (JWT
+  encore valide jusqu'à 15 min) est refusé en 401 (`WWW-Authenticate: Bearer
+  error="invalid_token"`) sur tous les endpoints protégés. Régression : cette écriture renvoyait
+  500 (violation de `FK_company_favorites_users_user_id`). Le cas lecture est « 11 ». Cf. docs/17 §10.
 }

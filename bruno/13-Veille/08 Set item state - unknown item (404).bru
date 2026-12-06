@@ -1,0 +1,35 @@
+meta {
+  name: 08 Set item state - unknown item (404)
+  type: http
+  seq: 8
+}
+
+patch {
+  url: {{baseUrl}}/feed/items/3f2b8c1e-0d4a-4c6b-9e7f-5a1d2c3b4e5f/state
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "isRead": true
+  }
+}
+
+assert {
+  res.status: eq 404
+  res.body.code: eq veille.feed_item_not_found
+}
+
+docs {
+  F-044 — Cas négatif déterministe : item de veille inconnu (GUID non nul, absent de la base) →
+  404 `veille.feed_item_not_found`. Le GUID nul est refusé plus tôt par la validation (400).
+}

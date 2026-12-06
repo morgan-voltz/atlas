@@ -1,0 +1,29 @@
+meta {
+  name: 06 Sync
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/{{packCode}}/sync
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("déjà à jour : aucune source ajoutée", function () {
+    expect(res.getBody().code).to.equal(bru.interpolate("{{packCode}}"));
+    expect(res.getBody().subscriptionsAdded).to.equal(0);
+  });
+}
+
+docs {
+  F-042 — Re-synchronise un pack appliqué sur sa version courante : 200 + `ApplyVeillePackResult`.
+  409 (`veille.veille_pack_not_enrolled`) = pas encore appliqué (faire `Apply` d'abord).
+}

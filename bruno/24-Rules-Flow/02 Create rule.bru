@@ -1,0 +1,55 @@
+meta {
+  name: 02 Create rule
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/feed/rules
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "name": "E2E rule Bruno",
+    "keywordPattern": "atlas",
+    "sourceId": null,
+    "mentionedSiren": null,
+    "notifyEmail": true,
+    "notifyPush": false
+  }
+}
+
+script:pre-request {
+  bru.setVar("ruleId", "");
+}
+
+script:post-response {
+  // Capture uniquement sur succès (vidé au préalable).
+  if (res.getStatus() === 201 && res.getBody() && res.getBody().id) {
+    bru.setVar("ruleId", res.getBody().id);
+  }
+}
+
+tests {
+  test("statut 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("ruleId capturé", function () {
+    expect(bru.getVar("ruleId")).to.be.a("string").and.not.equal("");
+  });
+}
+
+docs {
+  E2E Rules — étape 1/5. Crée une règle de surveillance et capture son `id` dans
+  la variable runtime `ruleId` pour les étapes suivantes.
+}

@@ -1,0 +1,34 @@
+meta {
+  name: 03 Add company favorite
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/favorites/companies
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "siren": "{{siren}}",
+    "name": "{{companyName}}"
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Prépare « 04 Companies CSV » : un favori entreprise sur le compte jetable (aucun appel INPI).
+}

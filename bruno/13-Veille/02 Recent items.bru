@@ -1,0 +1,39 @@
+meta {
+  name: 02 Recent items
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/feed/items?page=1&pageSize=20
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:post-response {
+  // Premier item s'il en existe un (la base peut n'avoir encore jamais pollé de flux) ; vidé sinon.
+  const body = res.getBody();
+  const first = res.getStatus() === 200 && body && Array.isArray(body.items) ? body.items[0] : null;
+  bru.setVar("feedItemId", first && first.id ? first.id : "");
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("réponse paginée", function () {
+    const b = res.getBody();
+    expect(b).to.have.property("items").that.is.an("array");
+    expect(b).to.have.property("totalCount");
+  });
+}
+
+docs {
+  F-041 — Items RSS récents (toutes sources, non personnalisé). Tri par `publishedAt` desc.
+  Capture le premier `feedItemId` (s'il existe) pour « 09 Set item state » ; vide, il signale
+  aussi à « 05 Timeline » qu'aucun item n'est en base. Une base neuve n'a aucun item tant que
+  le job `feed-polling` (ou `POST /dev/feed/poll`) n'a pas tourné.
+}

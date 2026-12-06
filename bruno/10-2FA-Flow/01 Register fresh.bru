@@ -22,12 +22,18 @@ body:json {
 }
 
 script:pre-request {
-  bru.setVar("tfaEmail", "tfa-" + Date.now() + "@atlas.test");
+  // Début de dossier : aucun jeton, cookie de refresh, défi ni secret hérité d'un dossier précédent.
+  await atlas.resetSession();
+  bru.setVar("challengeToken", "");
+  bru.setVar("tfaSecret", "");
+  bru.setVar("tfaUserId", "");
+  bru.setVar("tfaToken", "");
+  bru.setVar("tfaEmail", atlas.uniqueEmail("tfa"));
   bru.setVar("tfaPassword", "Tfa!Passw0rd-123");
 }
 
 tests {
-  test("register accepté (200) ou déjà pris (409)", function () {
-    expect([200, 409]).to.include(res.getStatus());
+  test("statut 200 (email unique)", function () {
+    expect(res.getStatus()).to.equal(200);
   });
 }

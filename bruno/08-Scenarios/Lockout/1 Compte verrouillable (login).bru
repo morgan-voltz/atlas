@@ -1,0 +1,45 @@
+meta {
+  name: 1 Compte verrouillable (login)
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "{{lockEmail}}",
+    "password": "{{password}}"
+  }
+}
+
+script:pre-request {
+  // Compte jetable VÉRIFIÉ dédié au verrouillage. On le connecte AVANT de le verrouiller : son
+  // jeton (lockAccessToken) permet de le supprimer à la fin, alors que tout login renverra 423.
+  await atlas.createVerifiedAccount("lockEmail", "lock", "lockAccessToken");
+}
+
+script:post-response {
+  const body = res.getBody();
+  bru.setVar("lockAccessToken", res.getStatus() === 200 && body && body.accessToken ? body.accessToken : "");
+}
+
+tests {
+  test("compte verrouillable connecté (200 + accessToken)", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().accessToken).to.be.a("string");
+  });
+}
+
+docs {
+  Compte dédié au test de verrouillage (MaxFailedLoginAttempts = 5, LockoutDuration = 15 min).
+  Supprimé par « 8 Nettoyage - compte verrouillé » avec le jeton obtenu ici.
+}

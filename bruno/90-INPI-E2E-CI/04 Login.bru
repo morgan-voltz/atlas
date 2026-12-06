@@ -21,12 +21,10 @@ body:json {
 }
 
 script:post-response {
-  if (res.getStatus() === 200) {
-    const body = res.getBody();
-    if (body && body.accessToken) {
-      bru.setVar("accessToken", body.accessToken);
-    }
-  }
+  // Capture uniquement sur succès, VIDÉ sinon : un login raté ne doit jamais laisser passer le jeton
+  // d'un autre compte vers le POST /inpi/connection qui suit.
+  const body = res.getBody();
+  bru.setVar("accessToken", res.getStatus() === 200 && body && body.accessToken ? body.accessToken : "");
 }
 
 tests {
@@ -34,7 +32,7 @@ tests {
     expect(res.getStatus()).to.equal(200);
   });
   test("accessToken capturé", function () {
-    expect(bru.getVar("accessToken")).to.be.a("string");
+    expect(bru.getVar("accessToken")).to.be.a("string").and.not.equal("");
   });
 }
 

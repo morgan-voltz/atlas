@@ -1,0 +1,34 @@
+meta {
+  name: 04 Apply
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/{{packCode}}/apply
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("ApplyVeillePackResult : code, name, subscriptionsAdded >= 1, version", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal(bru.interpolate("{{packCode}}"));
+    expect(body).to.have.property("name");
+    expect(body.subscriptionsAdded).to.be.at.least(1);
+    expect(body.version).to.be.at.least(1);
+  });
+}
+
+docs {
+  F-042 — S'inscrire à un pack (`packCode`, défaut `cabinet-pi`) : abonne le compte à toutes ses
+  sources (sans plafond, contrairement aux sources libres F-043). 200 + `ApplyVeillePackResult`
+  `{ code, name, subscriptionsAdded, version }` ; idempotent (un second Apply renvoie 200 avec
+  `subscriptionsAdded: 0`). 404 (`veille.veille_pack_not_found`) = code inconnu.
+}

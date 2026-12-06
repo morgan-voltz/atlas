@@ -10,10 +10,28 @@ post {
   auth: none
 }
 
-assert {
-  res.status: eq 204
+script:pre-request {
+  // Capture le refresh token que ce logout va révoquer : la valeur du cookie `atlas_refresh` du
+  // cookie jar (posé par « 04 Login », envoyé ici). Le logout efface le cookie côté client
+  // (Set-Cookie expiré) : sans cette capture, « 07 Refresh after logout (401) » partirait sans cookie
+  // et obtiendrait 401 même si le serveur ne révoquait rien.
+  bru.setVar("flowRefreshCookie", "");
+  const jar = bru.cookies && typeof bru.cookies.jar === "function" ? bru.cookies.jar() : null;
+  const cookie = jar ? await jar.getCookie(bru.interpolate("{{baseUrl}}"), "atlas_refresh") : null;
+  const value = cookie && typeof cookie === "object" ? cookie.value : cookie;
+  bru.setVar("flowRefreshCookie", value ? String(value) : "");
+}
+
+tests {
+  test("statut 204", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+  test("refresh token de la session capturé avant le logout", function () {
+    expect(bru.getVar("flowRefreshCookie"), "cookie atlas_refresh absent du cookie jar après « 04 Login »").to.be.a("string").and.not.equal("");
+  });
 }
 
 docs {
-  Révoque le refresh token courant (cookie posé par Login).
+  Révoque le refresh token courant (cookie `atlas_refresh` posé par « 04 Login ») et efface le
+  cookie. Sa valeur est capturée au préalable (`flowRefreshCookie`) pour que « 07 » la rejoue.
 }

@@ -1,0 +1,33 @@
+meta {
+  name: 03 List
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/devices
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le device enregistré est listé, avec les seuls champs attendus", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array").with.lengthOf(1);
+    expect(list[0].id).to.equal(bru.getVar("deviceId"));
+    expect(list[0]).to.have.all.keys("id", "platform", "label", "registeredAt", "lastSeenAt");
+  });
+  test("token JAMAIS exposé", function () {
+    res.getBody().forEach(d => expect(d).to.not.have.property("token"));
+  });
+}
+
+docs {
+  F-020 — Mes devices push enregistrés, tri `lastSeenAt` desc. **Le `token` n'est jamais renvoyé**.
+}

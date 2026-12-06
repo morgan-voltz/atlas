@@ -1,0 +1,36 @@
+meta {
+  name: 03 List rules
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/feed/rules
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("réponse = tableau", function () {
+    expect(res.getBody()).to.be.an("array");
+  });
+  test("la règle créée est la seule de la liste, avec id + name + flags + isActive", function () {
+    const list = res.getBody();
+    expect(list).to.have.lengthOf(1);
+    const rule = list[0];
+    expect(rule.id).to.equal(bru.getVar("ruleId"));
+    expect(rule).to.include.all.keys("id", "name", "notifyEmail", "notifyPush", "isActive");
+  });
+}
+
+docs {
+  F-046 — Liste mes règles de surveillance.
+  DTO : `{ id, name, keywordPattern?, sourceId?, mentionedSiren?, notifyEmail,
+            notifyPush, isActive, createdAt }`.
+}

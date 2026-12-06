@@ -1,0 +1,29 @@
+meta {
+  name: 02 List
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/search-history
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("compte neuf : historique vide", function () {
+    expect(res.getBody()).to.be.an("array").that.is.empty;
+  });
+}
+
+docs {
+  F-008 — Historique des recherches de l'utilisateur (200 entrées max), du plus récent au plus
+  ancien : `{ type, query, createdAt }`. Le compte jetable n'a fait aucune recherche : liste vide
+  (les recherches entreprises/marques exigent une session INPI, cf. 04-Companies).
+}
