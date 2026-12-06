@@ -121,11 +121,13 @@ public sealed class CreateUserVeillePackHandlerTests
     [InlineData("u-a/b")]
     public async Task Handle_refuses_code_outside_user_namespace_or_malformed_even_without_validator(string code)
     {
-        // Défense en profondeur : le validateur rejette ces codes en amont, l'invariant du domaine aussi.
+        // Défense en profondeur : le validateur rejette ces codes en amont, l'invariant du domaine aussi — avant
+        // toute lecture du catalogue. Cas réaliste : le code est déjà porté (« cabinet-pi » existe au catalogue) ;
+        // la réponse reste « code invalide », jamais 409 « code déjà pris ».
         Guid userId = Guid.NewGuid();
         VeilleSubscription mine = VeilleSubscription.Create(new UserId(userId), FeedSourceId.New(), Now);
         _subs.GetByUserAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>()).Returns([mine]);
-        _packs.ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
+        _packs.ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
             new CreateUserVeillePackCommand(userId, code, "Squat", string.Empty, [mine.Id.Value]),
@@ -133,6 +135,7 @@ public sealed class CreateUserVeillePackHandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.invalid_veille_pack");
+        await _packs.DidNotReceive().ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         await _packs.DidNotReceive().AddAsync(Arg.Any<VeillePack>(), Arg.Any<CancellationToken>());
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
