@@ -37,9 +37,11 @@ internal sealed class SessionValidationJwtBearerEvents(
         Result session = await sender.Send(new ValidateSessionQuery(userId), context.HttpContext.RequestAborted);
         if (session.IsFailure)
         {
-            if (logger.IsEnabled(LogLevel.Information))
+            // Debug : un client qui rejoue un jeton révoqué (jusqu'à son expiration) le fait à chaque requête, déjà
+            // tracée en 401 par le journal des requêtes ; comme pour un jeton expiré, pas de ligne par requête en prod.
+            if (logger.IsEnabled(LogLevel.Debug))
             {
-                logger.LogInformation("Access token refusé : session révoquée (utilisateur {UserId}).", userId);
+                logger.LogDebug("Access token refusé : session révoquée (utilisateur {UserId}).", userId);
             }
 
             context.Fail(session.Error!.Code);
