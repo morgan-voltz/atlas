@@ -935,6 +935,17 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   en 404 / 409 / 403 / 502 par `ErrorHttpMapping` au lieu de retomber en 400
   par défaut.
 
+### Corrigé
+
+- **F-013 / F-014 — téléchargement des actes et bilans (6 décembre 2026)** : la route INPI
+  `companies/{siren}/attachments/{id}/download` n'existe pas (404 en réel) ; les pièces se
+  téléchargent par `actes/{id}/download` et `bilans/{id}/download` (doc INPI mai 2024). Le port
+  `ICompanyDataProvider.DownloadAttachmentAsync` reçoit la pièce (donc sa famille) ; l'endpoint
+  garde son contrat et résout la pièce côté serveur dans la liste du SIREN. Mapping de la liste
+  aligné sur la doc (`libelle` / `typeRdd` en tableau / `typeBilan` pour les libellés,
+  `confidentiality` en chaîne, `deleted`) avec confidentialité **fail-safe** (tout ce qui n'est pas
+  `Public` est refusé en 403 et exclu du bulk). Le bulk ne produit plus d'archives vides en silence.
+
 ### Sécurité
 
 - Mots de passe hachés avec **Argon2id**.

@@ -1,6 +1,8 @@
 # F-022 — Rapport PDF de fiche entreprise
 
 > **Statut** : ✅ MVP implémenté (MVP 2, 29 mai 2026). Endpoint `GET /companies/{siren}/report.pdf` → PDF A4 (identité, NAF, adresse, dirigeants, table actes/bilans). Powered by **QuestPDF community edition** (licence engagée au démarrage). `CompanyReportRenderer` dans `Atlas.Api/Reports/` (couche présentation, QuestPDF référencé uniquement par Atlas.Api). Attachments best-effort (PDF généré même si la liste échoue). 3 smoke tests dans `Atlas.Api.IntegrationTests` (signature `%PDF`, payloads minimal/complet/vide). PR #43. **Reste** : enrichissement (logo, historique des modifications via snapshot F-019, bilans intégrés via F-013 download).
+>
+> **Dépendance aux libellés F-013 (6 décembre 2026)** : la table « Documents déposés » reprend le `name` et le drapeau `isConfidential` de la liste F-013. Depuis le correctif du mapping, elle affiche les libellés réels (actes : `libelle` ou types de `typeRdd` ; bilans : type de comptes + date de clôture) au lieu de « Document », sans les pièces supprimées à la source ; le suffixe « (confidentiel) » couvre désormais toute pièce dont la confidentialité INPI n'est pas `Public` (règle fail-safe).
 
 **Description** : génération d'un PDF imprimable rassemblant les informations principales d'une entreprise + historique des modifications + bilans récents.
 

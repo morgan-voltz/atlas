@@ -27,9 +27,10 @@ tests {
 docs {
   F-013 — Cas négatif : tentative de téléchargement d'un bilan **confidentiel**.
 
-  L'INPI renvoie le champ `confidentialite` sur certains bilans (PME / micro-entreprises
-  qui ont opté pour la confidentialité de leurs comptes). Atlas refuse le proxy de
-  ces documents.
+  L'INPI renvoie le champ `confidentiality` (chaîne) sur chaque pièce ; seule la valeur
+  « Public » est documentée comme publique. Toute autre valeur (comptes confidentiels des
+  PME / micro-entreprises, valeur absente…) rend la pièce confidentielle : Atlas refuse le
+  proxy sans appeler l'INPI (fail-safe).
 
   Attendu : 403 ProblemDetails avec `title=companies.attachment_confidential`.
 

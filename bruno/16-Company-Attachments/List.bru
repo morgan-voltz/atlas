@@ -50,7 +50,9 @@ docs {
 
   Requiert : compte INPI connecté (sinon 409 `inpi.not_connected`).
   Réponse 200 : tableau de `{ id, type, name, depositedAt?, sizeBytes?, isConfidential }`.
-  Type ∈ { Acte, Bilan, Other }. Mapping JSON défensif (accepte tableau direct OU
-  objet avec sous-collections actes/comptesAnnuels/bilans).
-  404 si entreprise inconnue côté INPI.
+  Type ∈ { Acte, Bilan }. Mapping selon la doc INPI (mai 2024) : réponse
+  `{ actes, bilans, bilansSaisis }` (bilansSaisis ignorés : données saisies, pas des PDF) ;
+  pièces `deleted` exclues ; `isConfidential` = `confidentiality` différent de « Public ».
+  Libellés : `libelle` / `typeRdd` pour les actes, type de comptes + date de clôture pour les bilans.
+  INPI 404 → liste vide ; réponse hors contrat documenté → 502 `inpi.unavailable`.
 }

@@ -124,16 +124,17 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 |---|---|---|---|
 | `GET` | `/companies?name=&page=&pageSize=` | 🔐 | Recherche par dénomination. Pagination. |
 | `GET` | `/companies/{siren}` | 🔐 | Fiche complète (identité, NAF, adresse, dirigeants…). Publie `SearchPerformedNotification`. |
-| `GET` | `/companies/{siren}/attachments` | 🔐 | F-013 — liste des actes et bilans (`{ id, type, name, depositedAt?, sizeBytes?, isConfidential }`). |
-| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — téléchargement binaire du document (proxy INPI). |
+| `GET` | `/companies/{siren}/attachments` | 🔐 | F-013 — liste des actes et bilans (`{ id, type, name, depositedAt?, sizeBytes?, isConfidential }`), `type` ∈ `Acte` / `Bilan`. Pièces supprimées à la source exclues ; `isConfidential` = confidentialité INPI différente de `Public` (fail-safe : valeur absente ou inconnue comprise). |
+| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf`). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 2 appels INPI (liste + téléchargement). |
 | `GET` | `/companies/{siren}/report.pdf` | 🔐 | F-022 — rapport PDF (identité, NAF, adresse, dirigeants, documents). |
 
 | Code | HTTP | Sens |
 |---|---|---|
 | `companies.invalid_siren` | 400 | SIREN mal formé (9 chiffres + Luhn) |
 | `companies.not_found` | 404 | SIREN inconnu du RNE |
-| `companies.attachment_not_found` | 404 | Attachment ID inconnu |
-| `companies.attachment_confidential` | 403 | Bilan déclaré confidentiel par le déposant |
+| `companies.attachment_not_found` | 404 | Id absent de la liste des pièces de ce SIREN (inconnu, supprimé à la source ou d'une autre entreprise), ou inconnu de l'INPI au téléchargement |
+| `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, refus sans appel INPI) ou refusée par l'INPI (403, compte non habilité) |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur, ou réponse de liste hors du contrat documenté |
 
 ---
 
@@ -353,7 +354,7 @@ Cf. [`DownloadsEndpoints.cs`](../src/Atlas.Api/Endpoints/DownloadsEndpoints.cs).
 
 **TTL d'archive** : 24 h à compter de la création du job. Après expiration, `GET /archive` renvoie `410 Gone`.
 
-**Arborescence du ZIP** : un dossier par SIREN, contenant les documents publics retournés par INPI RNE (les confidentiels sont filtrés à la source). Un SIREN qui échoue n'arrête pas les autres (best-effort par entreprise).
+**Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Une pièce ou un SIREN qui échoue n'arrête pas les autres (best-effort, échecs journalisés).
 
 | Code | HTTP | Sens |
 |---|---|---|

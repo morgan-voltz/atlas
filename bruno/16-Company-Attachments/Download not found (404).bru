@@ -27,5 +27,7 @@ tests {
 docs {
   F-013 — Cas négatif : tentative de téléchargement d'un attachment inconnu.
 
+  L'id est cherché dans la liste INPI du SIREN : absent → 404 sans appel de téléchargement INPI.
+
   Attendu : 404 ProblemDetails avec `title=companies.attachment_not_found`.
 }

@@ -34,12 +34,16 @@ docs {
   F-013 — Téléchargement d'un acte ou bilan en PDF.
 
   L'API streame directement le binaire INPI (proxy). Content-Type `application/pdf`,
-  Content-Disposition `attachment; filename=...`.
+  Content-Disposition `attachment; filename={siren}_{acte|bilan}_{dateDépôt}_{id}.pdf`.
+
+  L'id suffit : l'API relit la liste INPI du SIREN pour en déduire la famille de la pièce,
+  donc la route INPI (`/api/actes/{id}/download` ou `/api/bilans/{id}/download`, doc INPI
+  mai 2024), et sa confidentialité. 2 appels INPI (liste + téléchargement).
 
   Erreurs métier :
-    - 403 `companies.attachment_confidential` si le bilan est marqué confidentiel
-      (champ `confidentialite` côté INPI).
-    - 404 `companies.attachment_not_found` si l'attachment est inconnu.
+    - 403 `companies.attachment_confidential` si la pièce n'est pas publique
+      (champ INPI `confidentiality` différent de « Public », fail-safe) ou si l'INPI refuse (403).
+    - 404 `companies.attachment_not_found` si l'id n'est pas dans la liste du SIREN.
     - 409 `inpi.not_connected` si pas de compte INPI lié.
 
   Renseigner `attachmentId` (Local.bru) avec un ID retourné par la requête « List attachments »
