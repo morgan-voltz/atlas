@@ -35,9 +35,12 @@ builder.Services.AddSingleton(TimeProvider.System);
 // DevEye (dev-only) : buffer alimenté par un sink Serilog, drainé par /devtools/logs/poll.
 var devEyeBuffer = new Atlas.DevEye.DevEyeLogBuffer();
 #endif
-builder.Host.UseSerilog((context, _, loggerConfiguration) =>
+builder.Host.UseSerilog((context, services, loggerConfiguration) =>
 {
     SerilogConfiguration.Configure(loggerConfiguration, context.Configuration);
+    // Sinks et enrichisseurs enregistrés dans le conteneur : aucun en production ; les tests d'intégration y
+    // branchent un sink de capture pour vérifier qu'aucune identité restreinte n'est journalisée (doc 04 §5.7).
+    loggerConfiguration.ReadFrom.Services(services);
 #if DEBUG
     loggerConfiguration.WriteTo.Sink(new Atlas.Api.DevEye.DevEyeSerilogSink(devEyeBuffer));
 #endif
