@@ -81,6 +81,9 @@ internal static class VeilleCatalog
         new("Smashing Magazine", SmashingMagazine, FeedSourceType.Rss),
     ];
 
+    // Codes des packs système : slug bien formé (VeillePack.IsWellFormedCode), jamais dans l'espace de noms des packs
+    // utilisateurs (préfixe « u- », VeillePack.UserCodePrefix) — sinon VeillePackSeeder journalise une erreur et ne crée
+    // pas le pack (vérifié par VeillePackSeederTests).
     public static IReadOnlyList<CatalogPack> Packs { get; } =
     [
         new(

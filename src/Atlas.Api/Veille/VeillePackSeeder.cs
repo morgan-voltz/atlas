@@ -11,18 +11,33 @@ namespace Atlas.Api.Veille;
 /// Upsert par code : création en version 1, ou mise à jour des sources + montée de version si le
 /// catalogue déclare une version supérieure (déclenche le signal de re-synchronisation côté abonnés).
 /// </summary>
+/// <remarks>
+/// Ne modifie <b>jamais</b> un pack non système. Depuis l'espace de noms des packs utilisateurs
+/// (<see cref="VeillePack.UserCodePrefix"/>), un utilisateur ne peut plus créer de pack au code d'un pack du
+/// catalogue ; mais un pack utilisateur créé avant cette règle peut encore occuper un tel code. Le seeder journalise
+/// alors une erreur et passe au pack suivant : le pack système n'est pas créé (renommer son code dans
+/// <see cref="VeilleCatalog"/>) et le pack de l'utilisateur reste intact.
+/// </remarks>
 internal static class VeillePackSeeder
 {
-    public static async Task SeedAsync(IServiceProvider services, CancellationToken ct = default)
+    public static Task SeedAsync(IServiceProvider services, CancellationToken ct = default) =>
+        SeedAsync(services, VeilleCatalog.Packs, ct);
+
+    /// <summary>Amorce <paramref name="catalog"/> (le <see cref="VeilleCatalog"/> en production, un catalogue de test sinon).</summary>
+    internal static async Task SeedAsync(
+        IServiceProvider services,
+        IReadOnlyList<VeilleCatalog.CatalogPack> catalog,
+        CancellationToken ct = default)
     {
         IVeillePackRepository packRepository = services.GetRequiredService<IVeillePackRepository>();
         IFeedSourceRepository sourceRepository = services.GetRequiredService<IFeedSourceRepository>();
         IUnitOfWork unitOfWork = services.GetRequiredService<IUnitOfWork>();
         IDateTimeProvider clock = services.GetRequiredService<IDateTimeProvider>();
+        ILogger logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(VeillePackSeeder));
 
         bool changed = false;
 
-        foreach (VeilleCatalog.CatalogPack definition in VeilleCatalog.Packs)
+        foreach (VeilleCatalog.CatalogPack definition in catalog)
         {
             IReadOnlyList<FeedSourceId> sourceIds = await ResolveSourceIdsAsync(sourceRepository, definition.SourceUrls, ct);
             if (sourceIds.Count == 0)
@@ -36,6 +51,15 @@ internal static class VeillePackSeeder
                 Result<VeillePack> created = VeillePack.Create(definition.Code, definition.Name, definition.Description, clock.UtcNow);
                 if (created.IsFailure)
                 {
+                    if (logger.IsEnabled(LogLevel.Error))
+                    {
+                        logger.LogError(
+                            "Catalogue de veille : le pack système « {Code} » est invalide ({ErrorCode} : {Reason}) — non créé.",
+                            definition.Code,
+                            created.Error!.Code,
+                            created.Error.Message);
+                    }
+
                     continue;
                 }
 
@@ -43,6 +67,19 @@ internal static class VeillePackSeeder
                 pack.SetSources(sourceIds);
                 await packRepository.AddAsync(pack, ct);
                 changed = true;
+            }
+            else if (!existing.IsSystemPack)
+            {
+                if (logger.IsEnabled(LogLevel.Error))
+                {
+                    logger.LogError(
+                        "Catalogue de veille : le code « {Code} » est déjà porté par un pack non système (pack {PackId}, "
+                        + "visibilité {Visibility}). Pack système non créé ni mis à jour, pack existant laissé intact : "
+                        + "renommer le pack dans VeilleCatalog.",
+                        definition.Code,
+                        existing.Id.Value,
+                        existing.Visibility);
+                }
             }
             else if (definition.Version > existing.Version)
             {

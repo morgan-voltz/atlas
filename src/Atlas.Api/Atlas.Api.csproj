@@ -35,6 +35,11 @@
     <ProjectReference Include="..\Atlas.Infrastructure.Storage\Atlas.Infrastructure.Storage.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Tests du catalogue et du seeder de veille (VeilleCatalog, VeillePackSeeder : internes à l'API). -->
+    <InternalsVisibleTo Include="Atlas.Api.IntegrationTests" />
+  </ItemGroup>
+
   <!--
     DevEye : shim de dev local (yeux backend pour Claude via MCP). Reference
     UNIQUEMENT en Debug -> aucune ligne DevEye dans un binaire Release.
