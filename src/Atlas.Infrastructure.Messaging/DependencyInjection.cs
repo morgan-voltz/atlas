@@ -49,7 +49,7 @@ public static class DependencyInjection
 
         // ── Push (F-020) ──────────────────────────────────────────────────────────────
         // Chaque plateforme configurée enregistre son IPlatformPushDispatcher ;
-        // CompositeNotificationDispatcher fan-out vers tous. En l'absence de
+        // CompositeNotificationDispatcher les appelle l'un après l'autre. En l'absence de
         // plateforme configurée : fallback LoggingNotificationDispatcher (dev).
         // Sécurité (docs/17 §14) : un client HTTP nommé par usage (PushHttpClients), durci (aucune
         // redirection, journalisation HTTP sans URL) ; les clients d'envoi n'émettent que vers les
