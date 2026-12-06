@@ -3,9 +3,9 @@
 > Rapport d'audit de fond de l'API Atlas (`Atlas.Api` et les couches qu'elle mobilise), couvrant la **sécurité**, la **résilience**, la **performance** et la **maintenabilité**. Ce document trace les constats, les correctifs livrés (avec leur PR), et les rares items volontairement écartés ou différés avec leur justification.
 > Il sert de **référence d'état** : avant de retoucher l'un des composants cités, vérifier ici si un correctif récent s'y applique.
 
-**Version** : 1.2
+**Version** : 1.3
 **Date de l'audit** : 1ᵉʳ juin 2026
-**Date de dernière mise à jour** : 6 décembre 2026 (addendum §10)
+**Date de dernière mise à jour** : 6 décembre 2026 (addenda §10 et §11)
 
 ---
 
@@ -26,6 +26,7 @@
 - [8. État final & recommandations](#8-état-final--recommandations)
 - [9. Addendum du 25 septembre 2026 — dépendances vulnérables (NuGet Audit)](#9-addendum-du-25-septembre-2026--dépendances-vulnérables-nuget-audit)
 - [10. Addendum du 6 décembre 2026 — jeton d'accès d'un compte supprimé (500 → 401)](#10-addendum-du-6-décembre-2026--jeton-daccès-dun-compte-supprimé-500--401)
+- [11. Addendum du 6 décembre 2026 — authentification : rejeu TOTP et liens d'email](#11-addendum-du-6-décembre-2026--authentification--rejeu-totp-et-liens-demail)
 
 ---
 
@@ -144,6 +145,7 @@ Une exploration avait classé comme **« Critique »** un *fallback silencieux* 
 | [#151](https://github.com/Morgan-Voltz/atlas/pull/151) | E5b | Timeline — pagination keyset (curseur), supprime le plafond de fusion et le sur-fetch |
 | [#162](https://github.com/morgan-voltz/atlas/pull/162) | 9 | Dépendances — advisories NuGet Audit (4 paquets), Dependabot, run CI hebdomadaire, nightly INPI sur 5433 (addendum §9, 25 septembre 2026) |
 | à venir (`fix/auth-jeton-compte-supprime`) | 10 | Sécurité — révocation des sessions d'un compte supprimé ou suspendu (500 → 401), cache d'état des comptes, filet FK (addendum §10, 6 décembre 2026) |
+| à venir (`fix/auth-totp-rejeu`) | 11 | Sécurité — anti-rejeu TOTP : compare-and-set du dernier pas accepté par compte (addendum §11, 6 décembre 2026) |
 
 Chaque lot a été livré sur une branche dédiée, mergé en *squash* après CI verte (build Release + tests unitaires + tests d'architecture + tests d'intégration Docker), conformément à la Definition of Done (`CLAUDE.md`).
 
@@ -235,3 +237,37 @@ Le contrôle strict double les allers-retours SQL des endpoints les plus légers
 
 **Tests.** `RevokedSessionTests` (intégration, 13 tests) : compte supprimé → 401 sur 27 endpoints protégés, dont une lecture juste après l'effacement (invalidation du cache) ; challenge `invalid_token` ; refresh refusé ; compte actif inchangé ; compte suspendu (access token et refresh refusés) ; lockout sans effet sur les sessions ; compte supprimé hors de l'instance, cache chaud (filet → 401, puis cache assaini) ; compte supprimé pendant la requête (course simulée par un `IPipelineBehavior`) → 401 ; compte effacé (vraie `DeleteAccountCommand`) juste avant l'enregistrement d'une **mise à jour** — ligne `users` (`PUT /user/preferences/accessibility`) et ligne fille (`POST /devices` avec un token déjà enregistré) → 401 ; garde-fou : clé étrangère ou `DbUpdateConcurrencyException` simulées pour un compte **actif** → 500 (pas de maquillage en 401) ; jeton bien signé sans `sub` exploitable → 401 (témoin forgé de la même façon accepté). Contre-épreuves : sans le filet, les scénarios de course renvoient 500 (`DbUpdateConcurrencyException` pour les mises à jour, avant extension du filet) ; un filet qui ne revérifie pas la session fait échouer le garde-fou ; sans l'invalidation, la lecture post-effacement renvoie 200. Unitaires : `ValidateSessionHandlerTests`, `RefreshTokenHandlerTests` (compte non actif, lockout), `VerifyTwoFactorHandlerTests` (compte suspendu depuis le login), `PrivacyHandlersTests` (invalidation après suppression), `UserStatusTests`, `InMemoryUserStatusCacheTests` (8 tests, dont une invalidation pendant un chargement en vol et une juste avant l'écriture de l'entrée ; nouveau projet `Atlas.Infrastructure.Cache.UnitTests`, ajouté à `ci.yml`) ; persistance : `UserStatusQueryTests`. Bruno : `09-Flows/10 Access token after delete (401)`. Course réelle (API locale en Release, base de dev, comptes jetables effacés par le scénario) : 8 tours de `DELETE /account` pendant que 8 workers martèlent `PUT /user/preferences/accessibility` et `POST /devices` (token déjà enregistré) → 19 570 réponses, **aucune 5xx** (204/200 avant l'effacement, 401 après), filet déclenché 64 fois ; la revue avait relevé 32 × 500 par endpoint sur ce scénario avant l'extension du filet.
 
+---
+
+## 11. Addendum du 6 décembre 2026 — authentification : rejeu TOTP et liens d'email
+
+> Hors périmètre de l'audit initial, même registre : **A07 — Auth Failures** (`docs/04`, tableau OWASP).
+
+### 11.1 Rejeu des codes TOTP
+
+**Constat.** `TotpProvider.VerifyCode` appelait `Totp.VerifyTotp(code, out long _, window)` et jetait le pas de temps reconnu : rien ne retenait qu'un code avait déjà servi. Un même code restait donc accepté pendant toute sa fenêtre de validité (pas courant ± 1, jusqu'à 90 s), contrairement à RFC 6238 §5.2 (« the verifier MUST NOT accept the second attempt of the OTP after the successful validation has been issued for the first OTP ») et à OWASP ASVS (un OTP temporel ne sert qu'une fois). Le jeton de défi 2FA (JWT de 5 min) n'étant pas non plus à usage unique, un couple défi + code intercepté (proxy de hameçonnage, journal, regard par-dessus l'épaule) rouvrait une session à chaque rejeu ; deux requêtes simultanées avec le même code en ouvraient deux ; le code d'activation resservait au défi de connexion ; un code de connexion observé suffisait à désactiver le 2FA. **Points de vérification inventoriés** (seuls appelants de la vérification d'`ITotpProvider`) : activation (`EnableTwoFactorHandler`, secret en attente), défi de connexion (`VerifyTwoFactorHandler`), désactivation (`DisableTwoFactorHandler`). Aucun autre : la configuration (`SetupTwoFactorHandler`) ne fait que générer le secret, et ni la connexion ni les opérations de compte ne demandent de code.
+
+**Options comparées.**
+
+| Option | Multi-instance, redémarrage | Concurrence | Coût | Verdict |
+|---|---|---|---|---|
+| Cache local des pas consommés (`IMemoryCache`, TTL ≈ 90 s) | Un rejeu sur une autre instance passe ; état perdu au redémarrage (*fail-open*) | Sûr seulement sous verrou local | nul | écartée |
+| Cache partagé (Redis `SET NX` + TTL) | Correct tant que Redis tient ; *fail-open* sur purge ou indisponibilité | Atomique (`NX`) | 1 aller-retour réseau | écartée : Redis absent de la préprod (ADR-019), même raisonnement qu'au §10 |
+| Table des pas consommés (`user_id`, `pas`) sous clé unique | Correct | Atomique (violation de clé) | une ligne par code, purge à prévoir ; ne refuse que le même pas, pas un pas antérieur | écartée |
+| **Colonne « dernier pas accepté » sur `users` + compare-and-set** | La base fait foi : toutes instances, après redémarrage (*fail-closed*) | Atomique (verrou de ligne) | une colonne nullable ; un `UPDATE` ciblé par vérification réussie | **retenue** |
+
+**Correctif.**
+1. `ITotpProvider.TryVerifyCode(secret, code, out long timeStep)` rend le pas du code reconnu (celui du code, pas l'horloge du serveur) et ne contrôle toujours que la correspondance cryptographique.
+2. `IUserRepository.TryAcceptTwoFactorStepAsync(userId, timeStep)` : `UPDATE users SET two_factor_last_accepted_step = @pas WHERE id = @id AND (two_factor_last_accepted_step IS NULL OR two_factor_last_accepted_step < @pas)`, exécuté aussitôt (`ExecuteUpdate`, hors unité de travail), vrai si une ligne est touchée. Deux requêtes simultanées se sérialisent sur le verrou de la ligne ; sous READ COMMITTED, la seconde réévalue la condition sur la ligne déjà mise à jour et n'en touche aucune.
+3. `TotpCodeVerifier` (Application), point unique des trois handlers : correspondance, puis consommation du pas. Un code exact mais déjà consommé reçoit la réponse d'un code faux (`users.invalid_two_factor_code`, 401) et laisse une ligne `Warning` « Code TOTP refusé (utilisateur …) : pas … déjà consommé » (jamais le code).
+4. Colonne `two_factor_last_accepted_step` (`bigint` nullable ; migration `AddTwoFactorLastAcceptedStep` = `ALTER TABLE users ADD two_factor_last_accepted_step bigint`, sans réécriture de la table). Propriété **fantôme** EF Core, sans pendant sur l'entité `User`, et **exclue des `UPDATE` de l'agrégat** (`AfterSaveBehavior.Ignore`) : `Update(user)` marque toutes les propriétés modifiées, si bien qu'un enregistrement du compte chargé avant une acceptation concurrente (connexion, préférences…) ramenait sinon la colonne à sa valeur lue — *lost update* qui rouvrait le rejeu du dernier code.
+
+**Choix assumés.**
+- Le pas est retenu **par compte**, pas par secret : il ne revient pas à zéro quand le 2FA est désactivé puis réactivé. Une réactivation dans les 30 s (60 s si le dernier code venait du pas « en avance ») qui suivent la dernière validation est refusée jusqu'au pas suivant : inoffensif, et plus simple qu'une remise à zéro qui devrait elle aussi passer par le compare-and-set.
+- Le pas est consommé **avant** l'émission des jetons (ou l'activation, la désactivation), dans sa propre transaction : si l'enregistrement qui suit échoue, le code est perdu et l'utilisateur prend le suivant (≤ 30 s). Sens sûr, sans transaction explicite à ajouter à `IUnitOfWork`.
+- Côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant (`docs/11`).
+
+**Tests.** Unitaires : `TotpProviderTests` (pas rendu = pas du code, y compris horloge du client en avance d'un pas) ; `TotpCodeVerifierTests` (code faux sans consommation, consommation, rejeu refusé) ; `EnableTwoFactorHandlerTests`, `VerifyTwoFactorHandlerTests`, `DisableTwoFactorHandlerTests` (nouveau) : pas consommé, code rejoué refusé sans activation, sans jeton ni désactivation ; compte suspendu depuis le login sans consommation. Persistance (PostgreSQL réel) : `TwoFactorStepReplayTests` (6) — un pas accepté une fois puis seulement des pas ultérieurs, suivi par compte, compte inconnu refusé, **16 acceptations simultanées du même pas → une seule**, enregistrement de l'agrégat chargé avant une acceptation sans recul du pas, compte neuf sans pas. HTTP : `TwoFactorReplayTests` (3) — code d'activation rejoué au défi → 401 puis code neuf → 200, une seule fois ; **8 vérifications simultanées du même code → une seule session** ; désactivation par le code d'activation refusée (2FA toujours exigé), puis code neuf → 204. Contre-épreuves : avec une lecture puis une écriture au lieu du compare-and-set, 16 acceptations simultanées sur 16 passent (3 essais sur 3) ; sans anti-rejeu, les trois tests HTTP échouent (200 ou 204 au rejeu, 8 sessions sur 8). Bruno : `10-2FA-Flow` présentait le même code à `enable`, `verify` et `disable` (même pas de 30 s) ; contre l'API corrigée, 08 et 09 tombaient en 401. L'étape 08 présente désormais le code du pas suivant (toléré par la fenêtre) et 09 attend au besoin le changement de pas (≤ 30 s) : 9/9 sur trois passages. Contre-épreuve « lost update » : sans `AfterSaveBehavior.Ignore`, l'enregistrement de l'agrégat périmé remet le pas à `NULL`. Course réelle (API locale, base séparée) : 24 vérifications simultanées du même code, 3 tours → 1 × 200 et 23 × 401 à chaque tour, aucune 5xx. Migration jouée sur une base séparée : application, retour arrière, réapplication.
+
+**Dettes connues / suites.**
+- **Codes de secours, usage unique non garanti en concurrence** (constaté lors de cet audit, hors périmètre du correctif) : ils sont à usage unique en séquence (`GetActiveByHashAsync` filtre `used_at IS NULL`), mais `VerifyTwoFactorHandler` lit le code actif, le marque utilisé puis l'enregistre par un `UPDATE … WHERE id = @id` sans condition sur `used_at`. Sonde (8 contextes simultanés, même séquence que le handler) : 8 consommations sur 8 du même code. Portée limitée — il faut le mot de passe et un code de secours ; au pire une session de plus —, mais même famille que le rejeu TOTP. Piste : même compare-and-set (`UPDATE two_factor_recovery_codes SET used_at = @now WHERE user_id = @u AND code_hash = @h AND used_at IS NULL`, une ligne touchée ⇒ code accepté).

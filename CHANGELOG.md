@@ -1024,6 +1024,17 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   visible comme inexistant (`404 veille.veille_pack_not_found`, sans `403` ni `not_public` révélant un
   brouillon). Un adhérent dont le pack est dépublié perd l'accès au pack mais garde ses abonnements.
   Détail : fiche F-049 § « Règles de visibilité », `docs/11`.
+- **Anti-rejeu des codes TOTP (6 décembre 2026)** : un code 2FA restait accepté pendant toute sa
+  fenêtre de validité (jusqu'à 90 s) — au défi de connexion comme à l'activation et à la désactivation
+  (`VerifyTotp` ignorait le pas reconnu) : un couple défi + code intercepté rouvrait une session, deux
+  requêtes simultanées en ouvraient deux. Le dernier pas de temps accepté est désormais retenu par
+  compte (colonne `users.two_factor_last_accepted_step`, migration `AddTwoFactorLastAcceptedStep`) et
+  consommé par compare-and-set atomique en base (`IUserRepository.TryAcceptTwoFactorStepAsync`, valable
+  entre instances), depuis un point de vérification unique (`TotpCodeVerifier`) : un code dont le pas
+  est inférieur ou égal est refusé (`users.invalid_two_factor_code`, 401) et, de requêtes simultanées
+  portant le même code, une seule aboutit. La colonne est exclue des enregistrements de l'agrégat
+  `User` (pas de *lost update*). Bruno `10-2FA-Flow` adapté (un pas neuf par étape). Constat annexe,
+  non corrigé : les codes de secours ne sont pas à usage unique en concurrence. Détail : `docs/17` §11.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

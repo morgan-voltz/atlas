@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
+**Dernière mise à jour** : 6 décembre 2026 — codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
 
 ---
 
@@ -82,6 +82,8 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `POST` | `/auth/2fa/disable` | 🔐 | Désactive la 2FA. Body `{ code }`. |
 | `POST` | `/auth/2fa/verify` | 🔓 🚦 | Valide le code TOTP lors d'une connexion. Body `{ challengeToken, code }`. Retourne `{ accessToken, expiresAt }` + cookie refresh. |
 
+**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Les codes de secours restent acceptés par `verify`. Cf. `docs/17` §11.
+
 ### Codes d'erreur principaux
 
 | Code | HTTP | Sens |
@@ -91,7 +93,7 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `users.email_not_verified` | 403 | Compte non vérifié |
 | `users.account_locked` | 423 | Trop d'échecs (verrouillage temporaire) |
 | `users.invalid_refresh_token` | 401 | Cookie refresh invalide/expiré |
-| `users.invalid_two_factor_code` | 401 | Code TOTP invalide |
+| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide |
 | `users.invalid_two_factor_challenge` | 401 | Challenge token expiré/invalide |
 | `users.invalid_password_reset_token` | 401 | Lien de réinitialisation invalide ou expiré |
 | `users.two_factor_already_enabled` | 409 | 2FA déjà actif |
