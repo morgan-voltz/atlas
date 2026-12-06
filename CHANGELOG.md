@@ -951,6 +951,12 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ; tests de
   non-régression des gardes sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur
   local) ; `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
+- **Liens d'email invalides en 400, doc alignée (6 décembre 2026)** : `docs/11` annonçait
+  `users.invalid_password_reset_token` en 401 alors que l'API répondait 400 (cas par défaut
+  d'`ErrorHttpMapping`, sans entrée), comme pour `users.invalid_verification_token`, absent de la doc.
+  400 est retenu et rendu explicite : jeton transmis en donnée sur un endpoint anonyme (pas une
+  authentification HTTP, RFC 9110 §15.5.2), et un 401 serait lu comme une session expirée par les
+  clients (refresh, rejeu, code métier perdu). Tests `EmailLinkTokenErrorTests`. Détail : `docs/17` §11.3.
 
 ### Corrigé
 

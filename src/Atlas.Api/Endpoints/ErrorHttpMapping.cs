@@ -57,6 +57,12 @@ internal static class ErrorHttpMapping
         "users.two_factor_setup_not_started" => StatusCodes.Status409Conflict,
         "users.invalid_two_factor_code" => StatusCodes.Status401Unauthorized,
         "users.invalid_two_factor_challenge" => StatusCodes.Status401Unauthorized,
+        // Lien d'email (vérification, réinitialisation) invalide ou expiré : 400 délibéré, pas 401. Le jeton est une
+        // donnée de la requête, pas une authentification HTTP de son émetteur (endpoints anonymes, aucun défi
+        // WWW-Authenticate possible, RFC 9110 §15.5.2), et les clients lisent 401 comme « session expirée » : le client
+        // web relance alors un refresh, rejoue la requête puis rend « unauthorized » au lieu du code métier.
+        "users.invalid_verification_token" => StatusCodes.Status400BadRequest,
+        "users.invalid_password_reset_token" => StatusCodes.Status400BadRequest,
         "inpi.invalid_credentials" => StatusCodes.Status400BadRequest,
         "inpi.api_access_not_allowed" => StatusCodes.Status403Forbidden,
         "inpi.unavailable" => StatusCodes.Status502BadGateway,

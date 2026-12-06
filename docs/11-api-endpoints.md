@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
+**Dernière mise à jour** : 6 décembre 2026 — codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
 
 ---
 
@@ -95,9 +95,12 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `users.invalid_refresh_token` | 401 | Cookie refresh invalide/expiré |
 | `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide |
 | `users.invalid_two_factor_challenge` | 401 | Challenge token expiré/invalide |
-| `users.invalid_password_reset_token` | 401 | Lien de réinitialisation invalide ou expiré |
+| `users.invalid_verification_token` | 400 | Lien de vérification d'email invalide ou expiré (`GET /auth/verify-email`) |
+| `users.invalid_password_reset_token` | 400 | Lien de réinitialisation invalide ou expiré (`POST /auth/reset-password`) |
 | `users.two_factor_already_enabled` | 409 | 2FA déjà actif |
 | `users.two_factor_not_enabled` | 409 | 2FA non actif |
+
+Les deux liens d'email répondent **400**, pas 401 : leur jeton est une donnée de la requête, pas une authentification HTTP (endpoints anonymes, aucun défi `WWW-Authenticate` possible, RFC 9110 §15.5.2), et un 401 est lu par les clients comme une session expirée — le client web relancerait un refresh, rejouerait la requête puis afficherait « session expirée » au lieu du message propre au lien. Même logique que `inpi.invalid_credentials` (400).
 
 ---
 
