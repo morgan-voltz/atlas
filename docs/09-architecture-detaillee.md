@@ -459,7 +459,8 @@ public interface ICompanyDataProvider
 
 | Port | Rôle |
 |---|---|
-| `ICache<T>` | Cache générique typé |
+| `ICache<T>` | Cache générique typé (prévu, non implémenté : les caches livrés ont chacun leur port dédié, ci-dessous) |
+| `IUserStatusCache` | Cache court de l'état des comptes, consulté à chaque requête authentifiée pour valider la session (cf. `docs/17` §10) ; invalidé à la suppression du compte |
 | `IFileStorage` | Stockage de fichiers (PDF documents, exports) |
 | `IDateTimeProvider` | Horloge système (testable — utile pour les tests) |
 | `IEventBus` | Publication d'événements de domaine (in-process en MVP, message broker plus tard) |
@@ -673,8 +674,9 @@ Implémentations concrètes des ports, dans `Atlas.Infrastructure.*`.
 
 | Adapter | Implémente | Note |
 |---|---|---|
-| `RedisCache` | `ICache<T>` | StackExchange.Redis |
-| `InMemoryCache` (dev) | `ICache<T>` | Microsoft.Extensions.Caching.Memory |
+| `InMemoryUserStatusCache` | `IUserStatusCache` | ✅ Livré (décembre 2026) — `IMemoryCache`, par instance ; durée `Auth:UserStatusCacheDuration` (30 s, `00:00:00` = relecture à chaque requête). Invalidation locale uniquement : backend partagé requis avant une prod multi-instance (`docs/17` §10). |
+| `RedisCache` | `ICache<T>` | 🔜 Prévu — StackExchange.Redis |
+| `InMemoryCache` (dev) | `ICache<T>` | 🔜 Prévu — Microsoft.Extensions.Caching.Memory |
 
 ### 7.7 Atlas.Infrastructure.Storage
 

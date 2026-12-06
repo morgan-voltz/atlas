@@ -956,6 +956,18 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `Atlas.Infrastructure.Storage.UnitTests` ; le nightly `bruno-inpi-e2e` expose Postgres sur 5433
   (port de la factory design-time et du harness `docs/13` — il n'avait jamais passé l'étape de
   migration). Détail : `docs/17` §9.
+- **Révocation des sessions d'un compte supprimé ou suspendu (6 décembre 2026)** : l'access token
+  (JWT, 15 min) d'un compte effacé restait accepté — toute écriture liée à l'utilisateur échouait en
+  **500** (violation de clé étrangère vers `users`), les lectures servaient des listes vides. La
+  validation du jeton vérifie désormais que le compte existe et est `Active` (`ValidateSessionQuery`,
+  règle `UserStatus.AllowsSession()`) : sinon **401** `WWW-Authenticate: Bearer error="invalid_token"`
+  sur tous les endpoints protégés ; le refresh d'un compte non actif est refusé. Coût absorbé par un
+  cache court de l'état des comptes (`IUserStatusCache`, adapter `InMemoryUserStatusCache`,
+  `Auth:UserStatusCacheDuration` = 30 s, invalidé à la suppression du compte). Filet
+  `RevokedSessionMiddleware` : un compte supprimé pendant une requête (course, autre instance) donne
+  401, jamais 500. Le lockout ne révoque pas les sessions (anti déni de service). Nouveau projet
+  `Atlas.Infrastructure.Cache.UnitTests` (ajouté à `ci.yml`). Détail, options comparées et mesures :
+  `docs/17` §10.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

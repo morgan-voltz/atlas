@@ -39,5 +39,9 @@ Les use cases (`RegisterUser`, `VerifyEmail`, `Login`, `RefreshToken`, `Logout`)
 - **À prévoir** :
   - **F-002 (TOTP)** : ajouter `ITotpProvider` (Otp.NET) et les codes de secours, en réutilisant le même socle.
   - Adapter **Brevo** pour `IEmailSender` (remplacer l'adapter de log DEV) avant production.
-  - **Blacklist Redis** des access tokens révoqués (révocation immédiate) — prévue, non implémentée en F-001.
+  - **Blacklist Redis** des access tokens révoqués (révocation immédiate) — prévue, non implémentée en F-001. → Remplacée par la validation de session à chaque requête (amendement ci-dessous).
   - Clé RSA de signature gérée par **KMS** en production (PEM éphémère en DEV uniquement).
+
+## Amendement — 6 décembre 2026 (révocation des sessions)
+
+La révocation immédiate n'est **pas** une liste noire Redis : à chaque requête authentifiée, la validation du JWT (`JwtBearerEvents.TokenValidated`) vérifie que le compte existe et est `Active` (`ValidateSessionQuery`) ; le jeton d'un compte supprimé (RGPD art. 17) ou suspendu est refusé en 401 avant son expiration, et son refresh échoue. La base fait foi (*fail-closed*) là où une liste noire est *fail-open* (état perdu au redémarrage ou à une purge, alimentation à charge de chaque chemin de révocation) et exige Redis, absent de la préprod (ADR-019). Le coût — une requête PK par appel — est absorbé par un cache court de l'état des comptes (port `IUserStatusCache`, invalidé à la suppression). Reste ouvert : révoquer les access tokens d'un compte **actif** (reset de mot de passe, désactivation 2FA) — *security stamp* envisagé. Détail, mesures et limites multi-instance : `docs/17` §10.
