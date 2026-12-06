@@ -64,13 +64,14 @@ internal sealed class LoggingEmailSender(
     {
         ArgumentNullException.ThrowIfNull(changes);
 
+        // Repli actif en production si Brevo n'est pas configuré : jamais la dénomination ni les valeurs (une entité
+        // en diffusion restreinte ne doit apparaître dans aucun journal, doc 04 §5.7) — SIREN et noms de champs.
         if (logger.IsEnabled(LogLevel.Information))
         {
             string summary = string.Join("; ", changes.Select(c => c.Field));
             logger.LogInformation(
-                "[DEV] Alerte favori pour {Recipient} : {Denomination} ({Siren}) — {ChangeCount} changement(s) : {Changes}",
+                "[DEV] Alerte favori pour {Recipient} : SIREN {Siren} — {ChangeCount} changement(s) : {Changes}",
                 recipient.Value,
-                denomination ?? "(sans dénomination)",
                 sirenValue,
                 changes.Count,
                 summary);
@@ -87,15 +88,14 @@ internal sealed class LoggingEmailSender(
     {
         ArgumentNullException.ThrowIfNull(matches);
 
+        // Pas de titre d'article (il peut nommer une personne) : nombre de correspondances seulement.
         if (logger.IsEnabled(LogLevel.Information))
         {
-            string firstTitle = matches.Count > 0 ? matches[0].Title : "(aucun item)";
             logger.LogInformation(
-                "[DEV] Règle de veille {RuleName} pour {Recipient} — {MatchCount} match(s), ex. : {FirstTitle}",
+                "[DEV] Règle de veille {RuleName} pour {Recipient} — {MatchCount} match(s).",
                 ruleName,
                 recipient.Value,
-                matches.Count,
-                firstTitle);
+                matches.Count);
         }
 
         return Task.CompletedTask;

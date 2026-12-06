@@ -25,6 +25,9 @@ internal sealed class BrevoEmailSender(
 {
     private const string SendEndpoint = "/v3/smtp/email";
 
+    /// <summary>Rendu d'un changement dont les valeurs sont retenues (entité en diffusion restreinte).</summary>
+    private const string WithheldValues = "modifié (valeurs non affichées — diffusion restreinte)";
+
     private readonly EmailOptions _email = emailOptions.Value;
     private readonly BrevoOptions _brevo = brevoOptions.Value;
 
@@ -95,7 +98,11 @@ internal sealed class BrevoEmailSender(
         textBuilder.Append(CultureInfo.InvariantCulture, $"Votre favori « {label} » (SIREN {sirenValue}) a évolué :\n\n");
         foreach (CompanyFavoriteChange change in changes)
         {
-            textBuilder.Append(CultureInfo.InvariantCulture, $"- {change.Field} : {change.OldValue ?? "—"} → {change.NewValue ?? "—"}\n");
+            // Entité en diffusion restreinte (doc 04 §12.5) : le champ modifié est cité, jamais ses valeurs.
+            string values = change.ValuesWithheld
+                ? WithheldValues
+                : $"{change.OldValue ?? "—"} → {change.NewValue ?? "—"}";
+            textBuilder.Append(CultureInfo.InvariantCulture, $"- {change.Field} : {values}\n");
         }
         textBuilder.Append("\n— L'équipe Atlas");
 
@@ -106,8 +113,12 @@ internal sealed class BrevoEmailSender(
         htmlBuilder.Append("<ul>");
         foreach (CompanyFavoriteChange change in changes)
         {
+            string values = change.ValuesWithheld
+                ? HttpUtility.HtmlEncode(WithheldValues)
+                : $"{HttpUtility.HtmlEncode(change.OldValue ?? "—")} → "
+                    + HttpUtility.HtmlEncode(change.NewValue ?? "—");
             htmlBuilder.Append(CultureInfo.InvariantCulture,
-                $"<li><strong>{HttpUtility.HtmlEncode(change.Field)}</strong> : {HttpUtility.HtmlEncode(change.OldValue ?? "—")} → {HttpUtility.HtmlEncode(change.NewValue ?? "—")}</li>");
+                $"<li><strong>{HttpUtility.HtmlEncode(change.Field)}</strong> : {values}</li>");
         }
         htmlBuilder.Append("</ul>");
         htmlBuilder.Append("<p>— L'équipe Atlas</p>");

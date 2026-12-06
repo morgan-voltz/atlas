@@ -20,14 +20,20 @@ internal sealed class LoggingNotificationDispatcher(
 
         IReadOnlyList<DeviceRegistration> targets = await devices.GetByUserAsync(userId, ct);
 
+        // Ni titre ni corps (ils peuvent nommer une entreprise ou un article, doc 04 §5.7) : le type de notification et
+        // le SIREN éventuel (données du payload) suffisent à tracer l'envoi.
+        string kind = payload.Data.GetValueOrDefault("type") ?? "(sans type)";
+        string siren = payload.Data.GetValueOrDefault("siren") ?? "-";
+
         if (targets.Count == 0)
         {
             if (logger.IsEnabled(LogLevel.Debug))
             {
                 logger.LogDebug(
-                    "Push : aucun device enregistré pour {UserId}, notification « {Title} » ignorée.",
+                    "Push : aucun device enregistré pour {UserId}, notification {Kind} (SIREN {Siren}) ignorée.",
                     userId.Value,
-                    payload.Title);
+                    kind,
+                    siren);
             }
             return;
         }
@@ -37,12 +43,12 @@ internal sealed class LoggingNotificationDispatcher(
             foreach (DeviceRegistration device in targets)
             {
                 logger.LogInformation(
-                    "[DEV] Push simulé → {UserId} / {Platform} / {Label} : {Title} — {Body}",
+                    "[DEV] Push simulé → {UserId} / {Platform} / {Label} : notification {Kind} (SIREN {Siren}).",
                     userId.Value,
                     device.Platform,
                     device.Label ?? device.Id.ToString(),
-                    payload.Title,
-                    payload.Body);
+                    kind,
+                    siren);
             }
         }
     }

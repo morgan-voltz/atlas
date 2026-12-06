@@ -65,12 +65,12 @@ internal sealed class CapturingEmailSender(
         CancellationToken ct = default)
     {
         // En dev on log seulement — pas de capture nécessaire pour les tests automatisés.
+        // Jamais la dénomination (doc 04 §5.7) : SIREN et nombre de changements.
         if (logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation(
-                "[DEV] Alerte favori pour {Recipient} : {Denomination} ({Siren}) — {ChangeCount} changement(s).",
+                "[DEV] Alerte favori pour {Recipient} : SIREN {Siren} — {ChangeCount} changement(s).",
                 recipient.Value,
-                denomination ?? "(sans dénomination)",
                 sirenValue,
                 changes.Count);
         }
