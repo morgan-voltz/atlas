@@ -42,6 +42,9 @@
         </StackPanel>
         <!-- Résultats / squelettes -->
         <StackPanel x:Name="Results" Spacing="2" />
+        <!-- Fait de couverture (doc 04 §12.5) : statique, indépendant de la requête, toujours affiché. -->
+        <TextBlock x:Name="CoverageNote" Margin="0,12,0,0" TextWrapping="Wrap" FontSize="12"
+                   Foreground="{ThemeResource AtlasOnSurfaceVariantBrush}" />
       </StackPanel>
       <c:ListDetailView.DetailContent>
         <c:CompanyDetail x:Name="Detail" />

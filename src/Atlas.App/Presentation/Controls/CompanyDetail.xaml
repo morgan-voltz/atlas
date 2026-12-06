@@ -48,7 +48,17 @@
                   BorderThickness="1"
                   Foreground="{ThemeResource AtlasOnSurfaceBrush}" />
         </Grid>
+        <!-- Identité masquée (doc 04 §12.5) : sous-titre, puis note toujours visible, jamais repliée. -->
+        <TextBlock x:Name="SubtitleText" Visibility="Collapsed" FontSize="13" TextWrapping="Wrap"
+                   Foreground="{ThemeResource AtlasOnSurfaceVariantBrush}" />
         <StackPanel x:Name="MetaPanel" Orientation="Horizontal" Spacing="8" />
+        <Border x:Name="CaveatPanel" Visibility="Collapsed" Padding="10,8"
+                CornerRadius="{ThemeResource AtlasRadiusSm}"
+                Background="{ThemeResource AtlasSurfaceVariantBrush}"
+                BorderBrush="{ThemeResource AtlasOutlineBrush}" BorderThickness="4,1,1,1">
+          <TextBlock x:Name="CaveatText" TextWrapping="Wrap" FontSize="13"
+                     Foreground="{ThemeResource AtlasOnSurfaceBrush}" />
+        </Border>
         <StackPanel x:Name="FactsPanel" Spacing="8" />
         <c:Provenance Source="Registre National des Entreprises (INPI)" Separated="True" />
       </StackPanel>

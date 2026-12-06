@@ -6,7 +6,7 @@
 <a class="result-row @(Selected ? "selected" : null)" href="@TargetHref"
    aria-current="@(Selected ? "true" : null)">
     <div class="result-main">
-        <p class="result-name">@Company.Denomination</p>
+        <p class="result-name">@(Company.Denomination ?? "Dénomination non communiquée")</p>
         <p class="result-sub">
             <span class="result-siren">@FormatSiren(Company.Siren)</span>
             @if (!string.IsNullOrWhiteSpace(Company.Ville))
@@ -16,6 +16,11 @@
             @if (!string.IsNullOrWhiteSpace(Company.NafCode))
             {
                 <span class="result-dot" aria-hidden="true">·</span><span>NAF @Company.NafCode</span>
+            }
+            @if (DiffusionPresentation.StatusChip(Company) is { } statusChip)
+            {
+                @* Personne morale en diffusion restreinte listée (mode minimal) : statut dit en texte (doc 06). *@
+                <span class="result-dot" aria-hidden="true">·</span><span class="result-diffusion">@statusChip</span>
             }
         </p>
     </div>

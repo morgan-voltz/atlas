@@ -16,6 +16,7 @@
 
     private string pageTitle = "Entreprise · Atlas";
 
+    // Jamais un nom masqué dans document.title (historique du navigateur, doc 04 §12.5).
     private void OnCompanyLoaded(CompanyResponse? company) =>
-        pageTitle = company is not null ? $"{company.Denomination} · Atlas" : "Entreprise · Atlas";
+        pageTitle = company is not null ? $"{DiffusionPresentation.PageName(company)} · Atlas" : "Entreprise · Atlas";
 }

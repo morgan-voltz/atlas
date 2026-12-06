@@ -19,6 +19,7 @@ namespace Atlas.App.Models;
 [JsonSerializable(typeof(CompanySummaryResponse))]
 [JsonSerializable(typeof(PagedResult<CompanySummaryResponse>))]
 [JsonSerializable(typeof(CompanyResponse))]
+[JsonSerializable(typeof(DiffusionResponse))]
 [JsonSerializable(typeof(CompanyFavoriteResponse))]
 [JsonSerializable(typeof(System.Collections.Generic.IReadOnlyList<CompanyFavoriteResponse>))]
 [JsonSerializable(typeof(AddCompanyFavoriteRequest))]

@@ -33,6 +33,7 @@ public sealed partial class RecherchePage : Page
     public RecherchePage()
     {
         this.InitializeComponent();
+        CoverageNote.Text = DiffusionPresentation.SearchCoverageNote;
         _debounce.Tick += OnDebounceTick;
         this.Loaded += (_, _) =>
         {

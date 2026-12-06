@@ -53,7 +53,7 @@ public sealed partial class CompanySummaryCard : UserControl
             return;
         }
 
-        NameText.Text = Company.Denomination;
+        NameText.Text = Company.Denomination ?? "Dénomination non communiquée";
 
         // SIREN en police mono (le Run hérite du Foreground du TextBlock, résolu par thème).
         var sirenRun = new Run { Text = FormatSiren(Company.Siren) };
@@ -72,6 +72,12 @@ public sealed partial class CompanySummaryCard : UserControl
         if (!string.IsNullOrWhiteSpace(Company.NafCode))
         {
             SubText.Inlines.Add(new Run { Text = $" · NAF {Company.NafCode}" });
+        }
+
+        // Personne morale en diffusion restreinte listée (mode minimal) : statut dit en texte (doc 06).
+        if (DiffusionPresentation.StatusChip(Company) is { } statusChip)
+        {
+            SubText.Inlines.Add(new Run { Text = $" · {statusChip}" });
         }
     }
 

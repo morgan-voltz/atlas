@@ -57,3 +57,8 @@
     font-size: 1.2rem;
     color: var(--outline);
 }
+
+/* Statut de diffusion d'une personne morale restreinte listée : en texte, souligné pour ne pas reposer sur la couleur. */
+.result-diffusion {
+    text-decoration: underline dotted;
+}

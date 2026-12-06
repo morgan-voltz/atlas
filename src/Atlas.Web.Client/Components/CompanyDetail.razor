@@ -51,13 +51,18 @@
             @* En-tête d'identité — toujours visible, ne se replie jamais (doc 12 §4). *@
             <header class="id-header">
                 <div class="id-top">
-                    <h2 class="id-name">@company.Denomination</h2>
+                    <h2 class="id-name">@DiffusionPresentation.Heading(company)</h2>
                     <button type="button" class="follow-btn @(isFavorite ? "on" : null)"
                             @onclick="ToggleFavoriteAsync" disabled="@followBusy"
                             aria-pressed="@isFavorite.ToString().ToLowerInvariant()">
                         @(isFavorite ? "★ Suivi" : "☆ Suivre")
                     </button>
                 </div>
+
+                @if (DiffusionPresentation.Subtitle(company) is { } subtitle)
+                {
+                    <p class="id-subtitle">@subtitle</p>
+                }
 
                 @if (followError is not null)
                 {
@@ -70,12 +75,22 @@
                     {
                         <Chip Tone="Chip.ChipTone.Info">@company.FormeJuridique</Chip>
                     }
-                    @if (!company.IsDiffusible)
+                    @if (DiffusionPresentation.StatusChip(company) is { } statusChip)
                     {
-                        @* Diffusion restreinte (catégorie 3, doctrine) : fait de couverture, toujours montré. *@
-                        <Chip Tone="Chip.ChipTone.Neutral" Title="Diffusion restreinte (INSEE)">Diffusion restreinte</Chip>
+                        @* Diffusion restreinte (doc 04 §12.5) : fait de couverture, toujours montré, en texte. *@
+                        <Chip Tone="Chip.ChipTone.Neutral" Title="Statut de diffusion (INSEE)">@statusChip</Chip>
+                    }
+                    @if (company.Diffusion?.OppositionProspection == true)
+                    {
+                        <Chip Tone="Chip.ChipTone.Neutral" Title="Art. R. 123-320 du code de commerce">Opposition à la prospection</Chip>
                     }
                 </p>
+
+                @if (DiffusionPresentation.Caveat(company) is { } caveat)
+                {
+                    @* Toujours visible, jamais repliée ; lue comme une note par les lecteurs d'écran (doc 06). *@
+                    <p class="diffusion-caveat" role="note">@caveat</p>
+                }
 
                 <dl class="id-facts">
                     @if (!string.IsNullOrWhiteSpace(company.NafCode))
@@ -88,9 +103,9 @@
                     {
                         <LabeledField Label="Création">@created.ToString("d MMMM yyyy", Culture)</LabeledField>
                     }
-                    @if (FormatAddress(company.Adresse) is { } addr)
+                    @if (DiffusionPresentation.FormatAddress(company) is { } addr)
                     {
-                        <LabeledField Label="Siège">@addr</LabeledField>
+                        <LabeledField Label="@DiffusionPresentation.AddressLabel(company)">@addr</LabeledField>
                     }
                 </dl>
 
@@ -98,7 +113,10 @@
                 <Provenance Source="Registre National des Entreprises (INPI)" Separated="true" />
             </header>
 
-            @* Pile de cartes-sections — ordre par défaut doc 12 §4 (MVP : Dirigeants ; le reste à venir). *@
+            @* Pile de cartes-sections — ordre par défaut doc 12 §4 (MVP : Dirigeants ; le reste à venir). Masquée quand
+               seul le SIREN est diffusé (mode strict). *@
+            @if (DiffusionPresentation.ShowDirigeantsSection(company))
+            {
             <SectionCard Title="Dirigeants"
                          Indicator="@(company.Dirigeants.Count > 0 ? company.Dirigeants.Count.ToString() : null)"
                          Source="Registre National des Entreprises (INPI)"
@@ -119,6 +137,7 @@
                     }
                 </ul>
             </SectionCard>
+            }
 
             @* Sections à venir : périmètre Atlas (pas un fait sur l'entreprise), distinctes d'un
                vide-de-couverture. Données réelles avec les features dédiées (Bilans F-013, BODACC, PI). *@
@@ -165,9 +184,9 @@
     // Épingle de section, locale à la session (réordre + persistance multi-device = F-062).
     private bool dirigeantsPinned;
 
-    private string DirigeantsEmptyMessage => company?.IsDiffusible == false
-        ? "Diffusion restreinte : dirigeants non communiqués (INSEE)."
-        : "Aucun dirigeant publié au RNE pour cette entreprise.";
+    private string DirigeantsEmptyMessage => company is null
+        ? string.Empty
+        : DiffusionPresentation.DirigeantsEmptyMessage(company);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -236,7 +255,7 @@
 
         ApiResult result = isFavorite
             ? await Api.RemoveCompanyFavoriteAsync(company.Siren)
-            : await Api.AddCompanyFavoriteAsync(company.Siren, company.Denomination);
+            : await Api.AddCompanyFavoriteAsync(company.Siren);
 
         if (result.IsSuccess)
         {
@@ -261,24 +280,6 @@
 
     private static string FormatSiren(string siren) =>
         siren.Length == 9 ? $"{siren[..3]} {siren[3..6]} {siren[6..]}" : siren;
-
-    private static string? FormatAddress(AddressResponse? a)
-    {
-        if (a is null)
-        {
-            return null;
-        }
-
-        string[] parts =
-        [
-            a.Line ?? string.Empty,
-            string.Join(' ', new[] { a.PostalCode, a.City }.Where(s => !string.IsNullOrWhiteSpace(s))),
-            a.Country ?? string.Empty,
-        ];
-
-        string joined = string.Join(", ", parts.Where(s => !string.IsNullOrWhiteSpace(s)));
-        return string.IsNullOrWhiteSpace(joined) ? null : joined;
-    }
 
     private enum DetailState
     {

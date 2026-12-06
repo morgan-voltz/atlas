@@ -7,6 +7,7 @@ using Atlas.App.Models;
 using Atlas.App.Services;
 using Atlas.Shared.Result;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using DomainSiren = Atlas.Domain.Companies.Siren;
 
@@ -123,7 +124,12 @@ public sealed partial class CompanyDetail : UserControl
         _isFavorite = false;
         UpdateFollowButton();
 
-        NameText.Text = company.Denomination;
+        // Fiche déjà masquée par l'API (doc 04 §12.5) : on dit ce qui manque, sans en affirmer la cause.
+        NameText.Text = DiffusionPresentation.Heading(company);
+
+        string? subtitle = DiffusionPresentation.Subtitle(company);
+        SubtitleText.Text = subtitle ?? string.Empty;
+        SubtitleText.Visibility = subtitle is null ? Visibility.Collapsed : Visibility.Visible;
 
         MetaPanel.Children.Clear();
         if (!string.IsNullOrWhiteSpace(company.FormeJuridique))
@@ -131,10 +137,20 @@ public sealed partial class CompanyDetail : UserControl
             MetaPanel.Children.Add(new Chip { Text = company.FormeJuridique!, Tone = ChipTone.Info });
         }
 
-        if (!company.IsDiffusible)
+        if (DiffusionPresentation.StatusChip(company) is { } statusChip)
         {
-            MetaPanel.Children.Add(new Chip { Text = "Diffusion restreinte", Tone = ChipTone.Neutral });
+            MetaPanel.Children.Add(new Chip { Text = statusChip, Tone = ChipTone.Neutral });
         }
+
+        if (company.Diffusion?.OppositionProspection == true)
+        {
+            MetaPanel.Children.Add(new Chip { Text = "Opposition à la prospection", Tone = ChipTone.Neutral });
+        }
+
+        string? caveat = DiffusionPresentation.Caveat(company);
+        CaveatText.Text = caveat ?? string.Empty;
+        CaveatPanel.Visibility = caveat is null ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetName(CaveatPanel, caveat is null ? string.Empty : $"Note : {caveat}");
 
         FactsPanel.Children.Clear();
         if (!string.IsNullOrWhiteSpace(company.NafCode))
@@ -148,17 +164,18 @@ public sealed partial class CompanyDetail : UserControl
             FactsPanel.Children.Add(Field("Création", created.ToString("d MMMM yyyy", Culture)));
         }
 
-        if (FormatAddress(company.Adresse) is { } addr)
+        if (DiffusionPresentation.FormatAddress(company) is { } addr)
         {
-            FactsPanel.Children.Add(Field("Siège", addr));
+            FactsPanel.Children.Add(Field(DiffusionPresentation.AddressLabel(company), addr));
         }
 
-        // Section Dirigeants.
+        // Section Dirigeants : masquée quand seul le SIREN est diffusé (mode strict).
         bool hasDirigeants = company.Dirigeants.Count > 0;
+        DirigeantsSection.Visibility = DiffusionPresentation.ShowDirigeantsSection(company)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         DirigeantsSection.Indicator = hasDirigeants ? company.Dirigeants.Count.ToString(Culture) : null;
-        DirigeantsSection.EmptyMessage = company.IsDiffusible
-            ? "Aucun dirigeant publié au RNE pour cette entreprise."
-            : "Diffusion restreinte : dirigeants non communiqués (INSEE).";
+        DirigeantsSection.EmptyMessage = DiffusionPresentation.DirigeantsEmptyMessage(company);
         DirigeantsSection.State = hasDirigeants ? SectionState.Loaded : SectionState.CoverageEmpty;
         DirigeantsSection.SectionContent = hasDirigeants ? BuildDirigeants(company.Dirigeants) : null;
     }
@@ -191,7 +208,7 @@ public sealed partial class CompanyDetail : UserControl
 
         Result result = _isFavorite
             ? await _api.RemoveFavoriteCompanyAsync(_company.Siren)
-            : await _api.AddFavoriteCompanyAsync(_company.Siren, _company.Denomination);
+            : await _api.AddFavoriteCompanyAsync(_company.Siren);
 
         if (result.IsSuccess)
         {
@@ -249,18 +266,6 @@ public sealed partial class CompanyDetail : UserControl
         LoadingPanel.Visibility = panel == LoadingPanel ? Visibility.Visible : Visibility.Collapsed;
         MessagePanel.Visibility = panel == MessagePanel ? Visibility.Visible : Visibility.Collapsed;
         LoadedPanel.Visibility = panel == LoadedPanel ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private static string? FormatAddress(AddressResponse? a)
-    {
-        if (a is null)
-        {
-            return null;
-        }
-
-        string cityLine = string.Join(' ', new[] { a.PostalCode, a.City }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        string joined = string.Join(", ", new[] { a.Line, cityLine, a.Country }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        return string.IsNullOrWhiteSpace(joined) ? null : joined;
     }
 
     private enum ActionMode

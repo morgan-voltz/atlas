@@ -27,13 +27,24 @@ public sealed record AccessTokenResponse(string AccessToken, System.DateTimeOffs
 /// <summary>Corps de <c>POST /auth/2fa/verify</c> (défi TOTP). Le challenge token reste en mémoire, hors URL.</summary>
 public sealed record VerifyTwoFactorRequest(string ChallengeToken, string Code);
 
-/// <summary>Résultat résumé d'une entreprise (liste de recherche, favoris).</summary>
-public sealed record CompanySummaryResponse(string Siren, string Denomination, string? Ville, string? NafCode);
+/// <summary>
+/// Résultat résumé d'une entreprise (liste de recherche, favoris). <see cref="StatutDiffusion"/> : « Diffusible »,
+/// « Partielle » ou « Inconnu » (personne morale restreinte listée en mode minimal, doc 04 §12.5).
+/// </summary>
+public sealed record CompanySummaryResponse(
+    string Siren,
+    string? Denomination,
+    string? Ville,
+    string? NafCode,
+    string? StatutDiffusion = null);
 
 /// <summary>Élément de <c>GET /favorites/companies</c> (entreprise suivie — F-017).</summary>
 public sealed record CompanyFavoriteResponse(string Siren, string? Name, System.DateTimeOffset AddedAt);
 
-/// <summary>Corps de <c>POST /favorites/companies</c>.</summary>
+/// <summary>
+/// Corps de <c>POST /favorites/companies</c>. <see cref="Name"/> est ignoré par l'API (nom relu côté serveur, doc 04
+/// §12.5) : le client envoie <c>null</c>.
+/// </summary>
 public sealed record AddCompanyFavoriteRequest(string Siren, string? Name);
 
 /// <summary>Adresse postale (siège). Champs optionnels selon la couverture RNE.</summary>
@@ -42,17 +53,33 @@ public sealed record AddressResponse(string? Line, string? PostalCode, string? C
 /// <summary>Dirigeant / mandataire d'une unité légale (RNE).</summary>
 public sealed record DirigeantResponse(string Nom, string? Qualite);
 
-/// <summary>Fiche entreprise (<c>GET /companies/{siren}</c>, F-004) — calée sur le contrat de l'API.</summary>
+/// <summary>
+/// Fiche entreprise (<c>GET /companies/{siren}</c>, F-004) — calée sur le contrat de l'API. Une entreprise en diffusion
+/// restreinte arrive déjà masquée (doc 04 §12.5) : champ masqué = <c>null</c>, listé dans
+/// <see cref="DiffusionResponse.MaskedFields"/>. <see cref="IsDiffusible"/> est déprécié côté API.
+/// </summary>
 public sealed record CompanyResponse(
     string Siren,
-    string Denomination,
+    string? Denomination,
     string? FormeJuridique,
     string? NafCode,
     string? NafLabel,
     AddressResponse? Adresse,
     System.DateOnly? DateCreation,
     bool IsDiffusible,
-    System.Collections.Generic.IReadOnlyList<DirigeantResponse> Dirigeants);
+    System.Collections.Generic.IReadOnlyList<DirigeantResponse> Dirigeants,
+    DiffusionResponse? Diffusion = null);
+
+/// <summary>Bloc <c>diffusion</c> de la fiche : statut, niveau appliqué, champs masqués, capacités.</summary>
+public sealed record DiffusionResponse(
+    string Statut,
+    string Niveau,
+    string? TypePersonne,
+    System.Collections.Generic.IReadOnlyList<string> MaskedFields,
+    bool DocumentsListable,
+    bool DocumentsDownloadable,
+    bool ReportAvailable,
+    bool? OppositionProspection);
 
 /// <summary>
 /// Corps de <c>POST /inpi/connection</c> (F-003). Identifiants techniques INPI : transmis une fois
