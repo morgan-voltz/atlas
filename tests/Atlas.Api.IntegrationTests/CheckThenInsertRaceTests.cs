@@ -234,14 +234,53 @@ public sealed class CheckThenInsertRaceTests(AtlasApiFactory factory)
             () => user.Client.PatchAsJsonAsync($"/feed/items/{item}/state", new { isFavorite = true }));
 
         responses.Select(response => response.StatusCode).Should().AllBeEquivalentTo(HttpStatusCode.OK);
-        var userId = new UserId(user.Id);
-        var itemId = new FeedItemId(item);
-        FeedItemUserState[] states = await QueryAsync(db => db.FeedItemUserStates
-            .Where(state => state.UserId == userId && state.FeedItemId == itemId)
-            .ToArrayAsync());
-        states.Should().ContainSingle();
-        states[0].IsRead.Should().BeTrue();
-        states[0].IsFavorite.Should().BeTrue();
+        FeedItemUserState state = (await StatesAsync(user, item)).Should().ContainSingle().Subject;
+        state.IsRead.Should().BeTrue();
+        state.IsFavorite.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Concurrent_first_state_changes_with_distinct_flags_keep_every_acknowledged_flag()
+    {
+        // Constat de revue : dès trois premiers PATCH simultanés, les perdants — relâchés ensemble par la validation de
+        // la gagnante — relisaient le même état puis l'enregistraient en entier : le dernier enregistré effaçait le
+        // drapeau de l'autre, pourtant acquitté par un 200. Les nouveaux essais sont retenus ici jusqu'à ce que chacun
+        // ait relu l'état : si l'enregistrement réécrit les drapeaux non modifiés, l'un manque à chaque exécution.
+        await using RacingHost host = CreateHost();
+        TestUser user = await RegisterAsync(host);
+        Guid item = await SeedFeedItemAsync(await SeedSourceAsync());
+        string[] flags = ["isRead", "isFavorite", "isArchived"];
+
+        HttpResponseMessage[] responses = await host.RaceWithRetriesAsync(
+            2,
+            [.. flags.Select(flag => (Func<Task<HttpResponseMessage>>)(() => PatchStateAsync(user, item, flag)))]);
+
+        await ShouldAllAcknowledgeTheirFlagAsync(responses, flags);
+        FeedItemUserState state = (await StatesAsync(user, item)).Should().ContainSingle().Subject;
+        state.IsRead.Should().BeTrue();
+        state.IsFavorite.Should().BeTrue();
+        state.IsArchived.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Concurrent_changes_of_an_existing_state_with_distinct_flags_keep_both_flags()
+    {
+        // Même mécanisme sans course d'insertion : deux PATCH simultanés lisent le même état existant ; enregistré en
+        // entier, le dernier effaçait le drapeau posé par l'autre (lost update préexistant, docs/17 §16).
+        await using RacingHost host = CreateHost();
+        TestUser user = await RegisterAsync(host);
+        Guid item = await SeedFeedItemAsync(await SeedSourceAsync());
+        (await PatchStateAsync(user, item, "isRead")).StatusCode.Should().Be(HttpStatusCode.OK);
+        string[] flags = ["isFavorite", "isArchived"];
+
+        HttpResponseMessage[] responses = await host.RaceAsync(
+            [.. flags.Select(flag => (Func<Task<HttpResponseMessage>>)(() => PatchStateAsync(user, item, flag)))]);
+
+        await ShouldAllAcknowledgeTheirFlagAsync(responses, flags);
+        FeedItemUserState state = (await StatesAsync(user, item)).Should().ContainSingle().Subject;
+        state.IsRead.Should().BeTrue();
+        state.IsFavorite.Should().BeTrue();
+        state.IsArchived.Should().BeTrue();
     }
 
     [Fact]
@@ -371,6 +410,12 @@ public sealed class CheckThenInsertRaceTests(AtlasApiFactory factory)
 
     private static StringContent Json(string body) => new(body, Encoding.UTF8, "application/json");
 
+    /// <summary>
+    /// <c>PATCH /feed/items/{id}/state</c> qui pose un seul drapeau (<c>isRead</c>, <c>isFavorite</c>…).
+    /// </summary>
+    private static Task<HttpResponseMessage> PatchStateAsync(TestUser user, Guid item, string flag) =>
+        user.Client.PatchAsJsonAsync($"/feed/items/{item}/state", new Dictionary<string, bool> { [flag] = true });
+
     // ---- Assertions ----
 
     /// <summary>
@@ -390,6 +435,17 @@ public sealed class CheckThenInsertRaceTests(AtlasApiFactory factory)
             conflict.StatusCode.Should().Be(HttpStatusCode.Conflict, await conflict.Content.ReadAsStringAsync());
             (await conflict.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString()
                 .Should().Be(conflictCode);
+        }
+    }
+
+    /// <summary>Chaque PATCH d'état répond 200 et son corps confirme le drapeau qu'il a posé (même rang).</summary>
+    private static async Task ShouldAllAcknowledgeTheirFlagAsync(HttpResponseMessage[] responses, string[] flags)
+    {
+        responses.Select(response => response.StatusCode).Should().AllBeEquivalentTo(HttpStatusCode.OK);
+        for (int rank = 0; rank < responses.Length; rank++)
+        {
+            (await responses[rank].Content.ReadFromJsonAsync<JsonElement>()).GetProperty(flags[rank]).GetBoolean()
+                .Should().BeTrue(flags[rank]);
         }
     }
 
@@ -480,6 +536,16 @@ public sealed class CheckThenInsertRaceTests(AtlasApiFactory factory)
         return item.Id.Value;
     });
 
+    /// <summary>États enregistrés du compte sur l'item (au plus un : index unique compte × item).</summary>
+    private Task<FeedItemUserState[]> StatesAsync(TestUser user, Guid item)
+    {
+        var userId = new UserId(user.Id);
+        var itemId = new FeedItemId(item);
+        return QueryAsync(db => db.FeedItemUserStates
+            .Where(state => state.UserId == userId && state.FeedItemId == itemId)
+            .ToArrayAsync());
+    }
+
     private sealed record TestUser(HttpClient Client, Guid Id);
 
     /// <summary>Hôte de test et son point de rendez-vous ; libère l'hôte en fin de test.</summary>
@@ -491,13 +557,28 @@ public sealed class CheckThenInsertRaceTests(AtlasApiFactory factory)
         /// Envoie les requêtes en parallèle, chacune retenue juste avant son écriture jusqu'à ce que toutes y soient,
         /// et vérifie que la course a bien eu lieu.
         /// </summary>
-        public async Task<HttpResponseMessage[]> RaceAsync(params Func<Task<HttpResponseMessage>>[] requests)
+        public Task<HttpResponseMessage[]> RaceAsync(params Func<Task<HttpResponseMessage>>[] requests) =>
+            RaceInStagesAsync([requests.Length], requests);
+
+        /// <summary>
+        /// Comme <see cref="RaceAsync"/>, puis retient de même les <paramref name="retries"/> enregistrements suivants
+        /// — les nouveaux essais des requêtes perdantes — jusqu'à ce que tous y soient : chacune a relu l'état laissé
+        /// par la gagnante et préparé son écriture avant que la première ne l'enregistre.
+        /// </summary>
+        public Task<HttpResponseMessage[]> RaceWithRetriesAsync(
+            int retries,
+            params Func<Task<HttpResponseMessage>>[] requests) =>
+            RaceInStagesAsync([requests.Length, retries], requests);
+
+        private async Task<HttpResponseMessage[]> RaceInStagesAsync(
+            int[] stages,
+            Func<Task<HttpResponseMessage>>[] requests)
         {
-            rendezvous.Arm(requests.Length);
+            rendezvous.Arm(stages);
             HttpResponseMessage[] responses = await Task.WhenAll(requests.Select(send => Task.Run(send)));
             rendezvous.AllArrived.Should().BeTrue(
-                "chaque requête doit avoir passé son contrôle préalable avant la première écriture, sinon la course "
-                + "n'est pas reproduite");
+                "chaque requête doit avoir passé son contrôle préalable avant la première écriture (et chaque nouvel "
+                + "essai, relu l'état avant le premier d'entre eux), sinon la course n'est pas reproduite");
             return responses;
         }
 

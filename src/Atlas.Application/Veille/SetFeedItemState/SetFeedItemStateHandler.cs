@@ -30,7 +30,9 @@ internal sealed class SetFeedItemStateHandler(
 
         // Course : un premier changement d'état simultané du même item (autre onglet, double clic) a créé l'état que
         // celui-ci croyait absent ; l'index unique (compte × item) garde le premier validé. On rejoue une fois sur
-        // l'état relu : nos drapeaux s'y appliquent, ceux de l'autre requête sont conservés (docs/17 §16).
+        // l'état relu : seuls nos drapeaux y sont écrits (Update n'écrit que les drapeaux modifiés d'un état relu), si
+        // bien que ceux des autres requêtes — la gagnante comme les perdantes rejouées au même instant — sont
+        // conservés (docs/17 §16).
         if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.FeedItemUserStateUserItem], cancellationToken)
             is not null)
         {
