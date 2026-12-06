@@ -27,7 +27,9 @@ docs {
   `inpi.not_connected`, qui n'est pas un 404). L'endpoint enchaîne `GetCompanyBySirenQuery` puis
   `GetCompanyAttachmentsQuery` (best-effort) : fiche introuvable → pas de PDF, 404 `companies.not_found`.
 
-  `siren404` (Local.bru, défaut `123456782`) : SIREN valide au sens de Luhn mais inexistant au RNE.
+  `siren404` (Local.bru, défaut `000000000`) : SIREN valide au sens de Luhn et jamais attribué,
+  pour lequel le RNE répond 404 (vérifié le 06/12/2026). Un SIREN Luhn-valide pris au hasard peut
+  appartenir à une personne réelle : le RNE répond alors 200 avec ses données.
   Non vérifié contre l'INPI réel : si le RNE répond autrement qu'en 404 pour ce SIREN (502, 200
   vide…), ajuster la valeur.
 }

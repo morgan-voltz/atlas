@@ -243,7 +243,7 @@ n'a aucun document confidentiel).
 | `challengeToken` / `totpCode` | Parcours 2FA (runtime, calculés) |
 | `flowRefreshCookie` | Refresh token de `09-Flows`, capturé dans le cookie jar par `06 Logout` et rejoué par `07` (runtime) |
 | `siren` / `companyName` | SIREN et nom de test (défaut RENAULT, 552032534) |
-| `siren404` | SIREN valide (Luhn) mais inexistant (défaut `123456782`) pour `20/04` |
+| `siren404` | SIREN valide (Luhn) et jamais attribué (défaut `000000000`, le RNE répond 404) pour `20/04`. Ne pas prendre un SIREN Luhn-valide « au hasard » : il peut appartenir à une personne réelle (entrepreneur individuel, parfois non diffusible) |
 | `confidentialSiren` | SIREN d'une société ayant déclaré ses comptes confidentiels, pour le cas 403 de `16` (vide par défaut → cas non testé) |
 | `depositNumber` / `publicationNumber` | Marque (4074462) et brevet (EP2937234A1) de test, lus tels quels depuis l'environnement (jamais recapturés : aucun état ne passe d'un dossier à l'autre) |
 | `patentDetailNumber` / `trademarkDetailNumber` | Numéros propres aux détails PI : premier résultat de `17/04 Search` (pour `17/05`) et de `90/09 Trademark Search` (pour `90/10`, `CI.bru`), sinon la valeur de test ci-dessus |
