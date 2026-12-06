@@ -30,7 +30,7 @@ docs {
   L'INPI renvoie le champ `confidentiality` (chaîne) sur chaque pièce ; seule la valeur
   « Public » est documentée comme publique. Toute autre valeur (comptes confidentiels des
   PME / micro-entreprises, valeur absente…) rend la pièce confidentielle : Atlas refuse le
-  proxy sans appeler l'INPI (fail-safe).
+  proxy sans demander la pièce à l'INPI (fail-safe ; seule la liste est relue).
 
   Attendu : 403 ProblemDetails avec `title=companies.attachment_confidential`.
 

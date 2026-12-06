@@ -45,6 +45,7 @@ Mapping `code métier → status HTTP` centralisé dans [`ErrorHttpMapping.cs`](
 - **Headers de sécurité** : `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `Permissions-Policy` restrictive.
 - **HSTS** hors Development.
 - **Rate limiting global** : 100 req / 60 s par `sub` (ou par IP si anonyme).
+- **Rate limiting `expensive`** (audit M3, en plus du global) : 20 req / 60 s par compte, partagées entre `POST /downloads/bulk`, `GET /companies/{siren}/report.pdf` et `GET /companies/{siren}/attachments/{id}/download` (endpoints qui consomment le quota INPI de l'utilisateur).
 
 ---
 
@@ -125,16 +126,17 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 | `GET` | `/companies?name=&page=&pageSize=` | 🔐 | Recherche par dénomination. Pagination. |
 | `GET` | `/companies/{siren}` | 🔐 | Fiche complète (identité, NAF, adresse, dirigeants…). Publie `SearchPerformedNotification`. |
 | `GET` | `/companies/{siren}/attachments` | 🔐 | F-013 — liste des actes et bilans (`{ id, type, name, depositedAt?, sizeBytes?, isConfidential }`), `type` ∈ `Acte` / `Bilan`. Pièces supprimées à la source exclues ; `isConfidential` = confidentialité INPI différente de `Public` (fail-safe : valeur absente ou inconnue comprise). |
-| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf`). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 2 appels INPI (liste + téléchargement). |
-| `GET` | `/companies/{siren}/report.pdf` | 🔐 | F-022 — rapport PDF (identité, NAF, adresse, dirigeants, documents). |
+| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, toujours `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf` ; un corps INPI sans signature `%PDF-` n'est jamais relayé). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 2 appels INPI (liste + téléchargement), d'où la politique de rate limiting **`expensive`** (20 req/min/compte, M3 ; `429` au-delà). |
+| `GET` | `/companies/{siren}/report.pdf` | 🔐 | F-022 — rapport PDF (identité, NAF, adresse, dirigeants, documents). Rate limiting `expensive`. |
 
 | Code | HTTP | Sens |
 |---|---|---|
 | `companies.invalid_siren` | 400 | SIREN mal formé (9 chiffres + Luhn) |
 | `companies.not_found` | 404 | SIREN inconnu du RNE |
 | `companies.attachment_not_found` | 404 | Id absent de la liste des pièces de ce SIREN (inconnu, supprimé à la source ou d'une autre entreprise), ou inconnu de l'INPI au téléchargement |
-| `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, refus sans appel INPI) ou refusée par l'INPI (403, compte non habilité) |
-| `inpi.unavailable` | 502 | RNE injoignable, en erreur, ou réponse de liste hors du contrat documenté |
+| `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, fail-safe) : refus décidé par Atlas, sans appel de téléchargement INPI (seule la liste est relue) |
+| `inpi.api_access_not_allowed` | 403 | L'INPI refuse la liste ou le téléchargement d'une pièce listée `Public` (403 : « l'utilisateur authentifié n'a pas les habilitations nécessaires ») — compte INPI non habilité |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF |
 
 ---
 
@@ -354,7 +356,7 @@ Cf. [`DownloadsEndpoints.cs`](../src/Atlas.Api/Endpoints/DownloadsEndpoints.cs).
 
 **TTL d'archive** : 24 h à compter de la création du job. Après expiration, `GET /archive` renvoie `410 Gone`.
 
-**Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Une pièce ou un SIREN qui échoue n'arrête pas les autres (best-effort, échecs journalisés).
+**Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Une pièce ou un SIREN qui échoue — erreur INPI, délai dépassé, exception inattendue — n'arrête pas les autres (best-effort, échecs journalisés côté serveur). Si les échecs ne laissent **aucune** pièce à archiver, le job passe `Failed` (`errorMessage` : nombre d'échecs + première erreur INPI) au lieu de livrer une archive vide.
 
 | Code | HTTP | Sens |
 |---|---|---|

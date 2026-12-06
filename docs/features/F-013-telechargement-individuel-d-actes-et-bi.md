@@ -14,7 +14,7 @@
 
 ## Correctif du 6 décembre 2026 — routes et mapping selon la doc INPI
 
-**Constat en réel** (RENAULT, SIREN 552032534) : `GET /api/companies/{siren}/attachments/{id}/download` répondait **404** pour un acte et pour un bilan pourtant renvoyés à l'instant par la liste — cette route n'existe pas. La liste comptait 212 pièces (192 actes, 20 bilans), dont **195 nommées « Document »** et **aucune confidentielle** : le mapping lisait des champs inexistants (`nom`, `confidentialite` booléen) et `typeRdd` comme une chaîne.
+**Constat en réel** (RENAULT, SIREN 552032534) : `GET /api/companies/{siren}/attachments/{id}/download` répondait **404** pour un acte et pour un bilan pourtant renvoyés à l'instant par la liste — cette route n'existe pas. La liste comptait 212 pièces (192 actes, 20 bilans), dont **195 nommées « Document »** et **aucune confidentielle** : le mapping lisait des champs non documentés (`nom`, `confidentialite` booléen) et `typeRdd` comme une chaîne.
 
 **Sources** (documentation technique officielle INPI, mai 2024) :
 
@@ -39,27 +39,43 @@ Alternatives écartées :
 - **type dans la route ou en query** : le client pourrait transmettre un type faux (→ 404 INPI trompeur) ; la confidentialité ne reposerait plus que sur le 403 INPI ; et comme les routes INPI de téléchargement ne portent pas le SIREN, le `{siren}` de notre route deviendrait décoratif — l'API servirait de proxy vers n'importe quel document INPI par son id.
 - **métadonnées unitaires** (`GET /actes/{id}`, `GET /bilans/{id}`) : même coût en appels, mais exige le type côté client et une vérification supplémentaire du SIREN.
 
-Coût : **un appel INPI de liste en plus par téléchargement unitaire** (quota INPI : 10 000 appels ou 10 000 Mo par jour et par compte). Le bulk F-014 réutilise la liste qu'il vient de lire et n'a pas ce surcoût.
+Coût : **un appel INPI de liste en plus par téléchargement unitaire** (quota INPI : 10 000 appels ou 10 000 Mo par jour et par compte). Le bulk F-014 réutilise la liste qu'il vient de lire et n'a pas ce surcoût. La route porte donc la politique de rate limiting **`expensive`** (20 req/min/compte, audit M3, cf. docs/17), comme `report.pdf` et `POST /downloads/bulk`.
 
 ### Mapping de la liste (`RneAttachmentMapper`)
 
-- **Collections** : `actes` → `Acte`, `bilans` → `Bilan`. `bilansSaisis` est **ignoré** : ce sont les données financières saisies (JSON), pas un PDF — le PDF du même dépôt figure dans `bilans`. Les formes non documentées (tableau direct, `comptesAnnuels`) ne sont plus acceptées : un corps hors contrat donne `inpi.unavailable` (502) plutôt qu'une liste vide trompeuse (un tableau vide reste « aucune pièce »).
-- **Confidentialité fail-safe** : `confidentiality` est une chaîne ; seule la valeur documentée `Public` (casse et espaces ignorés) rend une pièce publique. Toute autre valeur — absente, vide, `null`, booléen, `Confidentiel`… — la rend **confidentielle** : listée avec `isConfidential: true`, **refusée en 403** au téléchargement unitaire (`companies.attachment_confidential`, sans aucun appel INPI), **exclue** du téléchargement en masse (F-014). Un 403 de l'INPI au téléchargement produit la même erreur.
+- **Collections** : `actes` → `Acte`, `bilans` → `Bilan`. `bilansSaisis` est **ignoré** : ce sont les données financières saisies (JSON), pas un PDF — le PDF du même dépôt figure dans `bilans`. **Contrat vérifié** : l'objet doit porter au moins une des collections documentées (`actes`, `bilans`, `bilansSaisis`) sous forme de tableau, et `actes` / `bilans` doivent être des tableaux lorsqu'ils sont présents. Sinon — tableau direct, `{}`, message d'erreur servi en 200, ancienne clé non documentée `comptesAnnuels` seule, `"actes": null`… — le corps est hors contrat et donne `inpi.unavailable` (502) plutôt qu'une liste vide (ou amputée) trompeuse. Un tableau vide reste « aucune pièce ».
+- **Confidentialité fail-safe** : `confidentiality` est une chaîne ; seule la valeur documentée `Public` (casse et espaces ignorés) rend une pièce publique. Toute autre valeur — absente, vide, `null`, booléen, `Confidentiel`… — la rend **confidentielle** : listée avec `isConfidential: true`, **refusée en 403** au téléchargement unitaire (`companies.attachment_confidential`, décidé par Atlas sans appel de téléchargement INPI — seule la liste est relue), **exclue** du téléchargement en masse (F-014).
+- **403 de l'INPI** (liste, ou téléchargement d'une pièce listée `Public`) : selon la doc (Actes §F, comptes annuels §I), « l'utilisateur authentifié n'a pas les habilitations nécessaires » → `inpi.api_access_not_allowed` (403, réparable par l'utilisateur sur data.inpi.fr), et non `companies.attachment_confidential` (réservé au refus fail-safe ci-dessus) ni `inpi.unavailable` (« réessayez plus tard » serait trompeur).
 - **Pièces supprimées** : `deleted` ≠ `false` → pièce écartée de la liste (l'INPI impose au rediffuseur de supprimer ces documents), donc non téléchargeable.
 - **Libellé** (`name`) :
-  - acte : `libelle` (ex. « Copie des statuts mis à jour ») › types d'acte de `typeRdd` — tableau `{ typeActe, decision? }`, ex. « Décision(s) de l'actionnaire unique — Modification(s) statutaire(s) ; Statuts mis à jour » › `nomDocument` (nom du fichier au dépôt) › « Acte » ;
-  - bilan : type de comptes selon `typeBilan` (`C` complets, `S` simplifiés, `K` consolidés, `B` banques, `AC` agricoles complets, sinon « Comptes annuels ») + date de clôture, ex. « Comptes annuels complets — exercice clos le 31/12/2025 ».
+  - acte : `libelle` (ex. « Copie des statuts mis à jour ») › `nom` › types d'acte de `typeRdd` — tableau `{ typeActe, decision? }`, ex. « Décision(s) de l'actionnaire unique — Modification(s) statutaire(s) ; Statuts mis à jour » › `nomDocument` (nom du fichier au dépôt) › « Acte ». `nom` n'est pas documenté mais l'ancien mapper le lisait en premier : les 17 libellés réels de RENAULT venaient de `nom` ou de `libelle`, on ne sait pas encore lequel — repli conservé jusqu'à la revalidation réelle ;
+  - bilan : type de comptes selon `typeBilan` (`C` complets, `S` simplifiés, `K` consolidés, `B` banques, `AC` agricoles complets, `AS` agricoles simplifiés — codes de la doc comptes annuels v4 §E ; les comptes d'assurances n'y ont pas de code —, sinon « Comptes annuels ») + date de clôture, ex. « Comptes annuels complets — exercice clos le 31/12/2025 ».
 - **Date** (`depositedAt`) : `dateDepot` uniquement (la date de clôture d'un bilan figure dans son libellé).
 
 ### Fichier servi
 
-`application/pdf` (un `application/octet-stream` de l'INPI est normalisé) ; nom déterministe `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (id réduit à `[A-Za-z0-9_-]`), indépendant des en-têtes INPI (non documentés) et unique par entreprise.
+Toujours `application/pdf`, quel que soit l'en-tête INPI (absent, `application/octet-stream`, `binary/octet-stream`…), les deux routes documentées servant un PDF (« Binary File »). Le corps, déjà en mémoire, est **vérifié** : sans signature `%PDF-` dans son premier Kio (tolérance des lecteurs PDF), il n'est jamais relayé sous un nom `.pdf` — page d'erreur HTML d'un WAF, JSON d'erreur ou corps vide reçus en 200 donnent `inpi.unavailable` (502 ; pièce ignorée et journalisée par le bulk F-014). Nom déterministe `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (id réduit à `[A-Za-z0-9_-]`), indépendant des en-têtes INPI (non documentés) et unique par entreprise.
+
+### Résilience
+
+Les appels INPI passent par le pipeline de résilience standard (audit Lot 2, Polly : délai par tentative `Inpi:TimeoutSeconds`, 4 tentatives au plus dans 4 × ce délai, circuit breaker). Un **rejet du pipeline** — délai dépassé (`TimeoutRejectedException`), circuit ouvert (`BrokenCircuitException`), limiteur saturé — est converti en `inpi.unavailable` (502) par `RneCompanyProvider` et `InpiAuthenticationProvider`, au lieu de remonter en exception (HTTP 500 au téléchargement unitaire, job F-014 entier en échec). Limite connue : le délai du pipeline couvre l'attente des en-têtes, pas la lecture du corps, qui se fait après lui (`ResponseContentRead`, `HttpClient.Timeout` infini) — cf. « Reste à traiter ».
 
 ### Tests
 
-- `RneAttachmentMapperTests` : fixtures reprises des exemples de la doc INPI (actes §C/§E, comptes annuels §C/§H) + cas fail-safe (confidentialité, `deleted`, structures hors contrat).
-- `RneAttachmentsIntegrationTests` (WireMock) : route acte, route bilan, 404, 403 INPI, pièce confidentielle (aucun appel), type inconnu, 500, `octet-stream`, ré-authentification sur 401.
-- `DownloadCompanyAttachmentHandlerTests`, `BulkDownloadHandlersTests` : résolution côté serveur, 403/404, exclusion des confidentielles du ZIP.
-- `CompanyAttachmentsEndpointTests` (API HTTP réelle + WireMock) : liste, téléchargement acte/bilan, 403, 404, aucune requête vers l'ancienne route.
+- `RneAttachmentMapperTests` : fixtures reprises des exemples de la doc INPI (actes §C/§E, comptes annuels §C/§H) + cas fail-safe (confidentialité, `deleted`, structures hors contrat dont `{}` et `comptesAnnuels` seul, libellés `nom` et `AS`).
+- `RneAttachmentsIntegrationTests` (WireMock) : route acte, route bilan, 404, 403 INPI (liste et téléchargement), pièce confidentielle (aucun appel), type inconnu, 500, corps non PDF (HTML, JSON, vide, base64), en-têtes de type génériques, préfixe avant `%PDF-`, ré-authentification sur 401, rejets Polly (délai, circuit ouvert ou isolé, limiteur).
+- `InpiResilienceIntegrationTests` (pipeline réel câblé en DI, `Inpi:TimeoutSeconds = 1`) : téléchargement et `sso/login` plus lents que le budget → `inpi.unavailable`.
+- `DownloadCompanyAttachmentHandlerTests`, `BulkDownloadHandlersTests` : résolution côté serveur dans la liste du SIREN demandé, 403/404, exclusion des confidentielles du ZIP, best-effort F-014 (exceptions par pièce ou par SIREN, annulation du job non avalée, journaux).
+- `CompanyAttachmentsEndpointTests` (API HTTP réelle + WireMock) : liste, téléchargement acte/bilan, 403, 404, aucune requête vers l'ancienne route, INPI trop lent → 502 (et non 500), politique `expensive` sur la route.
 
-**Revalidation réelle à faire** : un acte et un bilan de RENAULT (ex. ids `6a8c2d0c78bc80869c012039` et `6a33a929f9e4b401ad07b51a`), puis un SIREN ayant des comptes confidentiels pour observer les valeurs réelles de `confidentiality`.
+**Revalidation réelle à faire** :
+
+- un acte et un bilan de RENAULT (ex. ids `6a8c2d0c78bc80869c012039` et `6a33a929f9e4b401ad07b51a`) : vérifier qu'ils arrivent en PDF binaire (signature `%PDF-`) ;
+- que la liste de RENAULT compte toujours ses **20 bilans** : l'ancien mapper lisait aussi la clé non documentée `comptesAnnuels`, désormais ignorée à côté de `actes` (rien ne prouve laquelle portait les bilans réels) ;
+- que les 17 libellés déjà corrects le restent et que les ~195 « Document » prennent un libellé (`libelle` / `nom` / `typeRdd` / `typeBilan`) ;
+- puis un SIREN ayant des comptes confidentiels pour observer les valeurs réelles de `confidentiality`.
+
+**Reste à traiter** :
+
+- lecture du corps hors du délai du pipeline, commune à tous les appels RNE (vérifié le 06/12/2026 avec un budget de 4 s : un corps qui cale après les en-têtes n'a été interrompu que par l'annulation de l'appelant, à 10 s ; sans annulation, l'appel — donc le job F-014 — attendrait indéfiniment) — passer à `ResponseHeadersRead` avec un vrai streaming, ou poser un délai global de secours adapté aux gros PDF ;
+- cache court de la liste par (compte INPI, SIREN) pour économiser l'appel de liste du téléchargement unitaire.
