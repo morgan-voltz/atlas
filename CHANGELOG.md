@@ -935,6 +935,31 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   en 404 / 409 / 403 / 502 par `ErrorHttpMapping` au lieu de retomber en 400
   par défaut.
 
+### Corrigé
+
+- **F-013 / F-014 — téléchargement des actes et bilans (6 décembre 2026)** : la route INPI
+  `companies/{siren}/attachments/{id}/download` n'existe pas (404 en réel) ; les pièces se
+  téléchargent par `actes/{id}/download` et `bilans/{id}/download` (doc INPI mai 2024). Le port
+  `ICompanyDataProvider.DownloadAttachmentAsync` reçoit la pièce (donc sa famille) ; l'endpoint
+  garde son contrat et résout la pièce côté serveur dans la liste du SIREN. Mapping de la liste
+  aligné sur la doc (`libelle` / `typeRdd` en tableau / `typeBilan` dont `AS` pour les libellés,
+  `nom` non documenté gardé en repli, `confidentiality` en chaîne, `deleted`) avec confidentialité
+  **fail-safe** (tout ce qui n'est pas `Public` est refusé en 403 et exclu du bulk) ; une liste hors
+  contrat (`{}`, collection documentée absente ou mal formée) donne 502 `inpi.unavailable` au lieu
+  d'une liste vide. Un 403 de l'INPI (liste ou pièce) donne 403 `inpi.api_access_not_allowed`
+  (compte non habilité) ; un corps reçu sans signature `%PDF-` n'est jamais servi (502). Le
+  téléchargement unitaire passe sous la politique de rate limiting `expensive` (M3).
+- **F-013 / F-014 — délais et circuit ouvert INPI (6 décembre 2026)** : un rejet du pipeline de
+  résilience (délai dépassé, circuit ouvert, limiteur) n'est plus une exception (HTTP 500 au
+  téléchargement unitaire, job F-014 entier en échec) mais `inpi.unavailable` (502), dans
+  `RneCompanyProvider` comme dans `InpiAuthenticationProvider`. Le bulk F-014 est réellement
+  best-effort : une pièce ou un SIREN en échec, exception comprise, est ignoré et journalisé
+  (`Warning`, plus un bilan par SIREN) ; si les échecs ne laissent rien à archiver, le job passe
+  `Failed` avec la première erreur INPI au lieu de livrer une archive vide.
+- **F-003 — cache de jeton RNE partagé (6 décembre 2026)** : le jeton obtenu par le test de
+  connexion (`POST /inpi/connection`) alimente le cache (`InpiTokenCache`) que lit le client RNE ;
+  lier un compte puis faire sa première requête RNE ne coûte plus qu'un `sso/login` au lieu de deux.
+
 ### Sécurité
 
 - Mots de passe hachés avec **Argon2id**.

@@ -501,7 +501,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Type | Entité |
 | Langue | EN (avec alias `Acte` autorisé dans les contextes franco-français) |
 | Définition | Acte juridique d'une entreprise : statuts, modifications, procès-verbaux, cessions. |
-| Source | INPI RNE — endpoint `/companies/{siren}/attachments/actes` |
+| Source | INPI RNE — collection `actes` de `GET /companies/{siren}/attachments` ; PDF via `GET /actes/{id}/download` (F-013 : `AttachmentType.Acte`) |
 | Format de stockage | PDF |
 
 ### 7.3 FinancialStatement (Bilan)
@@ -513,7 +513,8 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Langue | EN |
 | Définition | Comptes annuels déposés par une entreprise : bilan, compte de résultat, annexes. |
 | Propriétés | `FiscalYear`, `ClosureDate`, `FilingDate`, `IsConfidential`, `DocumentUrl` |
-| Source | INPI RNE — endpoint `/companies/{siren}/attachments/bilans` |
+| Source | INPI RNE — collection `bilans` de `GET /companies/{siren}/attachments` ; PDF via `GET /bilans/{id}/download` (F-013 : `AttachmentType.Bilan`). Les `bilansSaisis` (données saisies, JSON) ne sont pas des PDF. |
+| Confidentialité | `IsConfidential` = champ INPI `confidentiality` différent de `Public` (fail-safe : absent ou inconnu ⇒ confidentiel) |
 
 ### 7.4 PatentFascicle
 

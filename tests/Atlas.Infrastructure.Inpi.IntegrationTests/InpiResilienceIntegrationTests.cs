@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Text;
 using Atlas.Domain.Companies;
+using Atlas.Domain.Companies.Attachments;
 using Atlas.Domain.Inpi;
 using Atlas.Infrastructure.Inpi;
 using Atlas.Shared.Result;
@@ -13,13 +16,16 @@ namespace Atlas.Infrastructure.Inpi.IntegrationTests;
 
 /// <summary>
 /// Valide la résilience HTTP câblée via la DI (audit Lot 2) : un appel RNE qui reçoit une erreur
-/// transitoire (503) est rejoué automatiquement par le pipeline standard, puis aboutit au rétablissement.
+/// transitoire (503) est rejoué automatiquement par le pipeline standard, puis aboutit au rétablissement ;
+/// un appel qui dépasse le budget de délai du pipeline devient <c>inpi.unavailable</c> (jamais une exception).
 /// Contrairement aux autres tests, on passe par <see cref="DependencyInjection.AddInpiInfrastructure"/>
 /// pour exercer le handler de résilience réel (les providers construits « à la main » ne l'ont pas).
 /// </summary>
 public sealed class InpiResilienceIntegrationTests : IDisposable
 {
     private const string Siren = "552032534";
+
+    private static readonly InpiAccessCredentials Credentials = new("u", "p");
 
     private const string CompanyJson = """
     {
@@ -29,6 +35,14 @@ public sealed class InpiResilienceIntegrationTests : IDisposable
       } } }
     }
     """;
+
+    /// <summary>
+    /// <c>Inpi:TimeoutSeconds = 1</c> : tentative 1 s, budget total 4 s. La réponse simulée arrive au-delà : le
+    /// pipeline lève <c>TimeoutRejectedException</c>, que l'adapter doit convertir.
+    /// </summary>
+    private const int ShortTimeoutSeconds = 1;
+
+    private static readonly TimeSpan SlowerThanTheTotalBudget = TimeSpan.FromSeconds(8);
 
     private readonly WireMockServer _server = WireMockServer.Start();
 
@@ -54,33 +68,73 @@ public sealed class InpiResilienceIntegrationTests : IDisposable
             .WhenStateIs("recovered")
             .RespondWith(JsonResponse(200, CompanyJson));
 
-        ICompanyDataProvider provider = BuildProvider();
+        ICompanyDataProvider provider = BuildServices(timeoutSeconds: 5).GetRequiredService<ICompanyDataProvider>();
 
-        Result<UniteLegale> result = await provider.GetBySirenAsync(
-            ParseSiren(Siren), new InpiAccessCredentials("u", "p"), CancellationToken.None);
+        Result<UniteLegale> result = await provider.GetBySirenAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue("le 503 transitoire doit être réessayé puis aboutir au 200");
         result.Value!.Denomination.Should().Be("RENAULT");
         FicheCallCount().Should().Be(2, "un retry exactement : 503 puis 200");
     }
 
-    private ICompanyDataProvider BuildProvider()
+    [Fact]
+    public async Task A_download_slower_than_the_resilience_budget_returns_unavailable_instead_of_throwing()
+    {
+        // F-013/F-014 : sans conversion, la TimeoutRejectedException remontait jusqu'à l'API (HTTP 500) ou
+        // faisait échouer tout le job de téléchargement en masse.
+        StubLogin();
+        _server
+            .Given(Request.Create().WithPath("/actes/acte-lent/download").UsingGet())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/pdf")
+                .WithBody(Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF"))
+                .WithDelay(SlowerThanTheTotalBudget));
+        ICompanyDataProvider provider =
+            BuildServices(ShortTimeoutSeconds).GetRequiredService<ICompanyDataProvider>();
+        var acte = new CompanyAttachment("acte-lent", AttachmentType.Acte, "Statuts", null, null, IsConfidential: false);
+
+        var elapsed = Stopwatch.StartNew();
+        Result<AttachmentContent> result =
+            await provider.DownloadAttachmentAsync(ParseSiren(Siren), acte, Credentials, CancellationToken.None);
+        elapsed.Stop();
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        elapsed.Elapsed.Should().BeLessThan(SlowerThanTheTotalBudget, "c'est le budget du pipeline qui coupe l'appel");
+    }
+
+    [Fact]
+    public async Task An_authentication_slower_than_the_resilience_budget_returns_unavailable_instead_of_throwing()
+    {
+        _server
+            .Given(Request.Create().WithPath("/sso/login").UsingPost())
+            .RespondWith(JsonResponse(200, """{"token":"test-rne-token"}""").WithDelay(SlowerThanTheTotalBudget));
+        IInpiAuthenticationProvider authentication =
+            BuildServices(ShortTimeoutSeconds).GetRequiredService<IInpiAuthenticationProvider>();
+
+        Result<InpiSession> result =
+            await authentication.AuthenticateAsync(Credentials.Username, Credentials.Password, CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("inpi.unavailable");
+    }
+
+    private ServiceProvider BuildServices(int timeoutSeconds)
     {
         IConfiguration configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Inpi:RneBaseUrl"] = _server.Url! + "/",
                 ["Inpi:PiBaseUrl"] = _server.Url! + "/",
-                // Timeout court : attempt 5 s, total 20 s, sampling 10 s — garde le test rapide.
-                ["Inpi:TimeoutSeconds"] = "5",
+                // Budget : tentative N s, total 4N s, échantillonnage du circuit 2N s — garde les tests rapides.
+                ["Inpi:TimeoutSeconds"] = timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
             })
             .Build();
 
-        ServiceProvider services = new ServiceCollection()
+        return new ServiceCollection()
             .AddInpiInfrastructure(configuration)
             .BuildServiceProvider();
-
-        return services.GetRequiredService<ICompanyDataProvider>();
     }
 
     private static Siren ParseSiren(string value) => Atlas.Domain.Companies.Siren.Create(value).Value!;

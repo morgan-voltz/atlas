@@ -12,5 +12,7 @@ public static class AttachmentErrors
         : DomainError("companies.attachment_not_found", "Le document demandé est introuvable.");
 
     private sealed record ConfidentialError()
-        : DomainError("companies.attachment_confidential", "Ce bilan est déclaré confidentiel — téléchargement refusé.");
+        : DomainError(
+            "companies.attachment_confidential",
+            "Ce document n'est pas déclaré public à l'INPI (confidentiel) — téléchargement refusé.");
 }
