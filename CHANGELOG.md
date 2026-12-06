@@ -1134,11 +1134,13 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     absolue, puis recevait le toast avec `Authorization: Bearer <jeton d'accès WNS du serveur>` — tout compte
     pouvait y mettre une adresse interne, les métadonnées cloud (`169.254.169.254`) ou son propre serveur. Un
     ChannelUri doit désormais être en `https`, sur le port par défaut, sans identifiants ni fragment, sur
-    `notify.windows.com` ou l'un de ses sous-domaines (règle documentée par Microsoft), jamais une IP littérale :
-    vérifié à l'enregistrement (`POST /devices` → `400 validation.failed`), à l'envoi (ligne antérieure non
+    `notify.windows.com` ou l'un de ses sous-domaines (règle documentée par Microsoft), jamais une IP littérale
+    ni un hôte non ASCII : vérifié à l'enregistrement (`POST /devices` → `400 validation.failed`, jamais 500 —
+    `Uri.IdnHost` lève sur certains hôtes Unicode, la règle ne le lit pas), à l'envoi (ligne antérieure non
     conforme supprimée sans requête ni demande de jeton) et par le client HTTP WNS, qui refuse toute autre
-    destination. Le token APNs doit être hexadécimal (il est inséré dans le chemin de l'envoi), et une plateforme
-    numérique non définie (« 42 ») est refusée (`devices.invalid_platform`).
+    destination. Le token APNs doit être hexadécimal (il est inséré dans le chemin de l'envoi), et `platform` doit
+    être un nom de plateforme : « 42 », « 3 » ou « FcmAndroid, ApnsIos » (qu'`Enum.TryParse` lisait `WindowsWns`)
+    sont refusés (`devices.invalid_platform`).
   - **Clients HTTP du push** : un client nommé par usage. Enregistrés sous le même nom, les dispatchers
     partageaient leur configuration : avec FCM et APNs configurés, l'envoi FCM était adressé à `api.push.apple.com`
     avec le jeton OAuth Google — aucun push Android n'aboutissait, et une réponse 404 était lue comme un token mort
@@ -1147,6 +1149,9 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     assertion signée, secret client) ni ne garde de cookies.
   - **Diffusion séquentielle** : les dispatchers, lancés en parallèle sur le même `DbContext`, levaient
     l'exception de concurrence d'EF Core dès deux plateformes configurées (seule la première était servie).
+    Un échec ou un délai dépassé (`HttpClient.Timeout`, qui lève une `TaskCanceledException` sans annulation de
+    l'appelant) sur un appareil ou une plateforme n'empêche plus les suivants et n'interrompt plus le job appelant
+    (rafraîchissement des favoris, règles de veille) ; seule l'annulation demandée l'interrompt.
   - **Journaux** : la journalisation HTTP par défaut d'`IHttpClientFactory` écrivait l'URI des envois, dont le
     token d'appareil APNs (`/3/device/{token}`) et l'URL WNS ; remplacée, pour les clients du push, par un journal
     de l'hôte, du statut et de la durée.

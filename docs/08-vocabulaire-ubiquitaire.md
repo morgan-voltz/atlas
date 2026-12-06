@@ -760,7 +760,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Définition | Appareil d'un utilisateur inscrit aux notifications push (F-020) : plateforme (`DevicePlatform`), **token push**, étiquette facultative. Le token appartient au compte connecté sur l'appareil (`docs/17` §12). |
 | `DevicePlatform` (enum) | `FcmAndroid`, `ApnsIos`, `WindowsWns`, `MacOsApns` |
 | Token push | Jeton délivré par le service push (FCM, APNs, WNS) à l'installation de l'app ; jamais renvoyé par l'API ni journalisé. Sa forme dépend de la plateforme (`DeviceRegistration.IsWellFormedToken`, `docs/17` §14) : **ChannelUri** WNS, token APNs hexadécimal, token FCM opaque |
-| ChannelUri | Terme Microsoft : URL propre à un appareil Windows, à laquelle le serveur poste la notification WNS avec son jeton d'accès. Toujours `https` sur `notify.windows.com` ou l'un de ses sous-domaines (`DeviceRegistration.WnsChannelDomain`) ; secret porteur |
+| ChannelUri | Terme Microsoft : URL propre à un appareil Windows, à laquelle le serveur poste la notification WNS avec son jeton d'accès. Toujours `https` sur `notify.windows.com` ou l'un de ses sous-domaines (`DeviceRegistration.WnsChannelDomain`), hôte en ASCII ; secret porteur |
 
 ---
 
