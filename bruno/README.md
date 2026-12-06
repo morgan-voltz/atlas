@@ -342,7 +342,7 @@ cascade fait le reste) ou repartir d'une base vierge.
   avoir été pollée). Les `FavoriteEvent` n'apparaissent qu'après un `favorite-refresh`
   (`0 3 * * *`) ou un `bodacc-polling` (`0 4 * * *`) qui détecte un changement ; le compte jetable,
   sans favori, n'en a jamais.
-- `12-Devices/02 Register` n'envoie **pas** de push en dev (`LoggingNotificationDispatcher`).
+- `12-Devices/02 Register` n'envoie **pas** de push en dev (`LoggingNotificationDispatcher`) ; un token déjà enregistré par un autre compte lui est réattribué (200, auparavant 500).
 - `15-Downloads/05 Request bulk (accepted)` : le compte jetable n'étant jamais connecté à l'INPI, le
   job Hangfire passe en `Failed` (« Aucun compte INPI connecté. ») sans aucun appel INPI. Le chemin
   `Ready` → archive ZIP n'est pas couvert (plus de 200 appels RNE pour RENAULT).

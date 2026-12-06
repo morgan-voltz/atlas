@@ -464,6 +464,8 @@ public sealed class RevokedSessionTests(AtlasApiFactory factory)
 
             return await context.SaveChangesAsync(ct);
         }
+
+        public void DiscardPendingChanges() => context.DiscardPendingChanges();
     }
 
     /// <summary>Double de test : fait échouer l'écriture d'un favori comme le ferait la base.</summary>

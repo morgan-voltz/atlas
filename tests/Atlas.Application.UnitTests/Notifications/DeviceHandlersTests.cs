@@ -61,6 +61,8 @@ public class DeviceHandlersTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
+        await _devices.DidNotReceive().DeleteByTokenOfOtherUsersAsync(
+            Arg.Any<string>(), Arg.Any<UserId>(), Arg.Any<CancellationToken>());
         await _devices.Received(1).AddAsync(
             Arg.Is<DeviceRegistration>(d =>
                 d.UserId == new UserId(userId)
@@ -87,7 +89,67 @@ public class DeviceHandlersTests
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().Be(existing.Id.Value);
         await _devices.DidNotReceive().AddAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+        await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+        await _devices.DidNotReceive().DeleteByTokenOfOtherUsersAsync(
+            Arg.Any<string>(), Arg.Any<UserId>(), Arg.Any<CancellationToken>());
         existing.LastSeenAt.Should().Be(Now);
+    }
+
+    [Fact]
+    public async Task Register_transfers_a_token_still_registered_by_another_user_to_the_current_user()
+    {
+        // Un autre compte s'est connecté sur l'appareil : le token (unique globalement) lui appartient désormais.
+        // Avant correctif : insertion d'un doublon → violation de l'index unique sur le token → 500.
+        Guid previousOwnerId = Guid.NewGuid();
+        Guid currentUserId = Guid.NewGuid();
+        var previous = DeviceRegistration.Register(
+            new UserId(previousOwnerId), DevicePlatform.ApnsIos, "shared-token", "iPhone d'Alice", Now.AddDays(-30));
+        _devices.GetByTokenAsync("shared-token", Arg.Any<CancellationToken>()).Returns(previous);
+
+        var handler = new RegisterDeviceHandler(_devices, _clock, _unitOfWork);
+
+        Result<Guid> result = await handler.Handle(
+            new RegisterDeviceCommand(currentUserId, "FcmAndroid", " shared-token ", "Pixel de Bob"),
+            CancellationToken.None);
+
+        // L'ancien enregistrement est retiré (l'appareil ne reçoit plus les notifications de l'ancien compte), par une
+        // suppression ensembliste sur le token normalisé : pas par l'entité lue, qui a pu disparaître entre-temps…
+        result.IsSuccess.Should().BeTrue();
+        await _devices.Received(1).DeleteByTokenOfOtherUsersAsync(
+            "shared-token", new UserId(currentUserId), Arg.Any<CancellationToken>());
+        await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+
+        // … et un enregistrement neuf est créé pour le compte courant, sans rien reprendre de l'ancien.
+        result.Value.Should().NotBe(previous.Id.Value);
+        await _devices.Received(1).AddAsync(
+            Arg.Is<DeviceRegistration>(d =>
+                d.Id.Value == result.Value
+                && d.UserId == new UserId(currentUserId)
+                && d.Token == "shared-token"
+                && d.Platform == DevicePlatform.FcmAndroid
+                && d.Label == "Pixel de Bob"
+                && d.RegisteredAt == Now
+                && d.LastSeenAt == Now),
+            Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        previous.LastSeenAt.Should().Be(Now.AddDays(-30), "l'enregistrement de l'ancien compte n'est pas « touché »");
+    }
+
+    [Fact]
+    public async Task Register_after_a_transfer_does_not_reuse_the_label_of_the_previous_owner()
+    {
+        // Sans étiquette fournie, le nouvel enregistrement n'hérite pas de celle de l'ancien compte (fuite).
+        var previous = DeviceRegistration.Register(
+            new UserId(Guid.NewGuid()), DevicePlatform.FcmAndroid, "shared-token", "Pixel d'Alice", Now.AddDays(-3));
+        _devices.GetByTokenAsync("shared-token", Arg.Any<CancellationToken>()).Returns(previous);
+
+        Result<Guid> result = await new RegisterDeviceHandler(_devices, _clock, _unitOfWork).Handle(
+            new RegisterDeviceCommand(Guid.NewGuid(), "FcmAndroid", "shared-token", null),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _devices.Received(1).AddAsync(
+            Arg.Is<DeviceRegistration>(d => d.Label == null), Arg.Any<CancellationToken>());
     }
 
     [Fact]

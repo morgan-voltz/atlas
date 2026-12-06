@@ -1,5 +1,6 @@
 using System.Reflection;
 using Atlas.Application.Common.Behaviors;
+using Atlas.Application.Common.Services;
 using Atlas.Application.Users;
 using Atlas.Application.Users.TwoFactor;
 using Atlas.Application.Veille;
@@ -25,6 +26,7 @@ public static class DependencyInjection
         services.AddScoped<AuthTokenFactory>();
         services.AddScoped<TotpCodeVerifier>();
         services.AddScoped<VeillePackEnroller>();
+        services.AddScoped<PerUserSaver>();
 
         return services;
     }

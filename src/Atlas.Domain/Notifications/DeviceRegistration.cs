@@ -7,7 +7,9 @@ namespace Atlas.Domain.Notifications;
 /// Token de notification push enregistré pour un device d'un utilisateur (F-020).
 /// Un user peut avoir N devices (téléphone Android + iPhone + PC portable + macOS).
 /// Le token est fourni par la plateforme (FCM/APNs/WNS) et change parfois — il est mis
-/// à jour par un POST /devices (upsert sur le token).
+/// à jour par un POST /devices (upsert sur le token). Unique globalement, il appartient au compte
+/// connecté sur l'appareil : si un autre compte s'y connecte, son enregistrement remplace celui de
+/// l'ancien compte (cf. <c>RegisterDeviceHandler</c>).
 /// </summary>
 public sealed class DeviceRegistration : Entity<DeviceRegistrationId>
 {

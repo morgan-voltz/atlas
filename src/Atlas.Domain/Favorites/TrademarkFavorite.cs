@@ -12,6 +12,9 @@ public sealed class TrademarkFavorite : Entity<TrademarkFavoriteId>
 {
     public const int MaxNameSnapshotLength = 256;
 
+    /// <summary>Longueur maximale du numéro de dépôt (taille de la colonne <c>deposit_number</c>).</summary>
+    public const int MaxDepositNumberLength = 64;
+
     private TrademarkFavorite()
         : base(default)
     {

@@ -11,7 +11,13 @@ namespace Atlas.Application.Veille.Rules.EvaluateFeedRules;
 /// </summary>
 public sealed record EvaluateFeedRulesCommand : IRequest<Result<FeedRuleEvaluationSummary>>;
 
+/// <summary>
+/// Bilan d'un passage, journalisé par <c>FeedPollingJob</c>. Les compteurs mesurent le travail effectué, y compris pour
+/// un compte supprimé pendant son évaluation (ses alertes sont déjà publiées) ; <paramref name="UsersSkipped"/> compte
+/// ces comptes, dont les watermarks n'ont pas été enregistrés (<c>PerUserSaver</c>, <c>docs/17</c> §12).
+/// </summary>
 public sealed record FeedRuleEvaluationSummary(
     int RulesProcessed,
     int RulesTriggered,
-    int MatchesTotal);
+    int MatchesTotal,
+    int UsersSkipped);

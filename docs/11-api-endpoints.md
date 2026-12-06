@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code).
 
 ---
 
@@ -220,7 +220,7 @@ Cf. [`FavoritesEndpoints.cs`](../src/Atlas.Api/Endpoints/FavoritesEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/favorites/trademarks` | 🔐 | Marquer une marque en favori. Body `{ depositNumber, name? }`. |
+| `POST` | `/favorites/trademarks` | 🔐 | Marquer une marque en favori. Body `{ depositNumber, name? }`. `depositNumber` ≤ 64 caractères après trim (taille de la colonne), sinon `400` `validation.failed`. |
 | `DELETE` | `/favorites/trademarks/{depositNumber}` | 🔐 | Retirer un favori. |
 | `GET` | `/favorites/trademarks` | 🔐 | Mes marques favorites (tri AddedAt desc). |
 | `GET` | `/favorites/trademarks/export` | 🔐 | F-021 — export CSV (RFC 4180, UTF-8 + BOM). Fichier `favoris-marques.csv`. |
@@ -243,7 +243,7 @@ Cf. [`FavoritesEndpoints.cs`](../src/Atlas.Api/Endpoints/FavoritesEndpoints.cs).
 | `favorites.invalid_siren` | 400 | SIREN mal formé |
 | `favorites.trademark_already_favorite` | 409 | Marque déjà en favori |
 | `favorites.trademark_not_favorite` | 404 | Marque non favori |
-| `favorites.invalid_deposit_number` | 400 | Numéro de dépôt vide |
+| `favorites.invalid_deposit_number` | 400 | Numéro de dépôt vide (trop long : `validation.failed`, 400) |
 | `favorites.patent_already_favorite` | 409 | Brevet déjà en favori |
 | `favorites.patent_not_favorite` | 404 | Brevet non favori |
 | `favorites.invalid_publication_number` | 400 | Numéro de publication invalide |
@@ -256,7 +256,7 @@ Cf. [`DevicesEndpoints.cs`](../src/Atlas.Api/Endpoints/DevicesEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/devices` | 🔐 | Enregistre / met à jour un token push. Body `{ platform, token, label? }`. `platform ∈ { "FcmAndroid", "ApnsIos", "WindowsWns", "MacOsApns" }`. Upsert sur token. |
+| `POST` | `/devices` | 🔐 | Enregistre / met à jour un token push. Body `{ platform, token, label? }`. `platform ∈ { "FcmAndroid", "ApnsIos", "WindowsWns", "MacOsApns" }`. Upsert sur token : même compte → l'enregistrement existant est « touché » (même `id`). Token encore enregistré par un **autre** compte (autre compte connecté sur l'appareil) → **réattribué** au compte courant : l'ancien enregistrement est supprimé (l'appareil ne reçoit plus les notifications de l'ancien compte), un nouveau est créé (nouvel `id`, rien n'est repris de l'ancien), y compris si l'ancien enregistrement disparaît pendant la requête. Réponse `200 { id }` identique en contenu à un premier enregistrement : rien ne révèle que le token était connu, ni de quel compte (seule la latence diffère légèrement) ; auparavant : `500`. Modèle de confiance : posséder le token vaut preuve de présence sur l'appareil — un token divulgué permet de détacher l'appareil d'un compte et d'y faire afficher les notifications d'un autre. Cf. `docs/17` §12. |
 | `DELETE` | `/devices/{id}` | 🔐 | Désenregistre un device. Refuse les devices d'un autre user (404). |
 | `GET` | `/devices` | 🔐 | Liste de mes devices (sans le token). Tri `lastSeenAt` desc. |
 
@@ -277,7 +277,7 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/feed/items?page=&pageSize=` | 🔐 | Items RSS récents (toutes sources confondues, non personnalisé). |
-| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). |
+| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). |
 | `GET` | `/feed/subscriptions` | 🔐 | Mes abonnements de veille. |
 | `DELETE` | `/feed/subscriptions/{id}` | 🔐 | Désabonnement. |
 | `GET` | `/feed/timeline?…` | 🔐 | Timeline mixte personnalisée (RSS + RNE + BODACC). Voir paramètres ci-dessous. |

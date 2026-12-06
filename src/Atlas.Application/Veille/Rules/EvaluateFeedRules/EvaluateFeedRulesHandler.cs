@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Users;
@@ -15,12 +16,15 @@ internal sealed class EvaluateFeedRulesHandler(
     IFeedItemFavoriteMatchRepository favoriteMatches,
     IUserRepository usersRepository,
     IDateTimeProvider clock,
-    IUnitOfWork unitOfWork,
+    PerUserSaver userSaver,
     IPublisher publisher,
     ILogger<EvaluateFeedRulesHandler> logger)
     : IRequestHandler<EvaluateFeedRulesCommand, Result<FeedRuleEvaluationSummary>>
 {
     private const int MaxCandidateItemsPerUser = 1000;
+
+    /// <summary>Étape (du job <c>feed-polling</c>) nommée dans la journalisation d'un compte ignoré.</summary>
+    private const string Operation = "feed-rules";
 
     public async Task<Result<FeedRuleEvaluationSummary>> Handle(
         EvaluateFeedRulesCommand request, CancellationToken cancellationToken)
@@ -29,11 +33,12 @@ internal sealed class EvaluateFeedRulesHandler(
         int rulesProcessed = 0;
         int rulesTriggered = 0;
         int matchesTotal = 0;
+        int usersSkipped = 0;
 
         IReadOnlyList<FeedRule> activeRules = await rulesRepository.ListActiveAsync(cancellationToken);
         if (activeRules.Count == 0)
         {
-            return Result<FeedRuleEvaluationSummary>.Ok(new FeedRuleEvaluationSummary(0, 0, 0));
+            return Result<FeedRuleEvaluationSummary>.Ok(new FeedRuleEvaluationSummary(0, 0, 0, 0));
         }
 
         // Pré-charge tous les noms de sources qui pourraient apparaître dans les payloads de matches.
@@ -63,7 +68,10 @@ internal sealed class EvaluateFeedRulesHandler(
                     rule.RegisterEvaluation(now);
                     rulesProcessed++;
                 }
-                await unitOfWork.SaveChangesAsync(cancellationToken);
+                if (!await userSaver.TrySaveAsync(userId, Operation, cancellationToken))
+                {
+                    usersSkipped++;
+                }
                 continue;
             }
 
@@ -156,10 +164,15 @@ internal sealed class EvaluateFeedRulesHandler(
                 }
             }
 
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            // Un compte supprimé pendant son évaluation (ses règles effacées en cascade) est ignoré sans interrompre
+            // le job : les watermarks des règles des autres comptes sont enregistrés.
+            if (!await userSaver.TrySaveAsync(userId, Operation, cancellationToken))
+            {
+                usersSkipped++;
+            }
         }
 
         return Result<FeedRuleEvaluationSummary>.Ok(new FeedRuleEvaluationSummary(
-            rulesProcessed, rulesTriggered, matchesTotal));
+            rulesProcessed, rulesTriggered, matchesTotal, usersSkipped));
     }
 }

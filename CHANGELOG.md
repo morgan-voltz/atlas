@@ -1004,6 +1004,34 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   d'index) : jamais une valeur du corps ni le message d'exception (jeton, dirigeants), jamais les
   identifiants. Les entrées `null` des listes PI sont ignorées.
 
+### Corrigé
+
+- **Erreurs 500 évitables (6 décembre 2026)** : contraintes de la base violées de façon prévisible.
+  - `POST /devices` avec un token push encore enregistré par un **autre** compte (autre compte
+    connecté sur l'appareil) répondait 500 (index unique sur le token) : le token est réattribué
+    au compte connecté — ancien enregistrement supprimé (l'appareil ne reçoit plus les
+    notifications de l'ancien compte), nouvel enregistrement sans rien reprendre de l'ancien,
+    réponse identique à un premier enregistrement. Suppression ensembliste
+    (`IDeviceRegistrationRepository.DeleteByTokenOfOtherUsersAsync`) : pas de 500 non plus si
+    l'ancien enregistrement disparaît pendant la requête (compte effacé, appareil retiré).
+  - Jobs de fond (favoris F-019, BODACC F-048, matching F-047, règles F-046) : un compte supprimé
+    pendant le job (cascade RGPD) faisait échouer l'enregistrement — clé étrangère ou ligne déjà
+    effacée — et interrompait **tout** le job jusqu'au retry Hangfire (BODACC et matching
+    perdaient les écritures de tous les comptes). Enregistrement par compte (`PerUserSaver`,
+    nouveau `IUnitOfWork.DiscardPendingChanges`) : le compte disparu est ignoré et journalisé
+    (ligne nommant l'étape, compteur `UsersSkipped` dans le bilan du job), les autres sont
+    traités ; tout autre échec fait toujours échouer le job. Candidats du matching lus sans
+    suivi EF (un enregistrement par compte ne refait plus `DetectChanges` sur tous).
+  - Polling BODACC : une annonce remontée pour plusieurs SIREN suivis par un même compte n'y est
+    créée qu'une fois (sinon violation de l'index unique `(user_id, external_id)` à chaque
+    exécution).
+  - `POST /favorites/trademarks` : numéro de dépôt borné à 64 caractères (400 au lieu de 500) ;
+    `POST /feed/sources` : longueur de l'URL vérifiée aussi sous sa forme normalisée enregistrée
+    (400 au lieu de 500 après le fetch). Restent possibles (non déterministes) : les courses
+    entre deux insertions concurrentes d'une même valeur unique, et l'échec de tout le
+    `feed-polling` quand une règle est supprimée pendant son évaluation (préexistant). Détail :
+    `docs/17` §12.
+
 ### Sécurité
 
 - Mots de passe hachés avec **Argon2id**.

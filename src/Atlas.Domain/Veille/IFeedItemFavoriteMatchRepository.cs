@@ -6,7 +6,8 @@ public interface IFeedItemFavoriteMatchRepository
 {
     /// <summary>
     /// Renvoie les FeedItemId à scanner pour un user : les items récents (limite <paramref name="lookbackDays"/>)
-    /// pour lesquels aucun match n'a encore été calculé pour ce user.
+    /// pour lesquels aucun match n'a encore été calculé pour ce user. Lecture seule : les items renvoyés ne sont pas
+    /// suivis par l'unité de travail (une modification ne serait pas enregistrée).
     /// </summary>
     Task<IReadOnlyList<FeedItem>> GetCandidatesForUserAsync(
         UserId userId,
