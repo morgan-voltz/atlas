@@ -44,11 +44,24 @@ public sealed class PushHttpClientsTests : IDisposable
     private const string ApnsDeviceToken = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809";
     private const string WnsChannelSecret = "AwYAAAB-unit-channel-secret";
     private const string WnsChannelUri = $"https://db5p.notify.windows.com/?token={WnsChannelSecret}";
+    private const string UnansweredFcmDeviceToken = "fcm-device-token-never-answered";
 
     private readonly IDeviceRegistrationRepository _devices = Substitute.For<IDeviceRegistrationRepository>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly CapturingLoggerProvider _logs = new();
     private readonly ConcurrentQueue<SentRequest> _sent = new();
+
+    // Identifiants de service push simulés (les fournisseurs réels ont leurs propres tests).
+    private readonly IFcmAccessTokenProvider _fcmTokens = Substitute.For<IFcmAccessTokenProvider>();
+    private readonly IApnsAccessTokenProvider _apnsTokens = Substitute.For<IApnsAccessTokenProvider>();
+    private readonly IWnsAccessTokenProvider _wnsTokens = Substitute.For<IWnsAccessTokenProvider>();
+
+    public PushHttpClientsTests()
+    {
+        _fcmTokens.GetAccessTokenAsync(Arg.Any<CancellationToken>()).Returns(FcmAccessToken);
+        _apnsTokens.GetTokenAsync(Arg.Any<CancellationToken>()).Returns(ApnsProviderToken);
+        _wnsTokens.GetAccessTokenAsync(Arg.Any<CancellationToken>()).Returns(WnsAccessToken);
+    }
 
     public void Dispose() => _logs.Dispose();
 
@@ -94,6 +107,74 @@ public sealed class PushHttpClientsTests : IDisposable
         {
             logs.Should().NotContain(message => message.Contains(secret, StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public async Task A_send_that_times_out_deprives_neither_the_next_devices_nor_the_next_platforms()
+    {
+        // docs/17 §14 (P8), câblage réel : délai du client FCM ramené à 1 s, service FCM qui accepte la requête du premier
+        // appareil sans jamais répondre. HttpClient lève alors une TaskCanceledException alors que l'appelant n'a rien
+        // annulé ; avant correctif, elle traversait le catch par appareil puis le composite : ni le second appareil FCM,
+        // ni APNs, ni WNS n'étaient servis, et l'exception remontait jusqu'au job (comptes suivants non traités).
+        UserId userId = UserId.New();
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>()).Returns(new List<DeviceRegistration>
+        {
+            DeviceRegistration.Register(userId, DevicePlatform.FcmAndroid, UnansweredFcmDeviceToken, null, Now),
+            DeviceRegistration.Register(userId, DevicePlatform.FcmAndroid, FcmDeviceToken, null, Now),
+            DeviceRegistration.Register(userId, DevicePlatform.ApnsIos, ApnsDeviceToken, null, Now),
+            DeviceRegistration.Register(userId, DevicePlatform.WindowsWns, WnsChannelUri, null, Now),
+        });
+        await using ServiceProvider provider = BuildProvider(
+            recordInsteadOfSending: true,
+            unansweredBodyMarker: UnansweredFcmDeviceToken,
+            fcmTimeoutSeconds: 1);
+
+        using (IServiceScope scope = provider.CreateScope())
+        {
+            Func<Task> dispatch = () => scope.ServiceProvider.GetRequiredService<INotificationDispatcher>()
+                .DispatchAsync(userId, Payload, CancellationToken.None);
+
+            await dispatch.Should().NotThrowAsync();
+        }
+
+        _sent.Select(request => request.Uri.IdnHost).Should().Equal(
+            "fcm.googleapis.com", "fcm.googleapis.com", "api.push.apple.com", "db5p.notify.windows.com");
+        _logs.Messages.Should().ContainSingle(message => message.StartsWith("FCM : exception réseau", StringComparison.Ordinal))
+            .Which.Should().Contain("HttpClient.Timeout of 1 seconds elapsing");
+        _logs.Messages.Should().NotContain(message => message.Contains(UnansweredFcmDeviceToken, StringComparison.Ordinal));
+        await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_token_exchange_that_times_out_only_skips_its_own_platform()
+    {
+        // docs/17 §14 (P8) : l'échange de jeton se fait hors du catch par appareil ; un délai dépassé y fait échouer la
+        // plateforme. Le composite la journalise et passe aux suivantes au lieu de laisser l'exception interrompre la
+        // diffusion.
+        UserId userId = UserId.New();
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>()).Returns(new List<DeviceRegistration>
+        {
+            DeviceRegistration.Register(userId, DevicePlatform.FcmAndroid, FcmDeviceToken, null, Now),
+            DeviceRegistration.Register(userId, DevicePlatform.ApnsIos, ApnsDeviceToken, null, Now),
+            DeviceRegistration.Register(userId, DevicePlatform.WindowsWns, WnsChannelUri, null, Now),
+        });
+        _fcmTokens.GetAccessTokenAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromException<string>(
+            new TaskCanceledException(
+                "The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.",
+                new TimeoutException("The operation was canceled."))));
+        await using ServiceProvider provider = BuildProvider(recordInsteadOfSending: true);
+
+        using (IServiceScope scope = provider.CreateScope())
+        {
+            Func<Task> dispatch = () => scope.ServiceProvider.GetRequiredService<INotificationDispatcher>()
+                .DispatchAsync(userId, Payload, CancellationToken.None);
+
+            await dispatch.Should().NotThrowAsync();
+        }
+
+        _sent.Select(request => request.Uri.IdnHost).Should().Equal("api.push.apple.com", "db5p.notify.windows.com");
+        _logs.Messages.Should().ContainSingle(message =>
+            message.StartsWith("Push : échec du dispatcher FcmNotificationDispatcher", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -206,42 +287,48 @@ public sealed class PushHttpClientsTests : IDisposable
         capture.Messages[1].Should().Contain(nameof(HttpRequestException));
     }
 
-    private ServiceProvider BuildProvider(bool recordInsteadOfSending)
+    /// <param name="recordInsteadOfSending">Remplace le gestionnaire primaire de chaque client par un enregistreur.</param>
+    /// <param name="unansweredBodyMarker">
+    /// Requête dont le corps contient ce texte : acceptée par le service simulé, jamais répondue (seul le délai du
+    /// client y met fin).
+    /// </param>
+    /// <param name="fcmTimeoutSeconds">Délai des clients FCM (<c>Fcm:TimeoutSeconds</c>), 30 s par défaut.</param>
+    private ServiceProvider BuildProvider(
+        bool recordInsteadOfSending,
+        string? unansweredBodyMarker = null,
+        int? fcmTimeoutSeconds = null)
     {
-        IConfiguration configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Fcm:ProjectId"] = FcmProjectId,
-                ["Fcm:ServiceAccountJson"] = "{}",
-                ["Apns:TeamId"] = "TEAMUNIT01",
-                ["Apns:KeyId"] = "KEYUNIT001",
-                ["Apns:PrivateKeyPem"] = "non utilisée : fournisseur de jeton simulé",
-                ["Apns:BundleId"] = "fr.atlas.app",
-                ["Wns:PackageSid"] = "ms-app://s-1-15-2-unit",
-                ["Wns:ClientSecret"] = "non utilisé : fournisseur de jeton simulé",
-            })
-            .Build();
+        var settings = new Dictionary<string, string?>
+        {
+            ["Fcm:ProjectId"] = FcmProjectId,
+            ["Fcm:ServiceAccountJson"] = "{}",
+            ["Apns:TeamId"] = "TEAMUNIT01",
+            ["Apns:KeyId"] = "KEYUNIT001",
+            ["Apns:PrivateKeyPem"] = "non utilisée : fournisseur de jeton simulé",
+            ["Apns:BundleId"] = "fr.atlas.app",
+            ["Wns:PackageSid"] = "ms-app://s-1-15-2-unit",
+            ["Wns:ClientSecret"] = "non utilisé : fournisseur de jeton simulé",
+        };
+        if (fcmTimeoutSeconds is { } timeout)
+        {
+            settings["Fcm:TimeoutSeconds"] = timeout.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
         var services = new ServiceCollection();
         services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(_logs));
         services.AddSingleton(_devices);
         services.AddSingleton(_unitOfWork);
         services.AddMessagingInfrastructure(configuration);
-
-        // Identifiants de service push simulés (les fournisseurs réels ont leurs propres tests).
-        IFcmAccessTokenProvider fcmTokens = Substitute.For<IFcmAccessTokenProvider>();
-        fcmTokens.GetAccessTokenAsync(Arg.Any<CancellationToken>()).Returns(FcmAccessToken);
-        IApnsAccessTokenProvider apnsTokens = Substitute.For<IApnsAccessTokenProvider>();
-        apnsTokens.GetTokenAsync(Arg.Any<CancellationToken>()).Returns(ApnsProviderToken);
-        IWnsAccessTokenProvider wnsTokens = Substitute.For<IWnsAccessTokenProvider>();
-        wnsTokens.GetAccessTokenAsync(Arg.Any<CancellationToken>()).Returns(WnsAccessToken);
-        services.AddSingleton(fcmTokens);
-        services.AddSingleton(apnsTokens);
-        services.AddSingleton(wnsTokens);
+        services.AddSingleton(_fcmTokens);
+        services.AddSingleton(_apnsTokens);
+        services.AddSingleton(_wnsTokens);
 
         if (recordInsteadOfSending)
         {
-            services.AddSingleton<IHttpMessageHandlerBuilderFilter>(new RecordingPrimaryHandlerFilter(_sent));
+            services.AddSingleton<IHttpMessageHandlerBuilderFilter>(
+                new RecordingPrimaryHandlerFilter(_sent, unansweredBodyMarker));
         }
 
         return services.BuildServiceProvider();
@@ -253,24 +340,39 @@ public sealed class PushHttpClientsTests : IDisposable
     /// Remplace le gestionnaire primaire de chaque client, après la configuration propre au client (le filtre enveloppe
     /// ses actions) : rien ne part sur le réseau.
     /// </summary>
-    private sealed class RecordingPrimaryHandlerFilter(ConcurrentQueue<SentRequest> sent) : IHttpMessageHandlerBuilderFilter
+    private sealed class RecordingPrimaryHandlerFilter(ConcurrentQueue<SentRequest> sent, string? unansweredBodyMarker)
+        : IHttpMessageHandlerBuilderFilter
     {
         public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
         {
             next(builder);
-            builder.PrimaryHandler = new RecordingHandler(sent);
+            builder.PrimaryHandler = new RecordingHandler(sent, unansweredBodyMarker);
         };
     }
 
-    private sealed class RecordingHandler(ConcurrentQueue<SentRequest> sent) : HttpMessageHandler
+    private sealed class RecordingHandler(ConcurrentQueue<SentRequest> sent, string? unansweredBodyMarker)
+        : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
         {
             string? authorization = request.Headers.TryGetValues("Authorization", out IEnumerable<string>? values)
                 ? string.Join(",", values)
                 : null;
             sent.Enqueue(new SentRequest(request.RequestUri!, authorization));
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+
+            if (unansweredBodyMarker is not null
+                && request.Content is not null
+                && (await request.Content.ReadAsStringAsync(cancellationToken))
+                    .Contains(unansweredBodyMarker, StringComparison.Ordinal))
+            {
+                // Service qui accepte la requête sans jamais répondre : HttpClient annule ce jeton à l'expiration de
+                // son Timeout, puis lève une TaskCanceledException (« HttpClient.Timeout of … seconds elapsing »).
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK);
         }
     }
 

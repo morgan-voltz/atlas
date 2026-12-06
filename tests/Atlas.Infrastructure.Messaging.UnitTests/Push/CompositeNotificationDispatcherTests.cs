@@ -114,6 +114,53 @@ public sealed class CompositeNotificationDispatcherTests
     }
 
     [Fact]
+    public async Task Dispatch_isolates_a_platform_whose_request_timed_out()
+    {
+        // docs/17 §14 (P8) : un HttpClient.Timeout expiré lève une TaskCanceledException alors que l'appelant n'a rien
+        // annulé. Le filtre « ex is not OperationCanceledException » la laissait passer : les plateformes suivantes
+        // étaient sautées et l'exception sortait du composite, jusqu'au job (RefreshFavoritesHandler interrompu pour
+        // tous les comptes restants).
+        IPlatformPushDispatcher timedOut = Substitute.For<IPlatformPushDispatcher>();
+        IPlatformPushDispatcher next = Substitute.For<IPlatformPushDispatcher>();
+        timedOut.DispatchAsync(Arg.Any<UserId>(), Arg.Any<NotificationPayload>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException(HttpClientTimeout()));
+        var composite = new CompositeNotificationDispatcher(
+            new[] { timedOut, next },
+            NullLogger<CompositeNotificationDispatcher>.Instance);
+        UserId userId = UserId.New();
+
+        Func<Task> act = () => composite.DispatchAsync(userId, Payload, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        await next.Received(1).DispatchAsync(userId, Payload, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Dispatch_lets_the_cancellation_requested_by_the_caller_stop_the_dispatch()
+    {
+        // Seule l'annulation demandée par l'appelant interrompt la diffusion : levée par la plateforme en cours, elle
+        // remonte telle quelle et la plateforme suivante n'est pas appelée.
+        using var cancellation = new CancellationTokenSource();
+        IPlatformPushDispatcher first = Substitute.For<IPlatformPushDispatcher>();
+        IPlatformPushDispatcher second = Substitute.For<IPlatformPushDispatcher>();
+        first.DispatchAsync(Arg.Any<UserId>(), Arg.Any<NotificationPayload>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                cancellation.Cancel();
+                return Task.FromCanceled(call.Arg<CancellationToken>());
+            });
+        var composite = new CompositeNotificationDispatcher(
+            new[] { first, second },
+            NullLogger<CompositeNotificationDispatcher>.Instance);
+
+        Func<Task> act = () => composite.DispatchAsync(UserId.New(), Payload, cancellation.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        await second.DidNotReceive().DispatchAsync(
+            Arg.Any<UserId>(), Arg.Any<NotificationPayload>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Dispatch_stops_between_platforms_once_cancelled()
     {
         using var cancellation = new CancellationTokenSource();
@@ -146,6 +193,11 @@ public sealed class CompositeNotificationDispatcherTests
         Func<Task> act = () => composite.DispatchAsync(UserId.New(), Payload, CancellationToken.None);
         await act.Should().NotThrowAsync();
     }
+
+    /// <summary>Exception que lève <see cref="HttpClient"/> quand son <c>Timeout</c> expire (l'appelant n'a rien annulé).</summary>
+    private static TaskCanceledException HttpClientTimeout() => new(
+        "The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.",
+        new TimeoutException("The operation was canceled."));
 
     private static void InterlockedMax(ref int target, int value)
     {

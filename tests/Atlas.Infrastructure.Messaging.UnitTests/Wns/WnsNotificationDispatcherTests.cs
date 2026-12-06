@@ -216,6 +216,32 @@ public sealed class WnsNotificationDispatcherTests : IDisposable
     }
 
     [Fact]
+    public async Task Dispatch_still_sends_to_the_next_channel_when_a_request_times_out()
+    {
+        // docs/17 §14 (P8) : HttpClient.Timeout expiré → TaskCanceledException alors que l'appelant n'a rien annulé.
+        // Avant correctif, elle sortait du catch par appareil : les canaux suivants n'étaient pas servis.
+        UserId userId = UserId.New();
+        const string SlowChannel = "https://db5p.notify.windows.com/?token=slow";
+        const string NextChannel = "https://dm3p.notify.windows.com/?token=next";
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>()).Returns(new List<DeviceRegistration>
+        {
+            NewWnsDevice(userId, SlowChannel),
+            NewWnsDevice(userId, NextChannel),
+        });
+        _handler.Responder = request => request.RequestUri!.AbsoluteUri == SlowChannel
+            ? throw new TaskCanceledException(
+                "The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.",
+                new TimeoutException("The operation was canceled."))
+            : new HttpResponseMessage(HttpStatusCode.OK);
+
+        Func<Task> dispatch = () => CreateDispatcher().DispatchAsync(userId, NewPayload(), CancellationToken.None);
+
+        await dispatch.Should().NotThrowAsync();
+        _handler.Requests.Select(request => request.RequestUri!.AbsoluteUri).Should().Equal(SlowChannel, NextChannel);
+        await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Dispatch_does_not_remove_device_on_transient_5xx()
     {
         UserId userId = UserId.New();

@@ -124,8 +124,9 @@ internal sealed class ApnsNotificationDispatcher(
                         device.Id.Value);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                // Délai dépassé compris (TaskCanceledException sans annulation de l'appelant) : appareil suivant.
                 if (logger.IsEnabled(LogLevel.Error))
                 {
                     logger.LogError(ex, "APNs : exception réseau pour device {DeviceId}.", device.Id.Value);

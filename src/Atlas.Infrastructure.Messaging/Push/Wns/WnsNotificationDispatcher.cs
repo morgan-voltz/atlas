@@ -132,8 +132,9 @@ internal sealed class WnsNotificationDispatcher(
                         device.Id.Value);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                // Délai dépassé compris (TaskCanceledException sans annulation de l'appelant) : appareil suivant.
                 if (logger.IsEnabled(LogLevel.Error))
                 {
                     logger.LogError(ex, "WNS : exception réseau pour device {DeviceId}.", device.Id.Value);

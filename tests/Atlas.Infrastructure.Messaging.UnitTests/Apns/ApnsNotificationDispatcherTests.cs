@@ -195,6 +195,31 @@ public sealed class ApnsNotificationDispatcherTests : IDisposable
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Dispatch_still_sends_to_the_next_device_when_a_request_times_out()
+    {
+        // docs/17 §14 (P8) : HttpClient.Timeout expiré → TaskCanceledException alors que l'appelant n'a rien annulé.
+        // Avant correctif, elle sortait du catch par appareil : les appareils suivants n'étaient pas servis.
+        UserId userId = UserId.New();
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>()).Returns(new List<DeviceRegistration>
+        {
+            NewApnsDevice(userId, IosToken),
+            NewApnsDevice(userId, MacToken, DevicePlatform.MacOsApns),
+        });
+        _handler.Responder = request => request.RequestUri!.AbsolutePath.EndsWith(IosToken, StringComparison.Ordinal)
+            ? throw new TaskCanceledException(
+                "The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.",
+                new TimeoutException("The operation was canceled."))
+            : new HttpResponseMessage(HttpStatusCode.OK);
+
+        Func<Task> dispatch = () => CreateDispatcher().DispatchAsync(userId, NewPayload(), CancellationToken.None);
+
+        await dispatch.Should().NotThrowAsync();
+        _handler.Requests.Select(request => request.RequestUri!.AbsolutePath).Should().Equal(
+            $"/3/device/{IosToken}", $"/3/device/{MacToken}");
+        await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+    }
+
     /// <summary>
     /// Appareil enregistré avant la validation des tokens : créé valide puis token forcé, comme le fait la
     /// réhydratation EF Core d'une ligne existante.
