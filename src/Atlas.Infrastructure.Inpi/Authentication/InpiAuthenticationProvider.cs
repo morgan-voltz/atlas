@@ -11,8 +11,14 @@ namespace Atlas.Infrastructure.Inpi.Authentication;
 
 /// <summary>
 /// Authentification RNE via <c>POST /sso/login</c>. Les identifiants ne sont JAMAIS loggés.
+/// Chaque authentification est réellement jouée (jamais servie depuis le cache) ; un succès alimente
+/// <see cref="InpiTokenCache"/>, que le client RNE réutilise (un seul <c>sso/login</c> pour la liaison
+/// d'un compte puis ses premières requêtes).
 /// </summary>
-internal sealed class InpiAuthenticationProvider(HttpClient httpClient, IOptions<InpiOptions> options)
+internal sealed class InpiAuthenticationProvider(
+    HttpClient httpClient,
+    IOptions<InpiOptions> options,
+    InpiTokenCache tokenCache)
     : IInpiAuthenticationProvider
 {
     public async Task<Result<InpiSession>> AuthenticateAsync(
@@ -58,7 +64,9 @@ internal sealed class InpiAuthenticationProvider(HttpClient httpClient, IOptions
         }
 
         DateTimeOffset expiresAt = ReadExpiry(body.Token, options.Value.TokenLifetimeFallback);
-        return Result<InpiSession>.Ok(new InpiSession(body.Token, expiresAt));
+        var session = new InpiSession(body.Token, expiresAt);
+        tokenCache.Store(username, session);
+        return Result<InpiSession>.Ok(session);
     }
 
     private static DateTimeOffset ReadExpiry(string jwt, TimeSpan fallback)

@@ -20,6 +20,8 @@ public static class DependencyInjection
     {
         services.Configure<InpiOptions>(configuration.GetSection(InpiOptions.SectionName));
         services.AddMemoryCache();
+        // Jetons RNE par compte, partagés entre le test de connexion (F-003) et le client RNE.
+        services.AddSingleton<InpiTokenCache>();
 
         // Résilience (audit Lot 2, ADR-007) : retry exponentiel + circuit breaker + timeout par tentative
         // sur tous les appels INPI, pour absorber les hoquets transitoires et éviter le fail-storm si l'INPI

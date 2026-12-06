@@ -238,8 +238,9 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
     private RneCompanyProvider CreateProvider()
     {
         var httpClient = new HttpClient { BaseAddress = new Uri(_server.Url! + "/") };
-        var authProvider = new InpiAuthenticationProvider(httpClient, Options.Create(new InpiOptions()));
-        return new RneCompanyProvider(httpClient, authProvider, new MemoryCache(new MemoryCacheOptions()));
+        var tokenCache = new InpiTokenCache(new MemoryCache(new MemoryCacheOptions()));
+        var authProvider = new InpiAuthenticationProvider(httpClient, Options.Create(new InpiOptions()), tokenCache);
+        return new RneCompanyProvider(httpClient, authProvider, tokenCache);
     }
 
     private void StubLogin() =>

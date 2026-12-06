@@ -7,24 +7,23 @@ using System.Text.Json;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Companies.Attachments;
 using Atlas.Domain.Inpi;
+using Atlas.Infrastructure.Inpi.Authentication;
 using Atlas.Shared.Result;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace Atlas.Infrastructure.Inpi.Rne;
 
 /// <summary>
 /// Lecture entreprise via le RNE (fiche par SIREN, recherche par dénomination, actes &amp; bilans).
-/// Le token Bearer est mis en cache (par compte INPI) jusqu'à peu avant son expiration ; en cas
-/// de 401, on ré-authentifie une fois. Actes et bilans se listent par une route commune
-/// (<see cref="RneAttachmentMapper"/>) mais se téléchargent par des routes distinctes (<see cref="DownloadRoute"/>).
+/// Le token Bearer est mis en cache par compte INPI (<see cref="InpiTokenCache"/>, partagé avec le test de
+/// connexion) jusqu'à peu avant son expiration ; en cas de 401, on ré-authentifie une fois. Actes et bilans
+/// se listent par une route commune (<see cref="RneAttachmentMapper"/>) mais se téléchargent par des routes
+/// distinctes (<see cref="DownloadRoute"/>).
 /// </summary>
 internal sealed class RneCompanyProvider(
     HttpClient httpClient,
     IInpiAuthenticationProvider authenticationProvider,
-    IMemoryCache cache) : ICompanyDataProvider
+    InpiTokenCache tokenCache) : ICompanyDataProvider
 {
-    private static readonly TimeSpan TokenExpiryMargin = TimeSpan.FromMinutes(1);
-
     public Task<Result<UniteLegale>> GetBySirenAsync(
         Siren siren,
         InpiAccessCredentials credentials,
@@ -352,9 +351,7 @@ internal sealed class RneCompanyProvider(
         bool forceRefresh,
         CancellationToken ct)
     {
-        string cacheKey = "inpi:token:" + credentials.Username;
-
-        if (!forceRefresh && cache.TryGetValue(cacheKey, out string? cached) && !string.IsNullOrEmpty(cached))
+        if (!forceRefresh && tokenCache.TryGet(credentials.Username, out string? cached))
         {
             return Result<string>.Ok(cached);
         }
@@ -366,13 +363,9 @@ internal sealed class RneCompanyProvider(
             return Result<string>.Fail(session.Error!);
         }
 
-        InpiSession value = session.Value!;
-        TimeSpan ttl = value.ExpiresAt - DateTimeOffset.UtcNow - TokenExpiryMargin;
-        if (ttl > TimeSpan.Zero)
-        {
-            cache.Set(cacheKey, value.AccessToken, ttl);
-        }
-
-        return Result<string>.Ok(value.AccessToken);
+        // L'adapter d'authentification INPI alimente déjà ce cache ; on le refait ici pour ne pas dépendre de
+        // l'implémentation du port (écriture idempotente).
+        tokenCache.Store(credentials.Username, session.Value!);
+        return Result<string>.Ok(session.Value!.AccessToken);
     }
 }

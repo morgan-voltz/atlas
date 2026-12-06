@@ -67,6 +67,9 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
 
     private readonly WireMockServer _server = WireMockServer.Start();
 
+    // Un cache de jetons par test (xUnit instancie la classe pour chaque test), partagé comme en DI.
+    private readonly InpiTokenCache _tokenCache = new(new MemoryCache(new MemoryCacheOptions()));
+
     public void Dispose() => _server.Stop();
 
     [Fact]
@@ -175,6 +178,47 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Connection_test_primes_the_token_cache_for_the_next_rne_call()
+    {
+        // POST /inpi/connection authentifie le compte (ConnectInpiAccountHandler) : le jeton obtenu doit
+        // servir à la requête RNE suivante, sans second sso/login.
+        StubLogin();
+        StubFiche(Siren, 200, CompanyJson);
+
+        Result<InpiSession> connection = await CreateAuthProvider()
+            .AuthenticateAsync(Credentials.Username, Credentials.Password, CancellationToken.None);
+        Result<UniteLegale> company = await CreateCompanyProvider()
+            .GetBySirenAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        connection.IsSuccess.Should().BeTrue();
+        company.IsSuccess.Should().BeTrue();
+        LoginCallCount().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Authentication_always_hits_the_inpi_even_when_a_token_is_cached()
+    {
+        // Le test de connexion doit vérifier réellement les identifiants : jamais servi depuis le cache.
+        StubLogin();
+        InpiAuthenticationProvider authProvider = CreateAuthProvider();
+
+        await authProvider.AuthenticateAsync(Credentials.Username, Credentials.Password, CancellationToken.None);
+        await authProvider.AuthenticateAsync(Credentials.Username, Credentials.Password, CancellationToken.None);
+
+        LoginCallCount().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Failed_authentication_does_not_cache_any_token()
+    {
+        StubLogin(statusCode: 401);
+
+        await CreateAuthProvider().AuthenticateAsync(Credentials.Username, "wrong", CancellationToken.None);
+
+        _tokenCache.TryGet(Credentials.Username, out _).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task SearchByName_maps_the_result_page()
     {
         StubLogin();
@@ -197,10 +241,10 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
     private HttpClient CreateHttpClient() => new() { BaseAddress = new Uri(_server.Url! + "/") };
 
     private InpiAuthenticationProvider CreateAuthProvider() =>
-        new(CreateHttpClient(), Options.Create(new InpiOptions()));
+        new(CreateHttpClient(), Options.Create(new InpiOptions()), _tokenCache);
 
     private RneCompanyProvider CreateCompanyProvider() =>
-        new(CreateHttpClient(), CreateAuthProvider(), new MemoryCache(new MemoryCacheOptions()));
+        new(CreateHttpClient(), CreateAuthProvider(), _tokenCache);
 
     private void StubLogin(int statusCode = 200) =>
         _server
