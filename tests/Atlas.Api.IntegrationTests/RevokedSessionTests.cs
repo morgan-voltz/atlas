@@ -299,7 +299,8 @@ public sealed class RevokedSessionTests(AtlasApiFactory factory)
         ISigningKeyProvider keys = factory.Services.GetRequiredService<ISigningKeyProvider>();
 
         // Témoin : un jeton forgé de la même façon, portant le sub d'un compte actif, est honoré…
-        using HttpClient control = CreateClient(factory, MintAccessToken(keys, new Claim("sub", session.UserId.ToString())));
+        using HttpClient control =
+            CreateClient(factory, MintAccessToken(keys, new Claim("sub", session.UserId.ToString())));
         (await control.GetAsync("/favorites/companies")).StatusCode.Should().Be(HttpStatusCode.OK);
 
         // … mais un jeton bien signé sans sujet exploitable (sub absent ou non GUID) est refusé dès la validation,
