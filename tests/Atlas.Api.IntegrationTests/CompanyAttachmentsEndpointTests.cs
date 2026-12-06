@@ -3,7 +3,13 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Atlas.Infrastructure.Inpi.Common;
 using FluentAssertions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 
@@ -13,18 +19,20 @@ namespace Atlas.Api.IntegrationTests;
 /// F-013 de bout en bout sur l'API HTTP réelle (INPI simulé par WireMock) : le client ne transmet que l'id
 /// d'une pièce ; l'API résout sa famille dans la liste INPI pour appeler la route documentée
 /// (<c>/actes/{id}/download</c> ou <c>/bilans/{id}/download</c>), refuse les pièces non publiques (403) et
-/// les ids absents de la liste du SIREN (404).
+/// les ids absents de la liste du SIREN (404) ; un INPI trop lent donne 502, jamais 500.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
 {
     private const string Password = "super-long-password-123";
 
-    // SIREN distinct des autres scénarios de la collection (WireMock partagé).
+    // SIREN distincts des autres scénarios de la collection (WireMock partagé).
     private const string Siren = "652014051";
+    private const string SlowInpiSiren = "420495178";
     private const string ActeId = "acte-0001";
     private const string BilanId = "bilan-0001";
     private const string ConfidentialBilanId = "bilan-0002";
+    private const string SlowActeId = "acte-lent-0001";
 
     private static readonly byte[] PdfBytes = Encoding.ASCII.GetBytes("%PDF-1.7\n%atlas-test\n%%EOF");
 
@@ -102,6 +110,59 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
         InpiRequestCount("/bilans/not-listed/download").Should().Be(0);
     }
 
+    [Fact]
+    public async Task A_download_slower_than_the_inpi_resilience_budget_returns_502_not_500()
+    {
+        // Pipeline de résilience à 1 s par tentative (4 s au total) ; la pièce répond en 8 s. Avant correctif, la
+        // TimeoutRejectedException de Polly traversait le handler : HTTP 500 au lieu du 502 documenté.
+        await using WebApplicationFactory<Program> slowInpiApi = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+                services.Configure<InpiOptions>(options => options.TimeoutSeconds = 1)));
+        HttpClient client = await CreateClientWithInpiConnectedAsync(slowInpiApi);
+        factory.Inpi
+            .Given(Request.Create().WithPath($"/companies/{SlowInpiSiren}/attachments").UsingGet())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody($$"""
+                {
+                  "actes": [ { "id": "{{SlowActeId}}", "siren": "{{SlowInpiSiren}}", "dateDepot": "2026-08-13",
+                               "confidentiality": "Public", "deleted": false, "libelle": "Statuts" } ],
+                  "bilans": [],
+                  "bilansSaisis": []
+                }
+                """));
+        factory.Inpi
+            .Given(Request.Create().WithPath($"/actes/{SlowActeId}/download").UsingGet())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/pdf")
+                .WithBody(PdfBytes)
+                .WithDelay(TimeSpan.FromSeconds(8)));
+
+        HttpResponseMessage response =
+            await client.GetAsync($"/companies/{SlowInpiSiren}/attachments/{SlowActeId}/download");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadGateway);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString()
+            .Should().Be("inpi.unavailable");
+    }
+
+    [Theory]
+    [InlineData("/companies/{siren}/attachments/{attachmentId}/download")]
+    [InlineData("/companies/{siren}/report.pdf")]
+    public void Endpoints_that_spend_the_inpi_quota_carry_the_expensive_rate_limiting_policy(string route)
+    {
+        // M3 (docs/17) : téléchargement unitaire = 2 appels INPI (liste + pièce) + un PDF en mémoire.
+        RouteEndpoint endpoint = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Single(candidate => candidate.RoutePattern.RawText == route);
+
+        EnableRateLimitingAttribute? rateLimiting = endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>();
+        rateLimiting.Should().NotBeNull("sinon seule la limite globale (100 req/min/compte) s'applique");
+        rateLimiting!.PolicyName.Should().Be("expensive");
+    }
+
     private static async Task AssertPdfDownloadAsync(HttpClient client, string attachmentId, string expectedFileName)
     {
         HttpResponseMessage response = await client.GetAsync($"/companies/{Siren}/attachments/{attachmentId}/download");
@@ -136,9 +197,9 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
         factory.Inpi.LogEntries.Count(entry => entry.RequestMessage?.Path == path);
 
     /// <summary>Inscription → vérification → connexion → liaison d'un compte INPI (WireMock simule /sso/login).</summary>
-    private async Task<HttpClient> CreateClientWithInpiConnectedAsync()
+    private async Task<HttpClient> CreateClientWithInpiConnectedAsync(WebApplicationFactory<Program>? api = null)
     {
-        HttpClient client = factory.CreateClient();
+        HttpClient client = (api ?? factory).CreateClient();
         string email = $"f013-{Guid.NewGuid():N}@example.com";
 
         (await client.PostAsJsonAsync("/auth/register", new { email, password = Password }))
