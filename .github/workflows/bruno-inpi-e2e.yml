@@ -17,6 +17,8 @@ name: bruno-inpi-e2e
 # chaque requête PI y fait une tentative de login ratée (la session PI n'est mise en cache qu'en cas
 # de succès), d'où un risque de verrouillage du compte réel. Une fois le mot de passe de la passerelle
 # réinitialisé : lancer le workflow à la main avec `include_pi` coché, puis retirer l'exclusion.
+# Double verrou : même sans --exclude-tags, la garde de bruno/collection.bru saute toute requête
+# `inpi-pi` tant que ATLAS_BRUNO_ALLOW_PI=1 n'est pas exporté (fait ci-dessous si include_pi).
 
 on:
   workflow_dispatch:
@@ -141,6 +143,8 @@ jobs:
           EXCLUDE_PI=(--exclude-tags inpi-pi)
           if [ "$INCLUDE_PI" = "true" ]; then
             EXCLUDE_PI=()
+            # Opt-in exigé par la garde inpi-pi de bruno/collection.bru (sinon les étapes PI sont sautées).
+            export ATLAS_BRUNO_ALLOW_PI=1
             echo "::warning::Étapes PI incluses (include_pi=true) : appels réels à la passerelle api-gateway.inpi.fr."
           fi
           bru run "90-INPI-E2E-CI" \

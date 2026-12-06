@@ -20,6 +20,20 @@ body:json {
   }
 }
 
+script:pre-request {
+  // Début de dossier : aucun jeton ni token de vérification hérité d'un dossier précédent.
+  bru.setVar("accessToken", "");
+  bru.setVar("userId", "");
+  bru.setVar("verificationToken", "");
+  // ciEmail (CI.bru) = e2e-{{process.env.GITHUB_RUN_ID}}@atlas-ci.test, unique par run GitHub.
+  // En local sans GITHUB_RUN_ID, le littéral resterait identique d'un run à l'autre : on génère
+  // alors un email unique (variable runtime, prioritaire sur l'environnement).
+  const ciEmail = String(bru.getEnvVar("ciEmail") || "");
+  if (!ciEmail || ciEmail.includes("{{")) {
+    bru.setVar("ciEmail", "e2e-local-" + Date.now() + "@atlas-ci.test");
+  }
+}
+
 tests {
   test("statut 200", function () {
     expect(res.getStatus()).to.equal(200);
@@ -29,8 +43,6 @@ tests {
 docs {
   Lot 10 — Étape 1/14 de la séquence E2E INPI CI.
 
-  Inscrit un nouvel utilisateur de test (email unique généré au moment du run pour
-  éviter les collisions inter-runs). Capture l'userId pour l'étape de vérification.
-
-  `ciEmail` est défini dans environments/CI.bru avec un suffixe runtime aléatoire.
+  Inscrit un nouvel utilisateur de test, email unique par run : `ciEmail` (environments/CI.bru,
+  suffixé par `GITHUB_RUN_ID`) ou, en local sans cette variable, `e2e-local-<horodatage>@atlas-ci.test`.
 }

@@ -1,0 +1,20 @@
+meta {
+  name: 90-INPI-E2E-CI
+}
+
+script:pre-request {
+  // Fail-closed hors de l'environnement CI : sans `ciEmail` (défini uniquement par
+  // environments/CI.bru), AUCUNE requête du dossier n'est envoyée. Un run récursif à la racine sous
+  // `--env Local` ne peut donc jamais enchaîner le POST /inpi/connection avec les identifiants
+  // réels de bruno/.env, ni les étapes PI.
+  if (!bru.hasEnvVar("ciEmail")) {
+    console.log(`[90-INPI-E2E-CI] « ${req.getName()} » sautée : dossier réservé à l'environnement CI (--env CI).`);
+    bru.runner.skipRequest();
+  }
+}
+
+docs {
+  Scénario E2E contre l'INPI RÉEL, joué chaque nuit par `.github/workflows/bruno-inpi-e2e.yml`
+  (`--env CI --exclude-tags inpi-pi`). Hors environnement CI, toutes ses requêtes sont sautées.
+  Étapes RNE (05-08, 12-13) tagées `inpi-rne`, étapes PI (09-11) tagées `inpi-pi`.
+}

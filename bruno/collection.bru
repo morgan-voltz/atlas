@@ -1,0 +1,153 @@
+meta {
+  name: Atlas API
+}
+
+script:pre-request {
+  // Script de collection : Bruno l'exécute avant le script de CHAQUE requête, dans le même
+  // contexte (app et CLI). Il porte (1) les gardes INPI par tag et (2) les aides partagées
+  // exposées sur `globalThis.atlas`, appelables depuis les scripts pre-request des requêtes.
+  // Documentation : bruno/README.md (« Tags INPI et gardes », « Comptes jetables »).
+
+  // --- 1. Gardes INPI ------------------------------------------------------------------------
+  // `inpi-pi`  : endpoint PI d'Atlas (/trademarks, /patents). Opt-in explicite obligatoire
+  //              (ATLAS_BRUNO_ALLOW_PI=1), quel que soit l'environnement et même sans
+  //              --exclude-tags : chaque login refusé sur la passerelle PI rapproche le compte
+  //              INPI réel du verrouillage.
+  // `inpi-rne` : exige une vraie session INPI RNE. Sautée si les identifiants de bruno/.env
+  //              manquent (jamais de placeholder envoyé à l'INPI) ou si un `INPI Connect` a déjà
+  //              échoué dans ce run (coupe-circuit : un seul login refusé par run).
+  const tags = typeof req.getTags === "function" ? req.getTags() || [] : [];
+  const processEnv = (key) => String(bru.getProcessEnv(key) || "").trim();
+  let skipReason = null;
+  if (tags.includes("inpi-pi") && processEnv("ATLAS_BRUNO_ALLOW_PI") !== "1") {
+    skipReason = "PI non autorisée (exporter ATLAS_BRUNO_ALLOW_PI=1, cf. README)";
+  } else if (tags.includes("inpi-rne") && (!processEnv("INPI_USERNAME") || !processEnv("INPI_PASSWORD"))) {
+    skipReason = "identifiants INPI absents (bruno/.env)";
+  } else if (tags.includes("inpi-rne") && bru.getVar("inpiRneBlocked")) {
+    skipReason = `un INPI Connect a échoué plus tôt dans ce run (${bru.getVar("inpiRneBlocked")})`;
+  }
+  if (skipReason) {
+    console.log(`[garde ${tags.filter((t) => t.startsWith("inpi-")).join(",")}] « ${req.getName()} » sautée : ${skipReason}.`);
+    bru.runner.skipRequest();
+  }
+
+  // --- 2. Aides partagées ----------------------------------------------------------------------
+  // bru.sendRequest lève une exception sur tout statut >= 400 (et le mode sûr perd le corps de la
+  // réponse) : on la convertit en { status, data } pour produire des messages d'erreur lisibles.
+  const http = async (options) => {
+    try {
+      const response = await bru.sendRequest(options);
+      return { status: response.status, data: response.data };
+    } catch (error) {
+      const status = error && (error.status || (error.response && error.response.status));
+      if (typeof status === "number") {
+        return { status, data: (error.response && error.response.data) || null };
+      }
+      throw error;
+    }
+  };
+
+  globalThis.atlas = {
+    // Vrai quand une garde a sauté la requête : les aides à effet de bord ne font alors rien.
+    skipped: skipReason !== null,
+
+    // Code TOTP courant (RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 s) d'un secret Base32.
+    // Le bac à sable de Bruno n'a pas `crypto` mais a `crypto-js`.
+    totp(secret) {
+      const C = require("crypto-js");
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      const clean = String(secret || "").toUpperCase().replace(/=+$/, "").replace(/[^A-Z2-7]/g, "");
+      let bits = "";
+      for (const ch of clean) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
+      const key = [];
+      for (let i = 0; i + 8 <= bits.length; i += 8) key.push(parseInt(bits.substring(i, i + 8), 2));
+      const keyWords = [];
+      for (let i = 0; i < key.length; i++) keyWords[i >>> 2] |= (key[i] & 0xff) << (24 - (i % 4) * 8);
+      const counter = Math.floor(Date.now() / 1000 / 30);
+      const message = C.lib.WordArray.create([Math.floor(counter / 0x100000000), counter >>> 0], 8);
+      const hex = C.HmacSHA1(message, C.lib.WordArray.create(keyWords, key.length)).toString(C.enc.Hex);
+      const hmac = [];
+      for (let i = 0; i < hex.length; i += 2) hmac.push(parseInt(hex.substr(i, 2), 16));
+      const offset = hmac[19] & 0x0f;
+      const binary = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16)
+        | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
+      return (binary % 1000000).toString().padStart(6, "0");
+    },
+
+    // Email unique d'un compte jetable : <préfixe>-<horodatage>-<aléa>@atlas.test.
+    uniqueEmail(prefix) {
+      return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000000)}@atlas.test`;
+    },
+
+    // Confirme l'email d'un compte en attente : GET /dev/verification-token (Development
+    // uniquement) puis GET /auth/verify-email. Lève une erreur explicite à la première étape KO.
+    async verifyAccount(email) {
+      const baseUrl = bru.interpolate("{{baseUrl}}");
+      const dev = await http({ method: "GET", url: `${baseUrl}/dev/verification-token`, params: { email } });
+      if (dev.status !== 200 || !dev.data || !dev.data.token) {
+        throw new Error(`Token de vérification introuvable pour ${email} (HTTP ${dev.status}) : l'API tourne-t-elle en Development ?`);
+      }
+      const verify = await http({
+        method: "GET",
+        url: `${baseUrl}/auth/verify-email`,
+        params: { userId: dev.data.userId, token: dev.data.token }
+      });
+      if (verify.status !== 200) {
+        throw new Error(`Vérification de l'email ${email} refusée (HTTP ${verify.status}).`);
+      }
+    },
+
+    // Crée un compte jetable VÉRIFIÉ (inscription → token de dev → vérification) et pose son
+    // email dans la variable runtime `emailVar` (mot de passe : {{password}}). Vide d'abord
+    // `tokenVar` : si une étape échoue, la suite du dossier part sans jeton (401) au lieu de
+    // réutiliser celui d'un autre compte. La requête appelante (POST /auth/login) se connecte
+    // ensuite et capture le jeton.
+    async createVerifiedAccount(emailVar, prefix, tokenVar = "accessToken") {
+      bru.setVar(tokenVar, "");
+      bru.setVar(emailVar, "");
+      if (this.skipped) return null;
+      const email = this.uniqueEmail(prefix);
+      const baseUrl = bru.interpolate("{{baseUrl}}");
+      const register = await http({
+        method: "POST",
+        url: `${baseUrl}/auth/register`,
+        headers: { "Content-Type": "application/json" },
+        data: { email, password: bru.interpolate("{{password}}") }
+      });
+      if (register.status !== 200) {
+        throw new Error(`Inscription du compte jetable ${email} refusée (HTTP ${register.status}).`);
+      }
+      await this.verifyAccount(email);
+      bru.setVar(emailVar, email);
+      return email;
+    },
+
+    // Connecte un compte existant et pose son jeton dans `tokenVar` (vidé en cas d'échec).
+    async login(email, tokenVar) {
+      bru.setVar(tokenVar, "");
+      if (this.skipped) return null;
+      const baseUrl = bru.interpolate("{{baseUrl}}");
+      const login = await http({
+        method: "POST",
+        url: `${baseUrl}/auth/login`,
+        headers: { "Content-Type": "application/json" },
+        data: { email, password: bru.interpolate("{{password}}") }
+      });
+      if (login.status !== 200 || !login.data || !login.data.accessToken) {
+        throw new Error(`Connexion de ${email} refusée (HTTP ${login.status}).`);
+      }
+      bru.setVar(tokenVar, login.data.accessToken);
+      return login.data.accessToken;
+    }
+  };
+}
+
+docs {
+  Script de collection partagé (cf. bruno/README.md) :
+
+  - **Gardes INPI par tag** : `inpi-pi` exige `ATLAS_BRUNO_ALLOW_PI=1` ; `inpi-rne` exige
+    `INPI_USERNAME` / `INPI_PASSWORD` (bruno/.env) et s'arrête après un `INPI Connect` refusé.
+  - **`atlas.createVerifiedAccount(emailVar, prefix, tokenVar)`** : compte jetable vérifié
+    (inscription → `GET /dev/verification-token` → vérification), jeton préalablement vidé.
+  - **`atlas.verifyAccount(email)`**, **`atlas.login(email, tokenVar)`**, **`atlas.totp(secret)`**.
+}

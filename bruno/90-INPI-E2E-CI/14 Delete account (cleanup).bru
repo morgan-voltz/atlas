@@ -13,6 +13,16 @@ auth:bearer {
   token: {{accessToken}}
 }
 
+script:pre-request {
+  if (!bru.getVar("accessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  bru.setVar("accessToken", "");
+}
+
 tests {
   test("statut 204", function () {
     expect(res.getStatus()).to.equal(204);
