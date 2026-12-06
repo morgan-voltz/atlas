@@ -22,7 +22,7 @@ public sealed class PublishVeillePackHandlerTests
     public async Task Handle_author_publishes_successfully()
     {
         Guid authorId = Guid.NewGuid();
-        VeillePack pack = VeillePack.CreateUserPack(new UserId(authorId), "p", "P", string.Empty, Now).Value!;
+        VeillePack pack = VeillePack.CreateUserPack(new UserId(authorId), "u-p", "P", string.Empty, Now).Value!;
         _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(

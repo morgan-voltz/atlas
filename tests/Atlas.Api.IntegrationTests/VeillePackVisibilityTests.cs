@@ -201,7 +201,7 @@ public sealed class VeillePackVisibilityTests(AtlasApiFactory factory)
 
     private static async Task<string> CreateDraftAsync(TestUser author, Guid subscriptionId)
     {
-        string code = $"brouillon-{Guid.NewGuid():N}";
+        string code = $"u-brouillon-{Guid.NewGuid():N}";
         HttpResponseMessage created = await author.Client.PostAsJsonAsync(
             "/veille/packs/user",
             new { code, name = "Brouillon F-049", description = "Pack privé de test", subscriptionIds = new[] { subscriptionId } });

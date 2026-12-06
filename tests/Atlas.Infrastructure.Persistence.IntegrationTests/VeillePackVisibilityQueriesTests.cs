@@ -25,10 +25,10 @@ public sealed class VeillePackVisibilityQueriesTests(PostgresFixture fixture)
         VeillePack system = VeillePack.Create($"sys-{suffix}", "Système", "desc", Now).Value!;
         VeillePack inactiveSystem = VeillePack.Create($"sys-off-{suffix}", "Système retiré", "desc", Now).Value!;
         inactiveSystem.Deactivate();
-        VeillePack draft = VeillePack.CreateUserPack(author.Id, $"draft-{suffix}", "Brouillon", "desc", Now).Value!;
-        VeillePack published = VeillePack.CreateUserPack(author.Id, $"pub-{suffix}", "Publié", "desc", Now).Value!;
+        VeillePack draft = VeillePack.CreateUserPack(author.Id, $"u-draft-{suffix}", "Brouillon", "desc", Now).Value!;
+        VeillePack published = VeillePack.CreateUserPack(author.Id, $"u-pub-{suffix}", "Publié", "desc", Now).Value!;
         published.Publish();
-        VeillePack inactivePublished = VeillePack.CreateUserPack(author.Id, $"pub-off-{suffix}", "Publié retiré", "desc", Now).Value!;
+        VeillePack inactivePublished = VeillePack.CreateUserPack(author.Id, $"u-pub-off-{suffix}", "Publié retiré", "desc", Now).Value!;
         inactivePublished.Publish();
         inactivePublished.Deactivate();
 

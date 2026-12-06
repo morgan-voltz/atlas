@@ -19,8 +19,9 @@ internal sealed class CreateUserVeillePackHandler(
     {
         var userId = new UserId(request.UserId);
 
-        // 1. Code unique au catalogue (System + User packs).
-        string normalizedCode = (request.Code ?? string.Empty).Trim().ToLowerInvariant();
+        // 1. Code unique au catalogue (System + User packs). Le format et l'espace de noms « u- » sont vérifiés par
+        //    le validateur puis par le domaine (CreateUserPack) : un code du catalogue système n'y passe jamais.
+        string normalizedCode = VeillePack.NormalizeCode(request.Code);
         if (await packRepository.ExistsByCodeAsync(normalizedCode, cancellationToken))
         {
             return Result<VeillePackMarketplaceDto>.Fail(VeilleErrors.VeillePackCodeAlreadyUsed);

@@ -18,6 +18,13 @@ public sealed class VeillePack : Entity<VeillePackId>
     public const int MaxNameLength = 200;
     public const int MaxDescriptionLength = 1000;
 
+    /// <summary>
+    /// Préfixe de l'<b>espace de noms des packs utilisateurs</b> (F-049) : le code d'un pack créé par un utilisateur
+    /// commence par <c>u-</c>, celui d'un pack système (F-042) jamais. Les deux ensembles de codes sont ainsi
+    /// disjoints par construction : un utilisateur ne peut pas prendre le code d'un pack du catalogue, actuel ou futur.
+    /// </summary>
+    public const string UserCodePrefix = "u-";
+
     private readonly List<VeillePackItem> _items = [];
 
     private VeillePack()
@@ -48,7 +55,10 @@ public sealed class VeillePack : Entity<VeillePackId>
         LikesCount = 0;
     }
 
-    /// <summary>Identifiant stable et lisible du pack (slug), ex. <c>cabinet-pi</c>.</summary>
+    /// <summary>
+    /// Identifiant stable et lisible du pack (slug, cf. <see cref="IsWellFormedCode"/>), ex. <c>cabinet-pi</c> pour un
+    /// pack système, <c>u-veille-brevets</c> pour un pack utilisateur (<see cref="UserCodePrefix"/>).
+    /// </summary>
     public string Code { get; private set; } = null!;
 
     public string Name { get; private set; } = null!;
@@ -113,11 +123,57 @@ public sealed class VeillePack : Entity<VeillePackId>
         return Result.Fail(IsVisibleTo(userId) ? VeilleErrors.VeillePackForbidden : VeilleErrors.VeillePackNotFound);
     }
 
-    /// <summary>Crée un pack **système** (F-042) — pré-curé par l'équipe.</summary>
+    /// <summary>
+    /// Normalisation des codes de pack, la même que celle des handlers qui recherchent un pack par code : espaces de
+    /// tête et de queue retirés, minuscules invariantes. Les règles de format portent sur la valeur normalisée.
+    /// </summary>
+    public static string NormalizeCode(string? code) => (code ?? string.Empty).Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// Format sûr d'un code <b>normalisé</b> (cf. <see cref="NormalizeCode"/>) : 1 à <see cref="MaxCodeLength"/>
+    /// caractères, segments de minuscules ASCII et de chiffres séparés par un tiret simple — ni tiret en tête ou en
+    /// fin, ni tirets consécutifs. Un tel code s'insère tel quel dans un segment de route
+    /// (<c>/veille/packs/{code}/…</c>) : ni <c>/</c>, ni espace, ni caractère à échapper.
+    /// </summary>
+    public static bool IsWellFormedCode(string? code)
+    {
+        if (string.IsNullOrEmpty(code) || code.Length > MaxCodeLength || code[0] == '-' || code[^1] == '-')
+        {
+            return false;
+        }
+
+        char previous = '\0';
+        foreach (char current in code)
+        {
+            bool allowed = char.IsAsciiLetterLower(current)
+                || char.IsAsciiDigit(current)
+                || (current == '-' && previous != '-');
+            if (!allowed)
+            {
+                return false;
+            }
+
+            previous = current;
+        }
+
+        return true;
+    }
+
+    /// <summary>Vrai si le code <b>normalisé</b> appartient à l'espace de noms des packs utilisateurs (<see cref="UserCodePrefix"/>).</summary>
+    public static bool IsUserNamespaceCode(string? code) =>
+        code is not null && code.StartsWith(UserCodePrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Crée un pack **système** (F-042) — pré-curé par l'équipe. Son code ne peut pas appartenir à l'espace de noms
+    /// des packs utilisateurs (<see cref="UserCodePrefix"/>).
+    /// </summary>
     public static Result<VeillePack> Create(string code, string name, string description, DateTimeOffset now) =>
         CreateInternal(code, name, description, authorUserId: null, VeillePackVisibility.System, now);
 
-    /// <summary>Crée un pack **utilisateur** (F-049) en brouillon (<see cref="VeillePackVisibility.Private"/>).</summary>
+    /// <summary>
+    /// Crée un pack **utilisateur** (F-049) en brouillon (<see cref="VeillePackVisibility.Private"/>). Son code doit
+    /// appartenir à l'espace de noms des packs utilisateurs (<see cref="UserCodePrefix"/>).
+    /// </summary>
     public static Result<VeillePack> CreateUserPack(
         UserId authorUserId,
         string code,
@@ -134,10 +190,20 @@ public sealed class VeillePack : Entity<VeillePackId>
         VeillePackVisibility visibility,
         DateTimeOffset now)
     {
-        string trimmedCode = (code ?? string.Empty).Trim().ToLowerInvariant();
-        if (trimmedCode.Length is 0 or > MaxCodeLength)
+        string normalizedCode = NormalizeCode(code);
+        if (!IsWellFormedCode(normalizedCode))
         {
-            return Result<VeillePack>.Fail(VeilleErrors.InvalidVeillePack("code requis (≤ 64 caractères)."));
+            return Result<VeillePack>.Fail(VeilleErrors.InvalidVeillePack(
+                $"code requis : minuscules sans accent, chiffres et tirets simples (≤ {MaxCodeLength} caractères)."));
+        }
+
+        // Espaces de noms disjoints (F-049) : un pack utilisateur porte le préfixe « u- », un pack système jamais.
+        bool isUserPack = visibility != VeillePackVisibility.System;
+        if (isUserPack != IsUserNamespaceCode(normalizedCode))
+        {
+            return Result<VeillePack>.Fail(VeilleErrors.InvalidVeillePack(isUserPack
+                ? $"le code d'un pack utilisateur doit commencer par « {UserCodePrefix} »."
+                : $"le préfixe « {UserCodePrefix} » est réservé aux packs utilisateurs."));
         }
 
         string trimmedName = (name ?? string.Empty).Trim();
@@ -154,7 +220,7 @@ public sealed class VeillePack : Entity<VeillePackId>
 
         return Result<VeillePack>.Ok(new VeillePack(
             VeillePackId.New(),
-            trimmedCode,
+            normalizedCode,
             trimmedName,
             trimmedDescription,
             version: 1,

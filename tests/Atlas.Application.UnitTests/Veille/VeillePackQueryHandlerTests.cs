@@ -71,7 +71,7 @@ public sealed class VeillePackQueryHandlerTests
             await new GetMyVeillePacksHandler(_enrollmentRepo, _packRepo).Handle(
                 new GetMyVeillePacksQuery(userId.Value), CancellationToken.None);
 
-        result.Value!.Select(dto => dto.Code).Should().BeEquivalentTo("system", "publicofother", "ownprivate");
+        result.Value!.Select(dto => dto.Code).Should().BeEquivalentTo("system", "u-publicofother", "u-ownprivate");
     }
 
     [Fact]

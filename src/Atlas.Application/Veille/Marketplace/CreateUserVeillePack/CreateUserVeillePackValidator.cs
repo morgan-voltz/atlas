@@ -9,9 +9,22 @@ internal sealed class CreateUserVeillePackValidator : AbstractValidator<CreateUs
     {
         RuleFor(command => command.UserId).NotEmpty();
 
+        // Le code est ensuite adressé tel quel dans les routes /veille/packs/{code}/… : son format est vérifié sur la
+        // valeur normalisée (VeillePack.NormalizeCode : Trim + minuscules), celle que le handler stocke et que les
+        // autres handlers recherchent. Mêmes règles que l'invariant du domaine (VeillePack.CreateUserPack).
         RuleFor(command => command.Code)
+            .Cascade(CascadeMode.Stop)
             .NotEmpty()
-            .MaximumLength(VeillePack.MaxCodeLength);
+            .Must(code => VeillePack.NormalizeCode(code).Length <= VeillePack.MaxCodeLength)
+            .WithMessage($"Le code ne doit pas dépasser {VeillePack.MaxCodeLength} caractères.")
+            .Must(code => VeillePack.IsWellFormedCode(VeillePack.NormalizeCode(code)))
+            .WithMessage(
+                "Le code ne peut contenir que des lettres minuscules sans accent, des chiffres et des tirets simples, "
+                + "sans tiret au début ni à la fin (ex. « u-veille-brevets »).")
+            .Must(code => VeillePack.IsUserNamespaceCode(VeillePack.NormalizeCode(code)))
+            .WithMessage(
+                $"Le code d'un pack utilisateur doit commencer par « {VeillePack.UserCodePrefix} » : "
+                + "les autres codes sont réservés au catalogue système.");
 
         RuleFor(command => command.Name)
             .NotEmpty()
