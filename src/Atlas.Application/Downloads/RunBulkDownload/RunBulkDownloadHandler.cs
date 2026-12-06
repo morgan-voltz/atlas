@@ -60,6 +60,7 @@ internal sealed class RunBulkDownloadHandler(
             await using var zipStream = new FileStream(
                 tempPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None,
                 bufferSize: 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+            var tally = new BulkDownloadTally();
             using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
             {
                 foreach (string rawSiren in job.SirenList)
@@ -70,8 +71,36 @@ internal sealed class RunBulkDownloadHandler(
                     {
                         continue;
                     }
-                    await AppendCompanyDocumentsAsync(archive, parsed.Value, access.Value!, cancellationToken);
+                    BulkDownloadTally sirenTally =
+                        await AppendCompanyDocumentsAsync(archive, parsed.Value, access.Value!, cancellationToken);
+                    tally.Add(sirenTally);
                 }
+            }
+
+            // Rien d'archivé alors qu'au moins un SIREN ou une pièce a échoué : une archive vide passerait pour
+            // « aucun document » alors que c'est une panne (INPI indisponible, compte non habilité…).
+            if (tally.Archived == 0 && tally.Failed > 0)
+            {
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        "Bulk download : job {JobId} en échec, aucune pièce archivée ({Failed} échec(s)).",
+                        job.Id.Value, tally.Failed);
+                }
+                job.MarkAsFailed(NothingArchivedMessage(tally), clock.UtcNow);
+                jobs.Update(job);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                return Result.Ok();
+            }
+
+            if (tally.Archived == 0 && tally.Confidential > 0 && logger.IsEnabled(LogLevel.Warning))
+            {
+                // Archive vide légitime (seulement des pièces non publiques), mais à surveiller : c'est aussi la
+                // signature d'une valeur de « confidentiality » réelle différente de la doc (règle fail-safe).
+                logger.LogWarning(
+                    "Bulk download : job {JobId} sans pièce publique "
+                    + "({Confidential} pièce(s) confidentielle(s) écartée(s)).",
+                    job.Id.Value, tally.Confidential);
             }
 
             zipStream.Position = 0;
@@ -96,14 +125,37 @@ internal sealed class RunBulkDownloadHandler(
         }
     }
 
-    private async Task AppendCompanyDocumentsAsync(
+    /// <summary>
+    /// Archive les pièces publiques d'un SIREN, en best-effort : un échec — erreur métier ou exception inattendue
+    /// du provider (hors annulation du job) — n'écarte que la pièce ou le SIREN concerné, journalisé en Warning.
+    /// Une erreur d'écriture de l'archive, elle, fait échouer le job (archive inutilisable).
+    /// </summary>
+    private async Task<BulkDownloadTally> AppendCompanyDocumentsAsync(
         ZipArchive archive,
         Siren siren,
         InpiAccessCredentials credentials,
         CancellationToken ct)
     {
-        Result<IReadOnlyList<CompanyAttachment>> attachmentsResult =
-            await companyProvider.GetAttachmentsAsync(siren, credentials, ct);
+        var tally = new BulkDownloadTally();
+
+        Result<IReadOnlyList<CompanyAttachment>> attachmentsResult;
+        try
+        {
+            attachmentsResult = await companyProvider.GetAttachmentsAsync(siren, credentials, ct);
+        }
+        catch (Exception ex) when (IsNotJobCancellation(ex, ct))
+        {
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    ex,
+                    "Bulk download : liste des pièces du SIREN {Siren} en échec (exception), SIREN ignoré.",
+                    siren.Value);
+            }
+            tally.RecordFailure(error: null);
+            return tally;
+        }
+
         if (attachmentsResult.IsFailure)
         {
             if (logger.IsEnabled(LogLevel.Warning))
@@ -112,7 +164,8 @@ internal sealed class RunBulkDownloadHandler(
                     "Bulk download : liste des pièces du SIREN {Siren} en échec ({ErrorCode}), SIREN ignoré.",
                     siren.Value, attachmentsResult.Error!.Code);
             }
-            return;
+            tally.RecordFailure(attachmentsResult.Error);
+            return tally;
         }
 
         foreach (CompanyAttachment attachment in attachmentsResult.Value!)
@@ -122,11 +175,28 @@ internal sealed class RunBulkDownloadHandler(
             // Fail-safe : une pièce non publique n'entre jamais dans l'archive (le provider la refuserait aussi).
             if (attachment.IsConfidential)
             {
+                tally.RecordConfidential();
                 continue;
             }
 
-            Result<AttachmentContent> contentResult =
-                await companyProvider.DownloadAttachmentAsync(siren, attachment, credentials, ct);
+            Result<AttachmentContent> contentResult;
+            try
+            {
+                contentResult = await companyProvider.DownloadAttachmentAsync(siren, attachment, credentials, ct);
+            }
+            catch (Exception ex) when (IsNotJobCancellation(ex, ct))
+            {
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Bulk download : pièce {AttachmentId} ({AttachmentType}) du SIREN {Siren} ignorée (exception).",
+                        attachment.Id, attachment.Type, siren.Value);
+                }
+                tally.RecordFailure(error: null);
+                continue;
+            }
+
             if (contentResult.IsFailure)
             {
                 if (logger.IsEnabled(LogLevel.Warning))
@@ -135,6 +205,7 @@ internal sealed class RunBulkDownloadHandler(
                         "Bulk download : pièce {AttachmentId} ({AttachmentType}) du SIREN {Siren} ignorée ({ErrorCode}).",
                         attachment.Id, attachment.Type, siren.Value, contentResult.Error!.Code);
                 }
+                tally.RecordFailure(contentResult.Error);
                 continue;
             }
 
@@ -143,7 +214,28 @@ internal sealed class RunBulkDownloadHandler(
             ZipArchiveEntry entry = archive.CreateEntry($"{siren.Value}/{safeName}", CompressionLevel.Optimal);
             await using Stream entryStream = entry.Open();
             await source.CopyToAsync(entryStream, ct);
+            tally.RecordArchived();
         }
+
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "Bulk download : SIREN {Siren} — {Archived} pièce(s) archivée(s), "
+                + "{Confidential} confidentielle(s) écartée(s), {Failed} en échec.",
+                siren.Value, tally.Archived, tally.Confidential, tally.Failed);
+        }
+        return tally;
+    }
+
+    /// <summary>Seule l'annulation du job interrompt la boucle ; toute autre exception est un échec local.</summary>
+    private static bool IsNotJobCancellation(Exception exception, CancellationToken ct) =>
+        exception is not OperationCanceledException || !ct.IsCancellationRequested;
+
+    /// <summary>Message du job en échec, complété par la première erreur métier rencontrée.</summary>
+    private static string NothingArchivedMessage(BulkDownloadTally tally)
+    {
+        string summary = $"Aucun document n'a pu être téléchargé depuis l'INPI ({tally.Failed} échec(s)).";
+        return tally.FirstError is { } error ? $"{summary} {error.Message}" : summary;
     }
 
     private static string SanitizeFileName(string name)
@@ -156,5 +248,38 @@ internal sealed class RunBulkDownloadHandler(
         }
         string clean = builder.ToString().Trim();
         return clean.Length == 0 ? "document.pdf" : clean;
+    }
+
+    /// <summary>Bilan d'exécution (par SIREN, puis cumulé) : pièces archivées, écartées, en échec.</summary>
+    private sealed class BulkDownloadTally
+    {
+        public int Archived { get; private set; }
+
+        /// <summary>Pièces non publiques écartées (fail-safe F-013).</summary>
+        public int Confidential { get; private set; }
+
+        /// <summary>Pièces et SIREN (liste en échec) non archivés à cause d'une erreur.</summary>
+        public int Failed { get; private set; }
+
+        /// <summary>Première erreur métier rencontrée ; <c>null</c> si les échecs ne sont que des exceptions.</summary>
+        public Error? FirstError { get; private set; }
+
+        public void RecordArchived() => Archived++;
+
+        public void RecordConfidential() => Confidential++;
+
+        public void RecordFailure(Error? error)
+        {
+            Failed++;
+            FirstError ??= error;
+        }
+
+        public void Add(BulkDownloadTally other)
+        {
+            Archived += other.Archived;
+            Confidential += other.Confidential;
+            Failed += other.Failed;
+            FirstError ??= other.FirstError;
+        }
     }
 }
