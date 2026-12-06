@@ -61,6 +61,8 @@ public class DeviceHandlersTests
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
+        await _devices.DidNotReceive().DeleteByTokenOfOtherUsersAsync(
+            Arg.Any<string>(), Arg.Any<UserId>(), Arg.Any<CancellationToken>());
         await _devices.Received(1).AddAsync(
             Arg.Is<DeviceRegistration>(d =>
                 d.UserId == new UserId(userId)
@@ -88,6 +90,8 @@ public class DeviceHandlersTests
         result.Value.Should().Be(existing.Id.Value);
         await _devices.DidNotReceive().AddAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
         await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+        await _devices.DidNotReceive().DeleteByTokenOfOtherUsersAsync(
+            Arg.Any<string>(), Arg.Any<UserId>(), Arg.Any<CancellationToken>());
         existing.LastSeenAt.Should().Be(Now);
     }
 
@@ -108,9 +112,12 @@ public class DeviceHandlersTests
             new RegisterDeviceCommand(currentUserId, "FcmAndroid", " shared-token ", "Pixel de Bob"),
             CancellationToken.None);
 
-        // L'ancien enregistrement est retiré (l'appareil ne reçoit plus les notifications de l'ancien compte)…
+        // L'ancien enregistrement est retiré (l'appareil ne reçoit plus les notifications de l'ancien compte), par une
+        // suppression ensembliste sur le token normalisé : pas par l'entité lue, qui a pu disparaître entre-temps…
         result.IsSuccess.Should().BeTrue();
-        await _devices.Received(1).RemoveAsync(previous, Arg.Any<CancellationToken>());
+        await _devices.Received(1).DeleteByTokenOfOtherUsersAsync(
+            "shared-token", new UserId(currentUserId), Arg.Any<CancellationToken>());
+        await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
 
         // … et un enregistrement neuf est créé pour le compte courant, sans rien reprendre de l'ancien.
         result.Value.Should().NotBe(previous.Id.Value);

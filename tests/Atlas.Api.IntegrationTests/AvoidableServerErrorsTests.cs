@@ -2,8 +2,16 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Atlas.Application.Users.Privacy;
 using Atlas.Domain.Favorites;
+using Atlas.Domain.Notifications;
+using Atlas.Domain.Users;
+using Atlas.Shared.Result;
 using FluentAssertions;
+using MediatR;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Atlas.Api.IntegrationTests;
 
@@ -61,6 +69,43 @@ public sealed class AvoidableServerErrorsTests(AtlasApiFactory factory)
     }
 
     [Fact]
+    public async Task Push_token_transfer_succeeds_when_the_previous_registration_vanishes_between_read_and_write()
+    {
+        // Course : le compte d'Alice est effacé (RGPD, cascade) juste après que le transfert a lu son enregistrement.
+        // Supprimer l'entité lue ne touchait alors aucune ligne (DbUpdateConcurrencyException) et, la session de Bob
+        // étant toujours valide, le filet RevokedSessionMiddleware relançait l'exception → 500. Idem si l'appareil est
+        // retiré ou son token nettoyé entre-temps.
+        var deletion = new PreviousOwnerDeletion();
+        await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                ServiceDescriptor original =
+                    services.Single(descriptor => descriptor.ServiceType == typeof(IDeviceRegistrationRepository));
+                services.Remove(original);
+                services.AddScoped<IDeviceRegistrationRepository>(provider => new DeletingPreviousOwnerAfterRead(
+                    (IDeviceRegistrationRepository)ActivatorUtilities.CreateInstance(
+                        provider, original.ImplementationType!),
+                    provider.GetRequiredService<IServiceScopeFactory>(),
+                    deletion));
+            }));
+        string token = $"fcm-race-{Guid.NewGuid():N}";
+        HttpClient alice = await RegisterAndLoginAsync(host);
+        HttpClient bob = await RegisterAndLoginAsync(host);
+        await RegisterDeviceAsync(alice, token, "Pixel d'Alice");
+
+        deletion.Arm();
+        HttpResponseMessage transfer =
+            await bob.PostAsJsonAsync("/devices", new { platform = "FcmAndroid", token, label = "Pixel de Bob" });
+
+        deletion.Consumed.Should().BeTrue("le compte d'Alice doit avoir été effacé entre la lecture et l'écriture");
+        transfer.StatusCode.Should().Be(HttpStatusCode.OK);
+        Guid bobDevice = (await transfer.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        JsonElement[] bobDevices = await ListDevicesAsync(bob);
+        bobDevices.Should().ContainSingle();
+        bobDevices[0].GetProperty("id").GetGuid().Should().Be(bobDevice);
+    }
+
+    [Fact]
     public async Task Trademark_favorite_with_a_deposit_number_longer_than_the_column_is_a_bad_request()
     {
         // La colonne deposit_number est un varchar(64) : au-delà, PostgreSQL refusait l'insertion (SQLSTATE 22001)
@@ -92,9 +137,9 @@ public sealed class AvoidableServerErrorsTests(AtlasApiFactory factory)
         return [.. (await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()];
     }
 
-    private async Task<HttpClient> RegisterAndLoginAsync()
+    private async Task<HttpClient> RegisterAndLoginAsync(WebApplicationFactory<Program>? host = null)
     {
-        HttpClient client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        HttpClient client = (host ?? factory).CreateClient(new() { BaseAddress = new Uri("https://localhost") });
         string email = $"avoidable-{Guid.NewGuid():N}@example.com";
 
         (await client.PostAsJsonAsync("/auth/register", new { email, password = Password }))
@@ -110,5 +155,66 @@ public sealed class AvoidableServerErrorsTests(AtlasApiFactory factory)
             .GetProperty("accessToken").GetString()!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         return client;
+    }
+
+    /// <summary>Déclencheur à un coup, armé juste avant la requête visée.</summary>
+    private sealed class PreviousOwnerDeletion
+    {
+        private bool _armed;
+
+        public bool Consumed { get; private set; }
+
+        public void Arm() => _armed = true;
+
+        public bool TryConsume()
+        {
+            if (!_armed || Consumed)
+            {
+                return false;
+            }
+
+            Consumed = true;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Double de test d'<see cref="IDeviceRegistrationRepository"/> : une fois armé, efface le compte qui détient le token
+    /// juste après que <c>RegisterDeviceHandler</c> a lu son enregistrement — vraie <see cref="DeleteAccountCommand"/>
+    /// dans sa propre portée (cascade), comme un <c>DELETE /account</c> concurrent. Le reste est délégué.
+    /// </summary>
+    private sealed class DeletingPreviousOwnerAfterRead(
+        IDeviceRegistrationRepository inner,
+        IServiceScopeFactory scopes,
+        PreviousOwnerDeletion deletion) : IDeviceRegistrationRepository
+    {
+        public async Task<DeviceRegistration?> GetByTokenAsync(string token, CancellationToken ct = default)
+        {
+            DeviceRegistration? read = await inner.GetByTokenAsync(token, ct);
+            if (read is not null && deletion.TryConsume())
+            {
+                await using AsyncServiceScope scope = scopes.CreateAsyncScope();
+                Result deleted = await scope.ServiceProvider.GetRequiredService<ISender>()
+                    .Send(new DeleteAccountCommand(read.UserId.Value), ct);
+                deleted.IsSuccess.Should().BeTrue();
+            }
+
+            return read;
+        }
+
+        public Task<DeviceRegistration?> GetByIdAsync(DeviceRegistrationId id, CancellationToken ct = default) =>
+            inner.GetByIdAsync(id, ct);
+
+        public Task<IReadOnlyList<DeviceRegistration>> GetByUserAsync(UserId userId, CancellationToken ct = default) =>
+            inner.GetByUserAsync(userId, ct);
+
+        public Task AddAsync(DeviceRegistration registration, CancellationToken ct = default) =>
+            inner.AddAsync(registration, ct);
+
+        public Task RemoveAsync(DeviceRegistration registration, CancellationToken ct = default) =>
+            inner.RemoveAsync(registration, ct);
+
+        public Task DeleteByTokenOfOtherUsersAsync(string token, UserId userId, CancellationToken ct = default) =>
+            inner.DeleteByTokenOfOtherUsersAsync(token, userId, ct);
     }
 }

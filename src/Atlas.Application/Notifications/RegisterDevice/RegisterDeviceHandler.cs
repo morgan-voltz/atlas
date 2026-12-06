@@ -27,7 +27,8 @@ internal sealed class RegisterDeviceHandler(
         DateTimeOffset now = clock.UtcNow;
 
         // Upsert sur le token : si le client renvoie le même token (refresh, re-install), on touche au lieu de doublonner.
-        DeviceRegistration? existing = await devices.GetByTokenAsync(request.Token.Trim(), cancellationToken);
+        string token = request.Token.Trim();
+        DeviceRegistration? existing = await devices.GetByTokenAsync(token, cancellationToken);
         if (existing is not null && existing.UserId == userId)
         {
             existing.Touch(now);
@@ -42,7 +43,9 @@ internal sealed class RegisterDeviceHandler(
             // l'appareil ne reçoit plus les notifications de l'ancien compte — et un enregistrement neuf est créé,
             // sans rien reprendre de l'ancien (identifiant, étiquette, dates). Réponse identique à un premier
             // enregistrement : rien ne révèle au compte courant que ce token était connu, ni de quel compte.
-            await devices.RemoveAsync(existing, cancellationToken);
+            // Suppression ensembliste, pas celle de l'entité lue : si l'enregistrement a disparu entre-temps (compte
+            // effacé, appareil retiré, token mort nettoyé), il n'y a plus rien à supprimer, et pas d'erreur 500.
+            await devices.DeleteByTokenOfOtherUsersAsync(token, userId, cancellationToken);
         }
 
         var registration = DeviceRegistration.Register(userId, platform, request.Token, request.Label, now);
