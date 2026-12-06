@@ -948,8 +948,9 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   timeline pendant l'abonnement puis vide après désabonnement. `14-Veille-Packs` et
   `22-Veille-Marketplace` réalignés sur l'API réelle (`cabinet-pi`, Apply / Sync 200,
   `authorUserId` / `visibility`, deux comptes). Commande locale par défaut :
-  `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ;
-  `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
+  `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ; tests de
+  non-régression des gardes sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur
+  local) ; `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
 
 ### Sécurité
 
