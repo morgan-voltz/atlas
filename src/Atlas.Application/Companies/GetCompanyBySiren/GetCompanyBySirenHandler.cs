@@ -64,13 +64,13 @@ internal sealed class GetCompanyBySirenHandler(
 
         return new CompanyDto(
             uniteLegale.Siren.Value,
-            uniteLegale.Denomination,
+            uniteLegale.Denomination ?? "(dénomination non disponible)",
             uniteLegale.FormeJuridique,
             uniteLegale.ActivitePrincipale?.Code,
             uniteLegale.ActivitePrincipale?.Label,
             address,
             uniteLegale.DateCreation,
-            uniteLegale.IsDiffusible,
+            uniteLegale.StatutDiffusion == StatutDiffusion.Diffusible,
             dirigeants);
     }
 }

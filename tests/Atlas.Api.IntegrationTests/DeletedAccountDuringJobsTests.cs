@@ -284,8 +284,10 @@ public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
         return FeedItem.Create(source.Id, title, $"https://jobs.test/{Guid.NewGuid():N}", null, now, null, now);
     }
 
+    /// <summary>Fiche d'une personne morale diffusible (statut « O ») : sa dénomination peut être conservée.</summary>
     private static UniteLegale Unite(Siren siren, string denomination) =>
-        new(siren, denomination, "SAS", null, null, null, IsDiffusible: true, Dirigeants: []);
+        new(siren, denomination, "SAS", null, null, null, StatutDiffusion.Diffusible, TypePersonne.Morale,
+            OppositionProspection: null, Dirigeants: []);
 
     /// <summary>Nom propre à un test : les jobs parcourent toute la base partagée par la collection.</summary>
     private static string UniqueCompanyName() => $"Societe{Guid.NewGuid():N}"[..20];

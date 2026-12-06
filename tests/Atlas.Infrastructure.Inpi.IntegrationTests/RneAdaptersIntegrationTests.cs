@@ -240,7 +240,8 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
         company.Adresse!.City.Should().Be("Boulogne-Billancourt");
         company.Adresse!.Line.Should().Be("122 AV du General Leclerc");
         company.DateCreation.Should().Be(new DateOnly(1990, 1, 15));
-        company.IsDiffusible.Should().BeTrue();
+        company.StatutDiffusion.Should().Be(StatutDiffusion.Diffusible);
+        company.TypePersonne.Should().Be(TypePersonne.Morale);
         company.Dirigeants.Should().ContainSingle(dirigeant => dirigeant.Nom == "Dupont");
         _rneLog.Warnings.Should().BeEmpty();
     }

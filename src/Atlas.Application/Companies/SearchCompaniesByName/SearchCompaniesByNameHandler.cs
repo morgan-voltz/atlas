@@ -44,7 +44,7 @@ internal sealed class SearchCompaniesByNameHandler(
         IReadOnlyList<CompanySummaryDto> items = page.Items
             .Select(summary => new CompanySummaryDto(
                 summary.Siren.Value,
-                summary.Denomination,
+                summary.Denomination ?? "(dénomination non disponible)",
                 summary.Ville,
                 summary.ActivitePrincipale?.Code))
             .ToList();

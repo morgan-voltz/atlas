@@ -62,7 +62,9 @@ public class RefreshFavoritesHandlerTests
             naf is null ? null : new Naf(naf, "Activité"),
             new Address("1 rue de la Paix", "75001", "Paris", "France"),
             new DateOnly(2010, 1, 1),
-            IsDiffusible: true,
+            StatutDiffusion.Diffusible,
+            TypePersonne.Morale,
+            OppositionProspection: null,
             Dirigeants: []);
 
     [Fact]

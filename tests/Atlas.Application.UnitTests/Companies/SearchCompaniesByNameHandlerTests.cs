@@ -29,8 +29,8 @@ public class SearchCompaniesByNameHandlerTests
         GiveConnectedAccount();
         var page = new PagedResult<CompanySummary>(
             [
-                new CompanySummary(Siren.Create("552032534").Value!, "RENAULT", "Boulogne-Billancourt", new Naf("2910Z", null)),
-                new CompanySummary(Siren.Create("954506077").Value!, "RENAULT TRUCKS", "Saint-Priest", null),
+                new CompanySummary(Siren.Create("552032534").Value!, "RENAULT", "Boulogne-Billancourt", new Naf("2910Z", null), StatutDiffusion.Diffusible, TypePersonne.Morale),
+                new CompanySummary(Siren.Create("954506077").Value!, "RENAULT TRUCKS", "Saint-Priest", null, StatutDiffusion.Diffusible, TypePersonne.Morale),
             ],
             Page: 1,
             PageSize: 20,

@@ -96,6 +96,8 @@ public class GetCompanyBySirenHandlerTests
             new Naf("2910Z", "Construction de véhicules automobiles"),
             new Address("13 quai Le Gallo", "92100", "Boulogne-Billancourt", "France"),
             new DateOnly(1990, 1, 1),
-            IsDiffusible: true,
+            StatutDiffusion.Diffusible,
+            TypePersonne.Morale,
+            OppositionProspection: null,
             [new Dirigeant("Jean Dupont", "Président")]);
 }
