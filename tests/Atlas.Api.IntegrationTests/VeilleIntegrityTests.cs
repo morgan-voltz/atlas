@@ -12,7 +12,7 @@ namespace Atlas.Api.IntegrationTests;
 
 /// <summary>
 /// Intégrité de la veille, de bout en bout avec des comptes réels : format et espace de noms des codes de packs
-/// utilisateurs.
+/// utilisateurs et en-tête <c>Location</c> de leur création.
 /// </summary>
 /// <remarks>
 /// Abonnements amorcés directement en base : créer une source par l'API exige un fetch RSS réel (cf.
@@ -45,6 +45,23 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
         body.GetProperty("code").GetString().Should().Be("validation.failed");
         body.GetProperty("errors").TryGetProperty("Code", out _).Should().BeTrue();
         (await GetAuthoredAsync(author.Client)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Created_user_pack_location_points_to_an_existing_resource_that_lists_it()
+    {
+        TestUser author = await RegisterAsync("auteur");
+        Guid subscriptionId = await SeedSubscriptionAsync(author.Id);
+
+        (string code, HttpResponseMessage created) = await CreatePackAsync(author, subscriptionId);
+
+        Uri location = created.Headers.Location!;
+        location.OriginalString.Should().Be("/veille/packs/mine/authored");
+        HttpResponseMessage followed = await author.Client.GetAsync(location);
+        followed.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await followed.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()
+            .Select(pack => pack.GetProperty("code").GetString())
+            .Should().Contain(code);
     }
 
     // ---- Helpers ----
@@ -86,6 +103,17 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
         await db.SaveChangesAsync();
 
         return subscription.Id.Value;
+    }
+
+    private static async Task<(string Code, HttpResponseMessage Created)> CreatePackAsync(TestUser author, Guid subscriptionId)
+    {
+        string code = $"u-integrite-{Guid.NewGuid():N}";
+        HttpResponseMessage created = await author.Client.PostAsJsonAsync(
+            "/veille/packs/user",
+            new { code, name = "Pack intégrité", description = "desc", subscriptionIds = new[] { subscriptionId } });
+
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        return (code, created);
     }
 
     private static async Task<IReadOnlyList<JsonElement>> GetAuthoredAsync(HttpClient client)
