@@ -194,7 +194,8 @@ public sealed class VeillePack : Entity<VeillePackId>
         if (!IsWellFormedCode(normalizedCode))
         {
             return Result<VeillePack>.Fail(VeilleErrors.InvalidVeillePack(
-                $"code requis : minuscules sans accent, chiffres et tirets simples (≤ {MaxCodeLength} caractères)."));
+                $"code requis : lettres sans accent (enregistrées en minuscules), chiffres et tirets simples "
+                + $"(≤ {MaxCodeLength} caractères)."));
         }
 
         // Espaces de noms disjoints (F-049) : un pack utilisateur porte le préfixe « u- », un pack système jamais.

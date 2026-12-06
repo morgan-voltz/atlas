@@ -19,8 +19,8 @@ internal sealed class CreateUserVeillePackValidator : AbstractValidator<CreateUs
             .WithMessage($"Le code ne doit pas dépasser {VeillePack.MaxCodeLength} caractères.")
             .Must(code => VeillePack.IsWellFormedCode(VeillePack.NormalizeCode(code)))
             .WithMessage(
-                "Le code ne peut contenir que des lettres minuscules sans accent, des chiffres et des tirets simples, "
-                + "sans tiret au début ni à la fin (ex. « u-veille-brevets »).")
+                "Le code ne peut contenir que des lettres sans accent (enregistrées en minuscules), des chiffres et "
+                + "des tirets simples, sans tiret au début ni à la fin (ex. « u-veille-brevets »).")
             .Must(code => VeillePack.IsUserNamespaceCode(VeillePack.NormalizeCode(code)))
             .WithMessage(
                 $"Le code d'un pack utilisateur doit commencer par « {VeillePack.UserCodePrefix} » : "

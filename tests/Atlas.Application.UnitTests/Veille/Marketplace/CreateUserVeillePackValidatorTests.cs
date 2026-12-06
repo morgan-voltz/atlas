@@ -35,7 +35,11 @@ public sealed class CreateUserVeillePackValidatorTests
     {
         ValidationResult result = _validator.Validate(Command(code));
 
-        CodeError(result).ErrorMessage.Should().Contain("tirets simples");
+        // Le message ne doit pas laisser croire que les majuscules sont refusées : « U-Ma-Veille » est accepté
+        // puis enregistré en minuscules (cf. Accepts_well_formed_codes_in_the_user_namespace).
+        CodeError(result).ErrorMessage.Should().Contain("tirets simples")
+            .And.Contain("enregistrées en minuscules")
+            .And.NotContain("lettres minuscules");
     }
 
     [Theory]
