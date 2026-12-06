@@ -2,6 +2,8 @@
 
 > **Statut** : ✅ Backend complet (29 mai 2026), client MAUI restant. **Toutes les plateformes push** sont livrées : **FCM** (Android + Web Push) JWT RS256, **APNs** (iOS + macOS) JWT ES256 HTTP/2, **WNS** (Windows desktop) OAuth2 `client_credentials` + Toast XML. Architecture : interface interne `IPlatformPushDispatcher` + `CompositeNotificationDispatcher` qui fan-out vers tous les adapters configurés en parallèle, avec isolation des erreurs. Cleanup auto des tokens morts (FCM : 404 / UNREGISTERED ; APNs : 410 / BadDeviceToken ; WNS : 410 / 404). Bascule DI : ≥ 1 plateforme configurée → composite ; aucune → `LoggingNotificationDispatcher` (dev). Ports + endpoints (28 mai) : entité `DeviceRegistration`, port `INotificationDispatcher`, API `POST/DELETE/GET /devices`. **Reste** : client MAUI (récupération du token natif par plateforme + `POST /devices` au démarrage).
 
+> **Correctif (6 décembre 2026, `docs/17` §11)** : `POST /devices` avec un token encore enregistré par un **autre** compte (autre compte connecté sur l'appareil) répondait 500 (index unique sur le token). Le token appartient désormais au compte connecté : l'ancien enregistrement est supprimé (l'appareil ne reçoit plus les notifications de l'ancien compte) et un nouveau est créé, sans rien reprendre de l'ancien ; la réponse est celle d'un premier enregistrement (rien ne révèle que le token était connu).
+
 **Description** : alertes envoyées en push sur l'app mobile MAUI en complément des emails. Étendu pour couvrir aussi le desktop (Windows / macOS).
 
 **Valeur user** : immédiateté de l'information.

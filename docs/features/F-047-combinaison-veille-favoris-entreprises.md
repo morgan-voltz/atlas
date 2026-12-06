@@ -4,6 +4,8 @@
 
 > **Architecture liée** : le volet 1 (tagging RSS → favoris) est la **première implémentation** de `INameInTextMatcher` formalisé par **ADR-014** (matching conservateur unifié — la doctrine ADR-012 incarnée dans `MatchCandidate`). À l'arrivée de F-031 et F-055/F-057, le noyau de normalisation des noms (`ICompanyNameNormalizer`) sera extrait à partir du code d'ici.
 
+> **Robustesse (6 décembre 2026, `docs/17` §11)** : le matching enregistrait toutes les mentions en une fois ; un compte supprimé pendant le passage faisait échouer l'enregistrement de **tous** les comptes, et l'évaluation des règles (chaînée après dans `FeedPollingJob`) n'était pas lancée. Enregistrement par compte via `PerUserSaver` : le compte disparu est ignoré, les autres sont enregistrés.
+
 **Description** : feature **différenciante phare** : la timeline affiche **aussi** les évolutions des entreprises favorites du user (mises à jour RNE, dépôts BODACC, articles RSS mentionnant le nom de l'entreprise). Tout au même endroit.
 
 **Valeur user** : c'est LE feature qui justifie le projet face à un Feedly ou un Pappers seuls. **L'argument commercial central de la veille.**

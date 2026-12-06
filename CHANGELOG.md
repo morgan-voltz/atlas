@@ -977,6 +977,28 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   connexion (`POST /inpi/connection`) alimente le cache (`InpiTokenCache`) que lit le client RNE ;
   lier un compte puis faire sa première requête RNE ne coûte plus qu'un `sso/login` au lieu de deux.
 
+### Corrigé
+
+- **Erreurs 500 évitables (6 décembre 2026)** : contraintes de la base violées de façon prévisible.
+  - `POST /devices` avec un token push encore enregistré par un **autre** compte (autre compte
+    connecté sur l'appareil) répondait 500 (index unique sur le token) : le token est réattribué
+    au compte connecté — ancien enregistrement supprimé (l'appareil ne reçoit plus les
+    notifications de l'ancien compte), nouvel enregistrement sans rien reprendre de l'ancien,
+    réponse identique à un premier enregistrement.
+  - Jobs de fond (favoris F-019, BODACC F-048, matching F-047, règles F-046) : un compte supprimé
+    pendant le job (cascade RGPD) faisait échouer l'enregistrement — clé étrangère ou ligne déjà
+    effacée — et interrompait **tout** le job jusqu'au retry Hangfire (BODACC et matching
+    perdaient les écritures de tous les comptes). Enregistrement par compte (`PerUserSaver`,
+    nouveau `IUnitOfWork.DiscardPendingChanges`) : le compte disparu est ignoré et journalisé,
+    les autres sont traités ; tout autre échec fait toujours échouer le job.
+  - Polling BODACC : une annonce remontée pour plusieurs SIREN suivis par un même compte n'y est
+    créée qu'une fois (sinon violation de l'index unique `(user_id, external_id)` à chaque
+    exécution).
+  - `POST /favorites/trademarks` : numéro de dépôt borné à 64 caractères (400 au lieu de 500) ;
+    `POST /feed/sources` : longueur de l'URL vérifiée aussi sous sa forme normalisée enregistrée
+    (400 au lieu de 500 après le fetch). Restent possibles (non déterministes) : les courses
+    entre deux insertions concurrentes d'une même valeur unique. Détail : `docs/17` §11.
+
 ### Sécurité
 
 - Mots de passe hachés avec **Argon2id**.

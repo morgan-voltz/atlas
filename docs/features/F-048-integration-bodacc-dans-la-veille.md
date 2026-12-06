@@ -4,6 +4,8 @@
 
 > **Architecture liée** : F-048 est la **première implémentation** du patron `IItemStreamMonitor<BodaccAnnouncement>` formalisé par **ADR-013** (substrat de surveillance — flux append-only, dédup par `ExternalId`). Le patron polling + dédup cross-users inventé ici est généralisé par le runner mutualisé qui sera extrait au moment de F-057.
 
+> **Robustesse (6 décembre 2026, `docs/17` §11)** : les événements sont enregistrés compte par compte (`PerUserSaver`) au lieu d'un seul `SaveChanges` en fin de job : un compte supprimé pendant le polling est ignoré sans faire perdre les événements des autres. Et une même annonce remontée pour plusieurs SIREN suivis par un compte n'y est plus créée qu'une fois (sinon violation de l'index unique `(user_id, external_id)`, job en échec à chaque exécution).
+
 **Description** : intégration du BODACC comme source de veille parmi d'autres, avec configuration fine (mots-clés, secteurs d'activité, tribunaux, types d'annonces).
 
 **Valeur user** : alertes temps réel sur des événements légaux significatifs (RJ d'un client, vente d'un fonds dans son secteur, etc.).
