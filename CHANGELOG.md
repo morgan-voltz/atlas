@@ -1053,12 +1053,16 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `POST /auth/register` (aucun email envoyé), `POST /favorites/companies` · `/trademarks` · `/patents`,
   `POST /veille/packs/user`, `POST /feed/sources` (source déjà suivie) ; `204` idempotent pour
   `POST /veille/packs/{code}/like` (compté une fois) ; un nouvel essai sur l'état relu pour
-  `POST /veille/packs/{code}/apply` · `/sync`, `PATCH /feed/items/{id}/state` (drapeaux cumulés),
+  `POST /veille/packs/{code}/apply` · `/sync`, `PATCH /feed/items/{id}/state` (drapeaux cumulés :
+  seuls les drapeaux modifiés sont écrits, ce qui ferme aussi le *lost update* préexistant entre deux
+  PATCH simultanés d'un état existant),
   `POST /devices` (« touch » ou transfert), `POST /inpi/connection` (sans second appel à l'INPI) et
   `POST /feed/sources` sur une URL nouvelle (abonnement à la source enregistrée par l'autre requête,
   sans second fetch). Les conflits traduits sont journalisés en `Information` (index et règle, sans
   valeur). Restent non traduites : les exécutions concurrentes d'un même job de fond (rejouées par
-  Hangfire) et l'amorçage multi-instance. Détail, inventaire des 18 index et limites : `docs/17` §16.
+  Hangfire), l'amorçage multi-instance et un second conflit pendant le nouvel essai (troisième
+  écriture simultanée de la même valeur, observé sur `POST /devices` avec trois comptes). Détail,
+  inventaire des 18 index et limites : `docs/17` §16.
 
 ### Sécurité
 
