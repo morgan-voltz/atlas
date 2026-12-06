@@ -64,6 +64,8 @@ public sealed class PushNotificationSecurityTests(AtlasApiFactory factory) : IDi
             "http://db5.notify.windows.com/?token=AwYAAAB",
             "https://db5.notify.windows.com:8443/?token=AwYAAAB",
             "not-a-uri",
+            "https://db5p.n\u043Etify.windows.com/?token=AwYAAAB", // homographe (« о » cyrillique)
+            "https://\uFF44\uFF42\uFF15\uFF50.notify.windows.com/?token=AwYAAAB", // pleine chasse
         ];
 
         var accepted = new List<string>();
@@ -79,6 +81,51 @@ public sealed class PushNotificationSecurityTests(AtlasApiFactory factory) : IDi
 
         accepted.Should().BeEmpty("seul un ChannelUri https du domaine notify.windows.com est un canal WNS");
         (await ListDevicesAsync(client)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Registering_a_wns_channel_whose_host_idna_rejects_is_a_validation_error_not_a_server_error()
+    {
+        // Constat de revue (docs/17 §14) : Uri accepte ces hôtes Unicode, mais Uri.IdnHost lève UriFormatException ; lue
+        // sans précaution par la règle WNS (validateur), la requête répondait 500 au lieu de 400 validation.failed.
+        HttpClient client = await RegisterAndLoginAsync(factory);
+        string[] idnaRejected =
+        [
+            "https://a\u200Db.notify.windows.com/?token=AwYAAAB", // U+200D (ZWJ)
+            "https://db5p.notify.windows.com\uFF0Fattacker.example/?token=AwYAAAB", // « ／ » pleine chasse
+            "https://evil.com\uFF0F.notify.windows.com/?token=AwYAAAB",
+            "https://x.notify.windows\u2025com/?token=AwYAAAB", // « ‥ »
+        ];
+
+        var unexpected = new List<string>();
+        foreach (string channelUri in idnaRejected)
+        {
+            HttpResponseMessage response = await client.PostAsJsonAsync(
+                "/devices", new { platform = "WindowsWns", token = channelUri, label = "PC" });
+            string body = await response.Content.ReadAsStringAsync();
+            if (response.StatusCode != HttpStatusCode.BadRequest || !IsValidationErrorOnToken(body))
+            {
+                unexpected.Add($"{Uri.EscapeDataString(channelUri)} → {(int)response.StatusCode} {body}");
+            }
+        }
+
+        unexpected.Should().BeEmpty("un token mal formé est une erreur de validation sur Token, jamais une erreur 500");
+        (await ListDevicesAsync(client)).Should().BeEmpty();
+    }
+
+    private static bool IsValidationErrorOnToken(string body)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(body);
+            JsonElement root = document.RootElement;
+            return root.TryGetProperty("code", out JsonElement code) && code.GetString() == "validation.failed"
+                && root.TryGetProperty("errors", out JsonElement errors) && errors.TryGetProperty("Token", out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     [Fact]
@@ -142,11 +189,15 @@ public sealed class PushNotificationSecurityTests(AtlasApiFactory factory) : IDi
         await RegisterDeviceAsync(client, "ApnsIos", apnsToken);
         await RegisterDeviceAsync(client, "WindowsWns", wnsChannelUri);
 
-        // … et deux lignes héritées d'avant la validation (aucune migration) : un « ChannelUri » vers les métadonnées
-        // cloud et un « token » APNs qui réécrit le chemin de la requête envoyée à Apple.
+        // … et trois lignes héritées d'avant la validation (aucune migration) : un « ChannelUri » vers les métadonnées
+        // cloud, un ChannelUri dont l'hôte Unicode fait lever Uri.IdnHost (constat de revue : il bloquait toute la
+        // diffusion WNS du compte, sans jamais être purgé) et un « token » APNs qui réécrit le chemin de la requête
+        // envoyée à Apple.
         const string LegacySsrfChannel = "http://169.254.169.254/latest/meta-data/?token=legacy-wns-secret";
+        const string LegacyIdnaChannel = "https://a\u200Db.notify.windows.com/?token=legacy-idna-secret";
         const string LegacyApnsToken = "../../../legacy-apns-secret";
         Guid legacyWnsId = await InsertLegacyDeviceAsync(host, userId, DevicePlatform.WindowsWns, LegacySsrfChannel);
+        Guid legacyIdnaId = await InsertLegacyDeviceAsync(host, userId, DevicePlatform.WindowsWns, LegacyIdnaChannel);
         Guid legacyApnsId = await InsertLegacyDeviceAsync(host, userId, DevicePlatform.ApnsIos, LegacyApnsToken);
 
         logs.Clear();
@@ -171,7 +222,8 @@ public sealed class PushNotificationSecurityTests(AtlasApiFactory factory) : IDi
         string[] secrets =
         [
             fcmToken, apnsToken, wnsChannelUri, wnsChannelToken, LegacySsrfChannel, "legacy-wns-secret",
-            "legacy-apns-secret", FcmBearer, WnsBearer, WnsClientSecret, apnsJwt.Replace("bearer ", string.Empty, StringComparison.Ordinal),
+            LegacyIdnaChannel, "legacy-idna-secret", "legacy-apns-secret", FcmBearer, WnsBearer, WnsClientSecret,
+            apnsJwt.Replace("bearer ", string.Empty, StringComparison.Ordinal),
         ];
 
         using (new AssertionScope())
@@ -203,14 +255,15 @@ public sealed class PushNotificationSecurityTests(AtlasApiFactory factory) : IDi
             //    correctif, l'envoi FCM mal routé recevait un 404 du service simulé et le dispatcher supprimait
             //    l'appareil Android).
             List<DeviceRegistration> remaining = await ListDeviceRowsAsync(host, userId);
-            remaining.Select(device => device.Id.Value).Should().NotContain(new[] { legacyWnsId, legacyApnsId });
+            remaining.Select(device => device.Id.Value).Should().NotContain(new[] { legacyWnsId, legacyIdnaId, legacyApnsId });
             string[] remainingDevices = remaining.Select(device => $"{device.Platform} {device.Token}").ToArray();
             remainingDevices.Should().BeEquivalentTo(
                 new[] { $"FcmAndroid {fcmToken}", $"ApnsIos {apnsToken}", $"WindowsWns {wnsChannelUri}" },
                 "restent enregistrés : {0}",
                 string.Join(" | ", remainingDevices));
 
-            // 4. Aucun échec de dispatcher (exception de concurrence EF Core avant correctif).
+            // 4. Aucun échec de dispatcher (exception de concurrence EF Core avant correctif ; UriFormatException du
+            //    pré-contrôle WNS sur la ligne héritée à hôte Unicode, avant le correctif de revue).
             captured.Where(entry => entry.Level is LogLevel.Error or LogLevel.Critical)
                 .Select(entry => $"{entry.Category} : {entry.Message}")
                 .Should().BeEmpty("la diffusion ne doit échouer sur aucune plateforme");

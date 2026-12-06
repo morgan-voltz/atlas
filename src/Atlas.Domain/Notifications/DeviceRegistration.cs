@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using Atlas.Domain.Common;
 using Atlas.Domain.Users;
 
@@ -156,9 +157,17 @@ public sealed class DeviceRegistration : Entity<DeviceRegistrationId>
 
     /// <summary>
     /// Vrai si <paramref name="uri"/> est un ChannelUri WNS : <c>https</c> sur le port par défaut, sans identifiants
-    /// ni fragment, hôte DNS (jamais une IP littérale) égal à <see cref="WnsChannelDomain"/> ou à l'un de ses
-    /// sous-domaines — comparaison par libellés entiers, sur la forme ASCII de l'hôte. Aucune autre destination ne
-    /// reçoit le jeton d'accès WNS du serveur : ni adresse interne, ni métadonnées cloud, ni domaine tiers.
+    /// ni fragment, hôte DNS (jamais une IP littérale) <b>en ASCII</b>, égal à <see cref="WnsChannelDomain"/> ou à l'un
+    /// de ses sous-domaines — comparaison par libellés entiers. Aucune autre destination ne reçoit le jeton d'accès WNS
+    /// du serveur : ni adresse interne, ni métadonnées cloud, ni domaine tiers.
+    /// <para>
+    /// Règle totale : elle répond <c>false</c>, jamais par une exception (<c>docs/17</c> §14). L'hôte est lu tel que
+    /// <see cref="Uri"/> l'a analysé (<see cref="Uri.Host"/>), sans conversion IDNA : <see cref="Uri.IdnHost"/> lève une
+    /// <see cref="UriFormatException"/> sur des hôtes Unicode que <see cref="Uri"/> accepte pourtant (U+200D, « ／ »,
+    /// « ‥ »…), ce qui faisait répondre 500 à <c>POST /devices</c> et bloquait toute la diffusion WNS d'un compte
+    /// portant une telle ligne. Les ChannelUri émis par Microsoft sont en ASCII : un hôte Unicode (homographe, piège de
+    /// normalisation) est refusé ; en ASCII, la comparaison sans casse ne replie que <c>A</c>–<c>Z</c>.
+    /// </para>
     /// </summary>
     public static bool IsWnsChannelUri(Uri uri)
     {
@@ -174,7 +183,12 @@ public sealed class DeviceRegistration : Entity<DeviceRegistrationId>
             return false;
         }
 
-        string host = uri.IdnHost;
+        string host = uri.Host;
+        if (!Ascii.IsValid(host))
+        {
+            return false;
+        }
+
         return host.Equals(WnsChannelDomain, StringComparison.OrdinalIgnoreCase)
             || host.EndsWith("." + WnsChannelDomain, StringComparison.OrdinalIgnoreCase);
     }

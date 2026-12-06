@@ -73,6 +73,8 @@ public class DeviceHandlersTests
     [Theory]
     [InlineData("WindowsWns", "http://169.254.169.254/latest/meta-data/iam/security-credentials/")]
     [InlineData("WindowsWns", "https://attacker.example/?token=AwYAAAB")]
+    [InlineData("WindowsWns", "https://a\u200Db.notify.windows.com/?token=AwYAAAB")] // Uri.IdnHost lèverait
+    [InlineData("WindowsWns", "https://db5p.notify.windows.com\uFF0Fattacker.example/?token=AwYAAAB")]
     [InlineData("ApnsIos", "../../../3/device/x")]
     [InlineData("MacOsApns", "tok-mac")]
     public async Task Register_fails_with_invalid_token_when_its_form_does_not_match_the_platform(

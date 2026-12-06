@@ -165,6 +165,8 @@ public sealed class WnsNotificationDispatcherTests : IDisposable
     [InlineData("https://attacker.example/collect?token=legacy-secret")]
     [InlineData("https://db5p.notify.windows.com.attacker.example/?token=legacy-secret")]
     [InlineData("https://db5p.notify.windows.com@attacker.example/?token=legacy-secret")]
+    [InlineData("https://a\u200Db.notify.windows.com/?token=legacy-secret")] // Uri.IdnHost lèverait UriFormatException
+    [InlineData("https://db5p.notify.windows.com\uFF0Fattacker.example/?token=legacy-secret")]
     public async Task Dispatch_never_sends_the_wns_access_token_outside_the_wns_domain(string legacyChannelUri)
     {
         // SSRF + fuite du jeton WNS (docs/17 §14) : avant correctif, toute URL absolue enregistrée comme ChannelUri
@@ -188,12 +190,18 @@ public sealed class WnsNotificationDispatcherTests : IDisposable
             .Which.Should().Contain(legacy.Id.Value.ToString()).And.NotContain("legacy-secret");
     }
 
-    [Fact]
-    public async Task Dispatch_sends_only_to_the_wns_channel_when_a_legacy_channel_sits_next_to_it()
+    [Theory]
+    [InlineData("http://169.254.169.254/latest/meta-data/")]
+    [InlineData("https://a\u200Db.notify.windows.com/?token=legacy")]
+    [InlineData("https://x.notify.windows\u2025com/?token=legacy")]
+    public async Task Dispatch_sends_only_to_the_wns_channel_when_a_legacy_channel_sits_next_to_it(string legacyChannelUri)
     {
+        // Constat de revue (docs/17 §14) : sur un hôte que l'IDNA refuse, le pré-contrôle — hors du catch par appareil —
+        // levait UriFormatException (Uri.IdnHost) : aucun envoi, pas même au canal valide, et la ligne n'était jamais
+        // supprimée, donc l'échec se répétait à chaque notification.
         UserId userId = UserId.New();
         const string ChannelUri = "https://db5p.notify.windows.com/?token=valid";
-        DeviceRegistration legacy = LegacyWnsDevice(userId, "http://169.254.169.254/latest/meta-data/");
+        DeviceRegistration legacy = LegacyWnsDevice(userId, legacyChannelUri);
         _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>())
             .Returns(new List<DeviceRegistration> { legacy, NewWnsDevice(userId, ChannelUri) });
 

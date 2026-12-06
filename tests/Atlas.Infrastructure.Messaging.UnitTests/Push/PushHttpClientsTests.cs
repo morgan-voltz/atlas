@@ -214,6 +214,9 @@ public sealed class PushHttpClientsTests : IDisposable
     [InlineData(PushHttpClients.Wns, "https://127.0.0.1/?token=AwYAAAB")]
     [InlineData(PushHttpClients.Wns, "https://attacker.example/?token=AwYAAAB")]
     [InlineData(PushHttpClients.Wns, "https://db5p.notify.windows.com.attacker.example/?token=AwYAAAB")]
+    [InlineData(PushHttpClients.Wns, "https://db5p.notify.windows.com\uFF0Fattacker.example/?token=AwYAAAB")] // IdnHost lèverait
+    [InlineData(PushHttpClients.Fcm, "https://fcm.googleapis.com\uFF0Fattacker.example/v1/projects/atlas-unit/messages:send")]
+    [InlineData(PushHttpClients.Apns, "https://api.push.apple.com\u2025attacker.example/3/device/abcd")]
     public async Task A_send_client_refuses_any_destination_outside_its_service(string client, string destination)
     {
         // Dernier rempart au niveau HTTP : quel que soit le code appelant, aucun identifiant de service push ne part
@@ -257,6 +260,12 @@ public sealed class PushHttpClientsTests : IDisposable
     [InlineData("https://fcm.googleapis.com.attacker.example/x", false, false, false)]
     [InlineData("https://api.push.apple.com:2197/3/device/ab", false, false, false)]
     [InlineData("https://169.254.169.254/", false, false, false)]
+    // Hôtes Unicode : refusés sans conversion IDNA (Uri.IdnHost lève sur les deux premiers ; les deux derniers se
+    // normaliseraient en un hôte du service, mais aucun service push n'émet ni n'attend d'hôte Unicode).
+    [InlineData("https://fcm.googleapis.com\uFF0Fattacker.example/x", false, false, false)]
+    [InlineData("https://a\u200Db.notify.windows.com/?token=x", false, false, false)]
+    [InlineData("https://\uFF46\uFF43\uFF4D.googleapis.com/x", false, false, false)]
+    [InlineData("https://api\uFF0Epush.apple.com/3/device/ab", false, false, false)]
     public void Push_endpoints_are_https_hosts_of_each_service(string destination, bool fcm, bool apns, bool wns)
     {
         var uri = new Uri(destination);

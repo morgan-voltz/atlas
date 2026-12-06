@@ -40,6 +40,10 @@ public sealed class RegisterDeviceValidatorTests
     [InlineData("https://attacker.example/?token=AwYAAAB")]
     [InlineData("https://db5p.notify.windows.com.attacker.example/?token=AwYAAAB")]
     [InlineData("https://db5p.notify.windows.com:8443/?token=AwYAAAB")]
+    // Hôtes Unicode pour lesquels Uri.IdnHost lève UriFormatException : la validation levait (500) au lieu d'échouer.
+    [InlineData("https://a\u200Db.notify.windows.com/?token=AwYAAAB")]
+    [InlineData("https://db5p.notify.windows.com\uFF0Fattacker.example/?token=AwYAAAB")]
+    [InlineData("https://x.notify.windows\u2024com/?token=AwYAAAB")]
     public void Wns_channel_outside_the_wns_domain_fails_on_the_token(string channelUri)
     {
         // docs/17 §14 : le ChannelUri reçoit le jeton d'accès WNS du serveur ; hors notify.windows.com, c'est un SSRF.

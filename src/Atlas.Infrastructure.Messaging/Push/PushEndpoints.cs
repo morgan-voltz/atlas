@@ -1,3 +1,4 @@
+using System.Text;
 using Atlas.Domain.Notifications;
 
 namespace Atlas.Infrastructure.Messaging.Push;
@@ -23,10 +24,15 @@ internal static class PushEndpoints
 
     public static bool IsWns(Uri uri) => DeviceRegistration.IsWnsChannelUri(uri);
 
+    /// <summary>
+    /// Hôte lu sans conversion IDNA (<see cref="Uri.Host"/>, en ASCII seulement), comme pour WNS : <see cref="Uri.IdnHost"/>
+    /// lève une <see cref="UriFormatException"/> sur certains hôtes Unicode, et la garde doit refuser, pas lever.
+    /// </summary>
     private static bool IsHttpsHost(Uri uri, string host) =>
         uri.IsAbsoluteUri
         && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal)
         && uri.IsDefaultPort
         && uri.UserInfo.Length == 0
-        && string.Equals(uri.IdnHost, host, StringComparison.OrdinalIgnoreCase);
+        && Ascii.IsValid(uri.Host)
+        && string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase);
 }
