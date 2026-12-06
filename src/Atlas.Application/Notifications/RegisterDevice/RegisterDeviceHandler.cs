@@ -18,16 +18,23 @@ internal sealed class RegisterDeviceHandler(
             return Result<Guid>.Fail(DeviceRegistrationErrors.InvalidToken);
         }
 
-        if (!Enum.TryParse<DevicePlatform>(request.Platform, ignoreCase: true, out DevicePlatform platform))
+        if (!DevicePlatformParser.TryParse(request.Platform, out DevicePlatform platform))
         {
             return Result<Guid>.Fail(DeviceRegistrationErrors.InvalidPlatform(request.Platform ?? string.Empty));
+        }
+
+        // Forme du token selon la plateforme (docs/17 §14) : déjà refusée par le validateur (400 validation.failed) ;
+        // ce filet évite qu'un appel sans validateur ne lève l'ArgumentException de DeviceRegistration.Register (500).
+        string token = request.Token.Trim();
+        if (!DeviceRegistration.IsWellFormedToken(platform, token))
+        {
+            return Result<Guid>.Fail(DeviceRegistrationErrors.InvalidToken);
         }
 
         var userId = new UserId(request.UserId);
         DateTimeOffset now = clock.UtcNow;
 
         // Upsert sur le token : si le client renvoie le même token (refresh, re-install), on touche au lieu de doublonner.
-        string token = request.Token.Trim();
         DeviceRegistration? existing = await devices.GetByTokenAsync(token, cancellationToken);
         if (existing is not null && existing.UserId == userId)
         {

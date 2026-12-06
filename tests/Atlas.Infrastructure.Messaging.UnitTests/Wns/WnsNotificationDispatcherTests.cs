@@ -6,6 +6,7 @@ using Atlas.Domain.Notifications;
 using Atlas.Domain.Users;
 using Atlas.Infrastructure.Messaging.Push.Wns;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -27,9 +28,9 @@ public sealed class WnsNotificationDispatcherTests : IDisposable
 
     public void Dispose() => _handler.Dispose();
 
-    private WnsNotificationDispatcher CreateDispatcher() => new(
+    private WnsNotificationDispatcher CreateDispatcher(ILogger<WnsNotificationDispatcher>? logger = null) => new(
         new HttpClient(_handler), _tokenProvider, _devices, _unitOfWork,
-        NullLogger<WnsNotificationDispatcher>.Instance);
+        logger ?? NullLogger<WnsNotificationDispatcher>.Instance);
 
     private static DeviceRegistration NewWnsDevice(UserId userId, string channelUri) =>
         DeviceRegistration.Register(userId, DevicePlatform.WindowsWns, channelUri, "PC bureau", Now);
@@ -146,7 +147,7 @@ public sealed class WnsNotificationDispatcherTests : IDisposable
     public async Task Dispatch_removes_device_when_channelUri_is_not_a_valid_absolute_uri()
     {
         UserId userId = UserId.New();
-        DeviceRegistration device = NewWnsDevice(userId, "not-a-uri");
+        DeviceRegistration device = LegacyWnsDevice(userId, "not-a-uri");
         _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>())
             .Returns(new List<DeviceRegistration> { device });
 
@@ -154,6 +155,64 @@ public sealed class WnsNotificationDispatcherTests : IDisposable
 
         await _devices.Received(1).RemoveAsync(device, Arg.Any<CancellationToken>());
         _handler.Requests.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("http://169.254.169.254/latest/meta-data/iam/security-credentials/?token=legacy-secret")]
+    [InlineData("https://169.254.169.254/latest/meta-data/?token=legacy-secret")]
+    [InlineData("https://127.0.0.1:6379/?token=legacy-secret")]
+    [InlineData("https://atlas-postgres/?token=legacy-secret")]
+    [InlineData("https://attacker.example/collect?token=legacy-secret")]
+    [InlineData("https://db5p.notify.windows.com.attacker.example/?token=legacy-secret")]
+    [InlineData("https://db5p.notify.windows.com@attacker.example/?token=legacy-secret")]
+    public async Task Dispatch_never_sends_the_wns_access_token_outside_the_wns_domain(string legacyChannelUri)
+    {
+        // SSRF + fuite du jeton WNS (docs/17 §14) : avant correctif, toute URL absolue enregistrée comme ChannelUri
+        // recevait le toast et « Authorization: Bearer <jeton d'accès WNS> ». Une ligne antérieure à la validation de
+        // POST /devices est supprimée sans requête — et sans même obtenir de jeton d'accès.
+        UserId userId = UserId.New();
+        DeviceRegistration legacy = LegacyWnsDevice(userId, legacyChannelUri);
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>())
+            .Returns(new List<DeviceRegistration> { legacy });
+        var logger = new CapturingLogger<WnsNotificationDispatcher>();
+
+        await CreateDispatcher(logger).DispatchAsync(userId, NewPayload(), CancellationToken.None);
+
+        _handler.Requests.Should().BeEmpty();
+        await _tokenProvider.DidNotReceive().GetAccessTokenAsync(Arg.Any<CancellationToken>());
+        await _devices.Received(1).RemoveAsync(legacy, Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+
+        // Le ChannelUri est un secret porteur : jamais dans le journal, seul l'identifiant de l'appareil y figure.
+        logger.Messages.Should().ContainSingle()
+            .Which.Should().Contain(legacy.Id.Value.ToString()).And.NotContain("legacy-secret");
+    }
+
+    [Fact]
+    public async Task Dispatch_sends_only_to_the_wns_channel_when_a_legacy_channel_sits_next_to_it()
+    {
+        UserId userId = UserId.New();
+        const string ChannelUri = "https://db5p.notify.windows.com/?token=valid";
+        DeviceRegistration legacy = LegacyWnsDevice(userId, "http://169.254.169.254/latest/meta-data/");
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>())
+            .Returns(new List<DeviceRegistration> { legacy, NewWnsDevice(userId, ChannelUri) });
+
+        await CreateDispatcher().DispatchAsync(userId, NewPayload(), CancellationToken.None);
+
+        _handler.Requests.Should().ContainSingle().Which.RequestUri!.AbsoluteUri.Should().Be(ChannelUri);
+        await _devices.Received(1).RemoveAsync(legacy, Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    /// Appareil enregistré avant la validation des ChannelUri : créé valide puis token forcé, comme le fait la
+    /// réhydratation EF Core d'une ligne existante.
+    /// </summary>
+    private static DeviceRegistration LegacyWnsDevice(UserId userId, string token)
+    {
+        DeviceRegistration device = NewWnsDevice(userId, "https://placeholder.notify.windows.com/?token=x");
+        typeof(DeviceRegistration).GetProperty(nameof(DeviceRegistration.Token))!.SetValue(device, token);
+        return device;
     }
 
     [Fact]
@@ -168,6 +227,24 @@ public sealed class WnsNotificationDispatcherTests : IDisposable
         await CreateDispatcher().DispatchAsync(userId, NewPayload(), CancellationToken.None);
 
         await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
     }
 
     private sealed class FakeHttpMessageHandler : HttpMessageHandler

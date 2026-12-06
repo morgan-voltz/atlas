@@ -12,8 +12,11 @@ namespace Atlas.Infrastructure.Messaging.Push.Wns;
 
 /// <summary>
 /// Pousse les notifications vers Windows desktop (UWP / WinUI / MAUI-Windows) via WNS (F-020).
-/// La cible HTTP est l'<c>ChannelUri</c> stockée dans <see cref="DeviceRegistration.Token"/>
+/// La cible HTTP est le <c>ChannelUri</c> stocké dans <see cref="DeviceRegistration.Token"/>
 /// — chaque device a son propre endpoint, pas de <c>BaseAddress</c> partagée.
+/// Le jeton d'accès WNS du serveur accompagne chaque envoi : il ne part que vers un ChannelUri du domaine
+/// <c>notify.windows.com</c> (<see cref="DeviceRegistration.TryParseWnsChannelUri"/>, <c>docs/17</c> §14) ; tout
+/// autre token (ligne antérieure à la validation de <c>POST /devices</c>) est supprimé sans envoi.
 /// Payload : XML toast ToastGeneric avec deux <c>text</c> (Title + Body). Données utilisateur
 /// sérialisées en JSON dans l'attribut <c>launch</c> (récupéré côté app via <c>e.Argument</c>).
 /// Cleanup auto sur 410 Gone et 404 NotFound — le ChannelUri est mort.
@@ -39,27 +42,56 @@ internal sealed class WnsNotificationDispatcher(
             return;
         }
 
+        // Contrôle à l'envoi (défense en profondeur, en plus de la validation de POST /devices) : un ChannelUri hors
+        // du domaine WNS — adresse interne, métadonnées cloud, domaine tiers — ne reçoit ni requête ni jeton d'accès,
+        // et l'enregistrement est supprimé. L'envoi part ensuite vers l'Uri vérifiée, pas vers une relecture de la
+        // chaîne. Jamais le ChannelUri dans le journal : c'est un secret porteur.
+        var channels = new List<(DeviceRegistration Device, Uri ChannelUri)>(wnsDevices.Count);
+        bool devicesRemoved = false;
+        foreach (DeviceRegistration device in wnsDevices)
+        {
+            if (DeviceRegistration.TryParseWnsChannelUri(device.Token, out Uri? channelUri))
+            {
+                channels.Add((device, channelUri));
+                continue;
+            }
+
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "WNS : ChannelUri invalide ou hors du domaine {WnsDomain} pour device {DeviceId}, "
+                    + "suppression sans envoi.",
+                    DeviceRegistration.WnsChannelDomain,
+                    device.Id.Value);
+            }
+            await devices.RemoveAsync(device, ct);
+            devicesRemoved = true;
+        }
+
+        if (channels.Count > 0 && await SendToChannelsAsync(channels, payload, ct))
+        {
+            devicesRemoved = true;
+        }
+
+        if (devicesRemoved)
+        {
+            await unitOfWork.SaveChangesAsync(ct);
+        }
+    }
+
+    /// <summary>Envoie le toast à chaque ChannelUri vérifié ; vrai si un ChannelUri mort a été supprimé.</summary>
+    private async Task<bool> SendToChannelsAsync(
+        List<(DeviceRegistration Device, Uri ChannelUri)> channels,
+        NotificationPayload payload,
+        CancellationToken ct)
+    {
         string accessToken = await tokenProvider.GetAccessTokenAsync(ct);
         string toastXml = BuildToastXml(payload);
         bool devicesRemoved = false;
 
-        foreach (DeviceRegistration device in wnsDevices)
+        foreach ((DeviceRegistration device, Uri channelUri) in channels)
         {
             ct.ThrowIfCancellationRequested();
-
-            // L'URL du push est le ChannelUri stocké dans Token — URL absolue.
-            if (!Uri.TryCreate(device.Token, UriKind.Absolute, out Uri? channelUri))
-            {
-                if (logger.IsEnabled(LogLevel.Warning))
-                {
-                    logger.LogWarning(
-                        "WNS : ChannelUri invalide pour device {DeviceId}, suppression.",
-                        device.Id.Value);
-                }
-                await devices.RemoveAsync(device, ct);
-                devicesRemoved = true;
-                continue;
-            }
 
             using var request = new HttpRequestMessage(HttpMethod.Post, channelUri)
             {
@@ -109,10 +141,7 @@ internal sealed class WnsNotificationDispatcher(
             }
         }
 
-        if (devicesRemoved)
-        {
-            await unitOfWork.SaveChangesAsync(ct);
-        }
+        return devicesRemoved;
     }
 
     /// <summary>

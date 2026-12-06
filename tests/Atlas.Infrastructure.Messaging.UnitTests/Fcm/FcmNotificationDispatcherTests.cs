@@ -46,7 +46,7 @@ public sealed class FcmNotificationDispatcherTests : IDisposable
         _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>())
             .Returns(new List<DeviceRegistration>
             {
-                DeviceRegistration.Register(userId, DevicePlatform.ApnsIos, "apns-tok", null, Now),
+                DeviceRegistration.Register(userId, DevicePlatform.ApnsIos, "a1b2c3d4", null, Now),
             });
 
         await CreateDispatcher().DispatchAsync(userId, NewPayload(), CancellationToken.None);

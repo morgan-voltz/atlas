@@ -11,6 +11,9 @@ namespace Atlas.Infrastructure.Messaging.Push.Apns;
 
 /// <summary>
 /// Pousse les notifications vers iOS et macOS via l'API APNs HTTP/2 (F-020).
+/// Le token d'appareil est inséré dans le chemin de l'envoi (<c>/3/device/{token}</c>) : seul un token hexadécimal
+/// (<see cref="DeviceRegistration.IsApnsDeviceToken"/>, <c>docs/17</c> §14) est envoyé ; tout autre token (ligne
+/// antérieure à la validation de <c>POST /devices</c>) est supprimé sans envoi.
 /// Cleanup auto sur 410 (Unregistered) et 400 (BadDeviceToken) — les tokens morts sont
 /// supprimés silencieusement. Échecs transitoires : loggés et passés.
 /// </summary>
@@ -40,6 +43,47 @@ internal sealed class ApnsNotificationDispatcher(
             return;
         }
 
+        // Contrôle à l'envoi : un token qui n'est pas hexadécimal réécrirait l'URL de la requête (« / », « ? », « .. »)
+        // envoyée à Apple avec le jeton fournisseur du serveur. Ni requête ni jeton : l'enregistrement est supprimé.
+        bool devicesRemoved = false;
+        var validDevices = new List<DeviceRegistration>(apnsDevices.Count);
+        foreach (DeviceRegistration device in apnsDevices)
+        {
+            if (DeviceRegistration.IsApnsDeviceToken(device.Token))
+            {
+                validDevices.Add(device);
+                continue;
+            }
+
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "APNs : token non hexadécimal pour device {DeviceId}, suppression sans envoi.",
+                    device.Id.Value);
+            }
+            await devices.RemoveAsync(device, ct);
+            devicesRemoved = true;
+        }
+
+        if (validDevices.Count > 0 && await SendToDevicesAsync(validDevices, payload, ct))
+        {
+            devicesRemoved = true;
+        }
+
+        if (devicesRemoved)
+        {
+            await unitOfWork.SaveChangesAsync(ct);
+        }
+    }
+
+    /// <summary>
+    /// Envoie la notification à chaque appareil au token vérifié ; vrai si un token mort a été supprimé.
+    /// </summary>
+    private async Task<bool> SendToDevicesAsync(
+        List<DeviceRegistration> apnsDevices,
+        NotificationPayload payload,
+        CancellationToken ct)
+    {
         string providerToken = await tokenProvider.GetTokenAsync(ct);
         bool devicesRemoved = false;
 
@@ -89,10 +133,7 @@ internal sealed class ApnsNotificationDispatcher(
             }
         }
 
-        if (devicesRemoved)
-        {
-            await unitOfWork.SaveChangesAsync(ct);
-        }
+        return devicesRemoved;
     }
 
     private HttpRequestMessage BuildRequest(DeviceRegistration device, NotificationPayload payload, string providerToken)
