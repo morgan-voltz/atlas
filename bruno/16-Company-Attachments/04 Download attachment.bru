@@ -38,13 +38,15 @@ tests {
 }
 
 docs {
-  F-013 — Téléchargement de la pièce capturée par « 03 List attachments » : l'API relaie le PDF
-  de l'INPI (`application/pdf`, `Content-Disposition: attachment`).
+  F-013 — Téléchargement de la pièce capturée par « 03 List attachments ». L'API relit la liste
+  INPI du SIREN pour en déduire la famille de la pièce, donc la route INPI
+  (`/api/actes/{id}/download` ou `/api/bilans/{id}/download`, doc INPI mai 2024) et sa
+  confidentialité, puis relaie le binaire après avoir vérifié qu'il s'agit d'un PDF (signature
+  `%PDF-`) : `application/pdf`, `Content-Disposition: attachment; filename={siren}_{acte|bilan}_{dateDépôt}_{id}.pdf`.
+  2 appels INPI (liste + téléchargement) : rate limiting `expensive` (20 req/min/compte, 429 au-delà).
 
-  ⚠️ Échoue tant que le correctif F-013 (`fix/F-013-telechargement-rne` : route de téléchargement
-  INPI par famille acte / bilan, confidentialité lue sur le champ `confidentiality`) n'est pas
-  mergé : l'API appelle aujourd'hui une route que l'INPI ne documente pas.
-
-  Erreurs métier : 403 `companies.attachment_confidential`, 404 `companies.attachment_not_found`,
-  409 `inpi.not_connected`.
+  Erreurs métier : 403 `companies.attachment_confidential` (pièce non publique, refus décidé par
+  Atlas), 403 `inpi.api_access_not_allowed` (l'INPI refuse la pièce), 404
+  `companies.attachment_not_found` (id absent de la liste du SIREN), 409 `inpi.not_connected`,
+  502 `inpi.unavailable` (INPI indisponible, trop lent ou réponse non PDF).
 }

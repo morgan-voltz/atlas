@@ -24,6 +24,12 @@ public static class UserErrors
 
     public static readonly DomainError InvalidOrExpiredRefreshToken = new InvalidRefreshTokenError();
 
+    /// <summary>
+    /// La session portée par un jeton encore valide n'est plus honorée : le compte a été supprimé (RGPD art. 17)
+    /// ou n'est plus actif (suspendu). Message volontairement neutre : il ne révèle pas l'état du compte.
+    /// </summary>
+    public static readonly DomainError SessionRevoked = new SessionRevokedError();
+
     public static readonly DomainError TwoFactorAlreadyEnabled = new TwoFactorAlreadyEnabledError();
 
     public static readonly DomainError TwoFactorNotEnabled = new TwoFactorNotEnabledError();
@@ -63,6 +69,9 @@ public static class UserErrors
 
     private sealed record InvalidRefreshTokenError()
         : DomainError("users.invalid_refresh_token", "La session est invalide ou expirée. Veuillez vous reconnecter.");
+
+    private sealed record SessionRevokedError()
+        : DomainError("users.session_revoked", "La session n'est plus valide. Veuillez vous reconnecter.");
 
     private sealed record TwoFactorAlreadyEnabledError()
         : DomainError("users.two_factor_already_enabled", "La double authentification est déjà activée.");

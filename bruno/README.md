@@ -96,9 +96,8 @@ npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
   checkout qui a un `bruno/.env` n'envoie aucun `POST /inpi/connection` ni aucune requête PI.
 - Les dossiers listés partagent les variables runtime ; c'est sans effet sur le résultat puisque
   chaque dossier repart de zéro (comptes, jetons et cookie de refresh propres).
-- Résultat attendu de la commande par défaut : tout vert **sauf** les requêtes listées dans
-  « Échecs attendus » ci-dessous, et les 5 requêtes de `90-INPI-E2E-CI` non taguées, **sautées**
-  hors environnement CI.
+- Résultat attendu de la commande par défaut : tout vert ; les 5 requêtes de `90-INPI-E2E-CI`
+  non taguées sont **sautées** hors environnement CI.
 
 ### Avec l'INPI RNE réel (`bruno/.env` + opt-in `ATLAS_BRUNO_ALLOW_RNE=1`)
 
@@ -216,14 +215,7 @@ par `99 Nettoyage - compte jetable` (ou une suppression de compte équivalente).
 | `24-Rules-Flow` | E2E F-046 | Create → List contient → Patch → Delete → List exclut | défaut |
 | `90-INPI-E2E-CI` | Lot 10 — INPI réel | Register → Verify → Login → Connect → Status → fiche / recherche entreprise → (PI 09-11) → actes → Disconnect → suppression | `--env CI` uniquement |
 
-### Échecs attendus (correctifs d'autres chantiers non mergés)
-
-| Requête | Mode | Échoue parce que… | Correctif |
-|---|---|---|---|
-| `09-Flows/10 Access token after delete (401)` | défaut | le jeton (JWT, 15 min) d'un compte supprimé est encore accepté en écriture : 500 (clé étrangère) sur `POST /favorites/companies` | `fix/auth-jeton-compte-supprime` |
-| `09-Flows/11 Access token after delete - read (401)` | défaut | le même jeton est encore honoré en lecture (200 sur `GET /search-history`) | `fix/auth-jeton-compte-supprime` |
-| `22-Veille-Marketplace/08 Catalog excludes draft (F-049)` | défaut | `GET /veille/packs` liste les brouillons privés de tous les utilisateurs | `fix/F-049-packs-prives` |
-| `16-Company-Attachments/04 Download attachment` | `inpi-rne` | l'API appelle une route de téléchargement que l'INPI ne documente pas | `fix/F-013-telechargement-rne` |
+### Cas non couverts
 
 Le cas 403 de `16-Company-Attachments` (07) n'est pas couvert tant que `confidentialSiren` est vide :
 la requête est alors sautée avec un message « NON TESTÉ » explicite (RENAULT, le SIREN par défaut,

@@ -238,9 +238,9 @@ atlas/                                            (racine du repository git)
 │   ├── Atlas.Infrastructure.Cache/               (Redis + in-memory)
 │   │   ├── Atlas.Infrastructure.Cache.csproj
 │   │   ├── Redis/
-│   │   │   └── RedisCache.cs
+│   │   │   └── RedisCache.cs                     (prévu)
 │   │   ├── InMemory/
-│   │   │   └── InMemoryCache.cs
+│   │   │   └── InMemoryUserStatusCache.cs        (IUserStatusCache)
 │   │   └── DependencyInjection.cs
 │   │
 │   ├── Atlas.Infrastructure.Storage/             (stockage fichiers S3-compatible)
@@ -412,7 +412,9 @@ Les packages NuGet incluent `Konscious.Security.Cryptography.Argon2` pour Argon2
 
 ### 4.10 Atlas.Infrastructure.Cache
 
-Ce projet implémente l'interface `ICache<T>` du domaine avec deux backends : Redis pour la production, et in-memory pour le développement local et les tests. Son framework cible est `net10.0`. Il référence `Atlas.Domain`, `Atlas.Application` et `Atlas.Shared`.
+Ce projet implémente les ports de cache du domaine avec deux backends : Redis pour la production, et in-memory pour le développement local et les tests. Son framework cible est `net10.0`. Il référence `Atlas.Domain`, `Atlas.Application` et `Atlas.Shared`. Câblage : `AddCacheInfrastructure()` dans `Atlas.Api`.
+
+Premier port livré (décembre 2026) : `IUserStatusCache`, adapter in-memory `InMemoryUserStatusCache` (validation des sessions, cf. `docs/17` §10) ; l'invalidation n'y vaut que pour l'instance courante, d'où un backend partagé à prévoir avant une prod multi-instance. Tests : `tests/Atlas.Infrastructure.Cache.UnitTests`.
 
 Le package NuGet principal est `StackExchange.Redis` pour le backend Redis, et `Microsoft.Extensions.Caching.Memory` pour le backend in-memory.
 

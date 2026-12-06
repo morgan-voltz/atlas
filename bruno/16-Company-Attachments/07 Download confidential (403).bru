@@ -30,7 +30,9 @@ tests {
 }
 
 docs {
-  F-013 — Cas négatif : téléchargement d'une pièce **confidentielle** (comptes annuels d'une
-  société ayant opté pour la confidentialité) → 403 `companies.attachment_confidential` ; Atlas
-  refuse le proxy. Sautée avec un message « NON TESTÉE » si la requête 06 n'a rien capturé.
+  F-013 — Cas négatif : téléchargement d'une pièce **confidentielle** → 403
+  `companies.attachment_confidential` ; Atlas refuse le proxy sans demander la pièce à l'INPI.
+  Est confidentielle toute pièce dont le champ INPI `confidentiality` n'est pas « Public » (comptes
+  confidentiels des PME / micro-entreprises, valeur absente…, fail-safe). Sautée avec un message
+  « NON TESTÉE » si la requête 06 n'a rien capturé.
 }

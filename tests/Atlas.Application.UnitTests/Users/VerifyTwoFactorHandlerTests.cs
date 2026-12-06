@@ -82,6 +82,28 @@ public class VerifyTwoFactorHandlerTests
     }
 
     [Fact]
+    public async Task Handle_for_an_account_suspended_since_the_login_issues_no_tokens()
+    {
+        // Compte suspendu entre l'étape mot de passe (défi émis, valable 5 min) et la saisie du code : la session
+        // ne s'ouvre pas, même avec un code valide — sinon des jetons aussitôt refusés (401) et une ligne de refresh
+        // token inutile seraient émis. Même règle que la validation des sessions (UserStatus.AllowsSession).
+        User user = EnabledUser();
+        Suspend(user);
+        _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _totp.VerifyCode("SECRET", "123456").Returns(true);
+
+        Result<AuthTokensDto> result = await CreateHandler()
+            .Handle(new VerifyTwoFactorCommand("challenge", "123456"), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("users.invalid_two_factor_challenge");
+        _jwt.DidNotReceive().Issue(Arg.Any<UserId>(), Arg.Any<EmailAddress>());
+        await _refreshTokens.DidNotReceive().AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Handle_with_wrong_code_and_no_recovery_fails()
     {
         User user = EnabledUser();
@@ -114,4 +136,8 @@ public class VerifyTwoFactorHandlerTests
         user.EnableTwoFactor();
         return user;
     }
+
+    // Aucun use case ne pose encore UserStatus.Suspended (cf. docs/17 §10) : on simule l'action d'administration.
+    private static void Suspend(User user) =>
+        typeof(User).GetProperty(nameof(User.Status))!.SetValue(user, UserStatus.Suspended);
 }

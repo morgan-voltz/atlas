@@ -24,5 +24,6 @@ tests {
 
 docs {
   F-013 — Cas négatif : identifiant de pièce bien formé (24 caractères hexadécimaux, comme les ids
-  INPI) mais absent des pièces de `siren` → 404 `companies.attachment_not_found`.
+  INPI) mais absent des pièces de `siren` → 404 `companies.attachment_not_found`. L'id est cherché
+  dans la liste INPI du SIREN : absent → 404 sans appel de téléchargement à l'INPI.
 }

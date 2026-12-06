@@ -83,4 +83,53 @@ public sealed class ApplyVeillePackHandlerTests
         await _subscriptionRepo.DidNotReceive().AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
         _enrollmentRepo.Received(1).Update(enrollment);
     }
+
+    // ---- F-049 : visibilité (système / publié / brouillon de l'appelant applicables ; le reste = inexistant) ----
+
+    [Theory]
+    [InlineData(PackAccessCase.System)]
+    [InlineData(PackAccessCase.PublicOfOther)]
+    [InlineData(PackAccessCase.OwnPrivate)]
+    public async Task Handle_applies_pack_visible_to_caller(PackAccessCase accessCase)
+    {
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "pack", sourceCount: 2);
+        _packRepo.GetByCodeAsync("pack", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>()).Returns((VeillePackEnrollment?)null);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), Arg.Any<FeedSourceId>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new ApplyVeillePackCommand(caller.Value, "pack"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SubscriptionsAdded.Should().Be(2);
+        await _subscriptionRepo.Received(2).AddAsync(
+            Arg.Is<VeilleSubscription>(subscription => subscription.UserId == caller), Arg.Any<CancellationToken>());
+        await _enrollmentRepo.Received(1).AddAsync(
+            Arg.Is<VeillePackEnrollment>(enrollment => enrollment.UserId == caller && enrollment.PackId == pack.Id),
+            Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(PackAccessCase.PrivateOfOther)]
+    [InlineData(PackAccessCase.InactiveSystem)]
+    [InlineData(PackAccessCase.InactivePublicOfOther)]
+    public async Task Handle_returns_not_found_for_pack_invisible_to_caller(PackAccessCase accessCase)
+    {
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "pack");
+        _packRepo.GetByCodeAsync("pack", Arg.Any<CancellationToken>()).Returns(pack);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new ApplyVeillePackCommand(caller.Value, "pack"), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error.Should().Be(
+            VeilleErrors.VeillePackNotFound,
+            "même réponse qu'un code inconnu : l'existence du brouillon d'autrui n'est pas révélée");
+        await _subscriptionRepo.DidNotReceive().AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
+        await _enrollmentRepo.DidNotReceive().AddAsync(Arg.Any<VeillePackEnrollment>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
 }

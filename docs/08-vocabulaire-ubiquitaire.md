@@ -251,13 +251,16 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Type | Entité |
 | Langue | EN |
 | Définition | Session active d'un utilisateur (JWT + refresh token associé). |
+| Validité | Honorée tant que le compte existe et est `Active` (`UserStatus.AllowsSession()`), vérifié à chaque requête authentifiée (`ValidateSessionQuery`) ; sinon la session est **révoquée** (`users.session_revoked`, code interne : le client ne reçoit que le challenge 401). Le verrouillage temporaire (lockout) ne la révoque pas. |
 
 ### 4.6 Concepts liés
 
 | Concept | Nom canonique | Notes |
 |---|---|---|
 | Adresse email | `EmailAddress` | Value object validé et normalisé (minuscules, trim). Identifiant de connexion, unique par user |
-| État du compte user | `UserStatus` | Énum : `PendingEmailVerification`, `Active`, `Suspended` |
+| État du compte user | `UserStatus` | Énum : `PendingEmailVerification`, `Active`, `Suspended`. Seul `Active` permet d'utiliser une session (`AllowsSession()`) |
+| Session révoquée | `SessionRevoked` (code `users.session_revoked`) | Jeton encore valide cryptographiquement mais dont le compte est supprimé ou n'est plus actif : refusé (401, `WWW-Authenticate: Bearer error="invalid_token"`). Code **interne** (motif d'échec d'authentification, journaux) : la réponse n'a pas de corps ProblemDetails, le client ne voit que le challenge Bearer — d'où son absence du tableau des codes de `docs/11` |
+| Cache d'état des comptes | `IUserStatusCache` | Port : état d'un compte (ou son absence) retenu `Auth:UserStatusCacheDuration` pour valider les sessions sans relire la base à chaque requête ; à invalider après tout changement d'état (suppression, suspension, réactivation) |
 | Mot de passe | `Password` (en input), `PasswordHash` (en stockage) | Jamais en clair. Hash Argon2id (ADR-010) |
 | Token JWT | `AccessToken` | Émis en RS256 (ADR-010) |
 | Token de rafraîchissement | `RefreshToken` | Rotatif, révocable, seul le hash est persisté |
@@ -498,7 +501,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Type | Entité |
 | Langue | EN (avec alias `Acte` autorisé dans les contextes franco-français) |
 | Définition | Acte juridique d'une entreprise : statuts, modifications, procès-verbaux, cessions. |
-| Source | INPI RNE — endpoint `/companies/{siren}/attachments/actes` |
+| Source | INPI RNE — collection `actes` de `GET /companies/{siren}/attachments` ; PDF via `GET /actes/{id}/download` (F-013 : `AttachmentType.Acte`) |
 | Format de stockage | PDF |
 
 ### 7.3 FinancialStatement (Bilan)
@@ -510,7 +513,8 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Langue | EN |
 | Définition | Comptes annuels déposés par une entreprise : bilan, compte de résultat, annexes. |
 | Propriétés | `FiscalYear`, `ClosureDate`, `FilingDate`, `IsConfidential`, `DocumentUrl` |
-| Source | INPI RNE — endpoint `/companies/{siren}/attachments/bilans` |
+| Source | INPI RNE — collection `bilans` de `GET /companies/{siren}/attachments` ; PDF via `GET /bilans/{id}/download` (F-013 : `AttachmentType.Bilan`). Les `bilansSaisis` (données saisies, JSON) ne sont pas des PDF. |
+| Confidentialité | `IsConfidential` = champ INPI `confidentiality` différent de `Public` (fail-safe : absent ou inconnu ⇒ confidentiel) |
 
 ### 7.4 PatentFascicle
 
@@ -627,6 +631,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Langue | FR (concept produit spécifique à Atlas) |
 | Définition | Pack pré-curé de sources de veille destiné à un segment professionnel (Cabinet PI, Expert-comptable, etc.). L'utilisateur peut s'abonner en un clic. |
 | Note | Cf. doc 02 F-042 et doc 07 (catalogue des packs) |
+| Visibilité (`VeillePackVisibility`) | `System` : pack curé par l'équipe (F-042), sans auteur. `Private` : **brouillon** d'un utilisateur (F-049), visible de son seul auteur. `Public` : pack utilisateur **publié** au catalogue communautaire. Un pack est **visible** par un utilisateur s'il est actif et système, publié, ou brouillon dont il est l'auteur (`VeillePack.IsVisibleTo`) ; un pack non visible est traité comme inexistant. Cf. F-049 § « Règles de visibilité ». |
 | Choix linguistique | "Veille" est un terme français riche difficilement traduisible (les anglais utilisent "monitoring", "watch", "intelligence" qui couvrent chacun une partie du sens). On garde le français. |
 
 ### 9.5 VeilleSubscription

@@ -20,16 +20,25 @@ public interface ICompanyDataProvider
         InpiAccessCredentials credentials,
         CancellationToken ct = default);
 
-    /// <summary>Liste des actes et bilans déposés par une entreprise (F-013).</summary>
+    /// <summary>
+    /// Liste des actes et bilans déposés par une entreprise (F-013). Les pièces supprimées à la source
+    /// sont écartées ; une pièce dont la confidentialité n'est pas explicitement publique est marquée
+    /// <see cref="CompanyAttachment.IsConfidential"/> (fail-safe).
+    /// </summary>
     Task<Result<IReadOnlyList<CompanyAttachment>>> GetAttachmentsAsync(
         Siren siren,
         InpiAccessCredentials credentials,
         CancellationToken ct = default);
 
-    /// <summary>Téléchargement binaire d'un document (F-013). Le caller doit disposer le <see cref="AttachmentContent.Stream"/>.</summary>
+    /// <summary>
+    /// Téléchargement binaire d'une pièce obtenue par <see cref="GetAttachmentsAsync"/> (F-013). Sa famille
+    /// (<see cref="CompanyAttachment.Type"/>) détermine la source : actes et bilans ont des routes INPI
+    /// distinctes. Une pièce confidentielle n'est jamais téléchargée
+    /// (<see cref="AttachmentErrors.Confidential"/>). Le caller doit disposer le <see cref="AttachmentContent.Stream"/>.
+    /// </summary>
     Task<Result<AttachmentContent>> DownloadAttachmentAsync(
         Siren siren,
-        string attachmentId,
+        CompanyAttachment attachment,
         InpiAccessCredentials credentials,
         CancellationToken ct = default);
 }

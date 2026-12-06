@@ -57,17 +57,17 @@ Chaque API est documentée selon un template uniforme :
 | | |
 |---|---|
 | URL de base | `https://registre-national-entreprises.inpi.fr/api` |
-| Documentation | https://www.inpi.fr/ressources/formalites-dentreprises/acces-lapi-formalite-rne |
+| Documentation | https://www.inpi.fr/ressources/formalites-dentreprises/acces-lapi-formalite-rne — actes : [« Accéder aux Actes d'une entreprise » v3.0](https://www.inpi.fr/sites/default/files/documentation%20technique%20API%20Actes%20v3.0_1.pdf) ; bilans : [« Accéder aux comptes annuels PDF et saisis » v4](https://www.inpi.fr/sites/default/files/documentation%20technique%20API_comptes_annuels%20v4_0.pdf) (mai 2024) |
 | Responsable | INPI |
 | Périmètre | Données de toutes les entreprises françaises (sociétés, EI, libéraux, agricoles, artisans). Identité, adresses, dirigeants, NAF, observations, actes, bilans. |
 | Auth | JWT Bearer obtenu via `POST /sso/login` |
 | Format | JSON (données) / PDF (documents) |
-| Rate limits | Non publiés. Empiriquement <10 req/s par compte. |
+| Rate limits | Quotas journaliers documentés par compte : 10 000 appels API/IHM ou 10 000 Mo (au-delà : HTTP 429). Débit non publié, empiriquement <10 req/s par compte. |
 | Coût | Gratuit |
 | Pertinence | ⭐⭐⭐⭐⭐ |
 | Complexité | ★★ |
 | Cas d'usage | Fonction centrale du produit |
-| Notes | Voir doc dédiée pour les routes détaillées |
+| Notes | Voir doc dédiée pour les routes détaillées. **Actes & bilans (F-013)** : liste `GET /companies/{siren}/attachments` → `{ actes, bilans, bilansSaisis }` ; téléchargement par **deux routes distinctes**, `GET /actes/{id}/download` et `GET /bilans/{id}/download` (`/companies/{siren}/attachments/{id}/download` n'existe pas : 404). `confidentiality` est une chaîne dont seule la valeur `Public` est documentée comme publique ; `deleted: true` = document supprimé que le rediffuseur doit retirer ; `bilansSaisis` = données financières saisies (JSON, `GET /bilans-saisis/{id}`), pas un PDF. |
 
 ### 1.2 API PI — Propriété Industrielle
 

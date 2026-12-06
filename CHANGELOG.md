@@ -952,6 +952,31 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   non-régression des gardes sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur
   local) ; `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
 
+### Corrigé
+
+- **F-013 / F-014 — téléchargement des actes et bilans (6 décembre 2026)** : la route INPI
+  `companies/{siren}/attachments/{id}/download` n'existe pas (404 en réel) ; les pièces se
+  téléchargent par `actes/{id}/download` et `bilans/{id}/download` (doc INPI mai 2024). Le port
+  `ICompanyDataProvider.DownloadAttachmentAsync` reçoit la pièce (donc sa famille) ; l'endpoint
+  garde son contrat et résout la pièce côté serveur dans la liste du SIREN. Mapping de la liste
+  aligné sur la doc (`libelle` / `typeRdd` en tableau / `typeBilan` dont `AS` pour les libellés,
+  `nom` non documenté gardé en repli, `confidentiality` en chaîne, `deleted`) avec confidentialité
+  **fail-safe** (tout ce qui n'est pas `Public` est refusé en 403 et exclu du bulk) ; une liste hors
+  contrat (`{}`, collection documentée absente ou mal formée) donne 502 `inpi.unavailable` au lieu
+  d'une liste vide. Un 403 de l'INPI (liste ou pièce) donne 403 `inpi.api_access_not_allowed`
+  (compte non habilité) ; un corps reçu sans signature `%PDF-` n'est jamais servi (502). Le
+  téléchargement unitaire passe sous la politique de rate limiting `expensive` (M3).
+- **F-013 / F-014 — délais et circuit ouvert INPI (6 décembre 2026)** : un rejet du pipeline de
+  résilience (délai dépassé, circuit ouvert, limiteur) n'est plus une exception (HTTP 500 au
+  téléchargement unitaire, job F-014 entier en échec) mais `inpi.unavailable` (502), dans
+  `RneCompanyProvider` comme dans `InpiAuthenticationProvider`. Le bulk F-014 est réellement
+  best-effort : une pièce ou un SIREN en échec, exception comprise, est ignoré et journalisé
+  (`Warning`, plus un bilan par SIREN) ; si les échecs ne laissent rien à archiver, le job passe
+  `Failed` avec la première erreur INPI au lieu de livrer une archive vide.
+- **F-003 — cache de jeton RNE partagé (6 décembre 2026)** : le jeton obtenu par le test de
+  connexion (`POST /inpi/connection`) alimente le cache (`InpiTokenCache`) que lit le client RNE ;
+  lier un compte puis faire sa première requête RNE ne coûte plus qu'un `sso/login` au lieu de deux.
+
 ### Sécurité
 
 - Mots de passe hachés avec **Argon2id**.
@@ -973,6 +998,32 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `Atlas.Infrastructure.Storage.UnitTests` ; le nightly `bruno-inpi-e2e` expose Postgres sur 5433
   (port de la factory design-time et du harness `docs/13` — il n'avait jamais passé l'étape de
   migration). Détail : `docs/17` §9.
+- **Révocation des sessions d'un compte supprimé ou suspendu (6 décembre 2026)** : l'access token
+  (JWT, 15 min) d'un compte effacé restait accepté — toute écriture liée à l'utilisateur échouait en
+  **500** (violation de clé étrangère vers `users`), les lectures servaient des listes vides. La
+  validation du jeton vérifie désormais que le compte existe et est `Active` (`ValidateSessionQuery`,
+  règle `UserStatus.AllowsSession()`) : sinon **401** `WWW-Authenticate: Bearer error="invalid_token"`
+  sur tous les endpoints protégés ; le refresh et la vérification 2FA d'un compte non actif sont
+  refusés. Coût absorbé par un cache court de l'état des comptes (`IUserStatusCache`, adapter
+  `InMemoryUserStatusCache`, `Auth:UserStatusCacheDuration` = 30 s, invalidé à la suppression du
+  compte ; un état lu avant l'invalidation n'est pas retenu). Filet `RevokedSessionMiddleware` : une
+  requête authentifiée dont le compte disparaît en cours de route (course, autre instance) reçoit 401
+  au lieu de 500 quand son écriture échoue — insertion liée au compte (clé étrangère) ou mise à jour
+  d'une ligne effacée en cascade (`DbUpdateConcurrencyException`) ; un handler qui relit d'abord le
+  compte répond 404 `users.not_found`. Hors filet (pas d'utilisateur authentifié) : les chemins
+  anonymes d'émission de jetons (login, refresh, vérification 2FA) peuvent encore répondre 500 si le
+  compte est effacé pendant la requête (course préexistante). Le lockout ne révoque pas les sessions
+  (anti déni de service). Nouveau projet `Atlas.Infrastructure.Cache.UnitTests` (ajouté à `ci.yml`).
+  Détail, options comparées, mesures et limites : `docs/17` §10.
+- **Contrôle d'accès des packs de veille (F-049, 6 décembre 2026)** : le catalogue F-042
+  `GET /veille/packs` listait les brouillons (`Private`) de tous les utilisateurs et `apply` / `sync`
+  permettaient d'adopter le brouillon d'autrui. Règle de visibilité unique dans le domaine
+  (`VeillePack.IsVisibleTo` : pack actif et système, publié, ou brouillon de l'appelant) appliquée à
+  toute la surface : catalogue F-042 restreint aux packs système (`GetActiveSystemPacksAsync`) ;
+  `apply`, `sync`, `/mine`, `like`, `unlike`, `report`, `publish`, `unpublish` traitent un pack non
+  visible comme inexistant (`404 veille.veille_pack_not_found`, sans `403` ni `not_public` révélant un
+  brouillon). Un adhérent dont le pack est dépublié perd l'accès au pack mais garde ses abonnements.
+  Détail : fiche F-049 § « Règles de visibilité », `docs/11`.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

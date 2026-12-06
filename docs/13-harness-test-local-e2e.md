@@ -101,9 +101,8 @@ cd bruno                    # racine de la collection (obligatoire)
 npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
 ```
 
-- Environ 170 requêtes en ~40 s. Résultat attendu : tout vert, sauf les requêtes qui attendent un
-  correctif d'un autre chantier (liste à jour dans `bruno/README.md`, « Échecs attendus ») ; les
-  requêtes de `90-INPI-E2E-CI` non taguées apparaissent « skipped » (dossier réservé à `--env CI`).
+- Environ 170 requêtes en ~40 s. Résultat attendu : tout vert ; les requêtes de `90-INPI-E2E-CI`
+  non taguées apparaissent « skipped » (dossier réservé à `--env CI`).
 - Un dossier seul, ou une combinaison, passe de la même façon (`run 11-Favorites --env Local`,
   `run 22-Veille-Marketplace 08-Scenarios -r --env Local`) : chaque dossier crée et supprime ses
   propres comptes jetables, rien ne dépend d'un autre dossier ni d'un run précédent.

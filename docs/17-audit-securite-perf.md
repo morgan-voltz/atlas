@@ -3,9 +3,9 @@
 > Rapport d'audit de fond de l'API Atlas (`Atlas.Api` et les couches qu'elle mobilise), couvrant la **sécurité**, la **résilience**, la **performance** et la **maintenabilité**. Ce document trace les constats, les correctifs livrés (avec leur PR), et les rares items volontairement écartés ou différés avec leur justification.
 > Il sert de **référence d'état** : avant de retoucher l'un des composants cités, vérifier ici si un correctif récent s'y applique.
 
-**Version** : 1.1
+**Version** : 1.2
 **Date de l'audit** : 1ᵉʳ juin 2026
-**Date de dernière mise à jour** : 25 septembre 2026 (addendum §9)
+**Date de dernière mise à jour** : 6 décembre 2026 (addendum §10)
 
 ---
 
@@ -25,6 +25,7 @@
 - [7. Découpage en lots (PRs)](#7-découpage-en-lots-prs)
 - [8. État final & recommandations](#8-état-final--recommandations)
 - [9. Addendum du 25 septembre 2026 — dépendances vulnérables (NuGet Audit)](#9-addendum-du-25-septembre-2026--dépendances-vulnérables-nuget-audit)
+- [10. Addendum du 6 décembre 2026 — jeton d'accès d'un compte supprimé (500 → 401)](#10-addendum-du-6-décembre-2026--jeton-daccès-dun-compte-supprimé-500--401)
 
 ---
 
@@ -67,7 +68,7 @@ L'intégralité du périmètre a été traitée en **6 PRs** (cf. §7), à l'exc
 | **E3** | Élevée | **XXE** potentiel au parsing des flux : aucun durcissement explicite des DTD sur du XML hostile. | `SafeXmlGuard` (`DtdProcessing=Prohibit`, `XmlResolver=null`, `MaxCharactersFromEntities=0`) appliqué **avant** `FeedReader`. | ✅ #142 |
 | **M1** | Moyenne | **Énumération de comptes par timing** au login : un email inconnu répondait sans exécuter de hachage, donc plus vite. | Vérification Argon2id **factice** quand l'email est inconnu, pour égaliser le temps de réponse. | ✅ #142 |
 | **M2** | Moyenne | **Pas de détection de réutilisation** de refresh token : la rotation existait, mais rejouer un jeton révoqué n'escaladait pas. | Le rejeu d'un refresh token déjà révoqué déclenche la **révocation de toute la famille** de jetons de l'utilisateur (theft detection). | ✅ #142 |
-| **M3** | Moyenne | Endpoints coûteux sous la **seule limite globale** (quota INPI / CPU exposés). | Politique de rate limiting dédiée **`expensive`** (20 req/min/compte) sur `POST /downloads/bulk` et `GET /companies/{siren}/report.pdf`. Les recherches INPI restent sous la limite globale (100/min/compte), suffisante contre l'abus. | ✅ #146 |
+| **M3** | Moyenne | Endpoints coûteux sous la **seule limite globale** (quota INPI / CPU exposés). | Politique de rate limiting dédiée **`expensive`** (20 req/min/compte) sur `POST /downloads/bulk` et `GET /companies/{siren}/report.pdf` ; étendue le 6 décembre 2026 à `GET /companies/{siren}/attachments/{id}/download` (F-013 : 2 appels INPI — liste + pièce — et un PDF en mémoire par requête). Les recherches INPI restent sous la limite globale (100/min/compte), suffisante contre l'abus. | ✅ #146 |
 | **F2** | Faible | **Injection de formule CSV** : `CsvWriter` ne neutralisait pas les cellules débutant par `= + - @` (exports favoris alimentés par des champs client). | Préfixe d'une apostrophe sur les cellules à risque (`CsvWriter.NeutralizeFormula`). | ✅ #146 |
 
 Concernant les credentials INPI : déchiffrement transitoire correct, jamais loggés, `ToString()` masqué. Voir aussi **M9** (§4.2).
@@ -142,6 +143,7 @@ Une exploration avait classé comme **« Critique »** un *fallback silencieux* 
 | [#149](https://github.com/Morgan-Voltz/atlas/pull/149) | E5b | Timeline — `SourceCount` hors projection paginée (profilé : page 50 9× plus rapide) |
 | [#151](https://github.com/Morgan-Voltz/atlas/pull/151) | E5b | Timeline — pagination keyset (curseur), supprime le plafond de fusion et le sur-fetch |
 | [#162](https://github.com/morgan-voltz/atlas/pull/162) | 9 | Dépendances — advisories NuGet Audit (4 paquets), Dependabot, run CI hebdomadaire, nightly INPI sur 5433 (addendum §9, 25 septembre 2026) |
+| à venir (`fix/auth-jeton-compte-supprime`) | 10 | Sécurité — révocation des sessions d'un compte supprimé ou suspendu (500 → 401), cache d'état des comptes, filet FK (addendum §10, 6 décembre 2026) |
 
 Chaque lot a été livré sur une branche dédiée, mergé en *squash* après CI verte (build Release + tests unitaires + tests d'architecture + tests d'intégration Docker), conformément à la Definition of Done (`CLAUDE.md`).
 
@@ -155,6 +157,7 @@ Chaque lot a été livré sur une branche dédiée, mergé en *squash* après CI
 2. **Timeline (suite d'E5b)** : la **pagination keyset** est désormais en place (#151), supprimant le plafond de fusion (500) et le sur-fetch. Étape ultérieure éventuelle à très grande échelle : unifier les deux flux (RSS + événements) en une vue/`UNION ALL` paginée côté SQL plutôt qu'une fusion en mémoire de deux requêtes.
 3. **F5** : si un modèle de menace « accès en écriture à la base » devient pertinent, introduire un format de chiffrement versionné permettant d'ajouter l'AAD sans casser les données existantes.
 4. **Régression** : les comportements ajoutés sont couverts par des tests (unitaires + intégration Docker pour les requêtes EF et la résilience). Conserver cette couverture lors des évolutions des composants cités.
+5. **Révocation de session (§10)** : avant toute prod multi-instance, brancher un backend partagé pour `IUserStatusCache` (ou régler `Auth:UserStatusCacheDuration` à zéro) ; *security stamp* pour révoquer aussi les access tokens d'un compte **actif** (reset de mot de passe, désactivation 2FA).
 
 ---
 
@@ -179,4 +182,56 @@ Aucune suppression d'advisory (`NuGetAuditSuppress`) : tout est traité par mont
 - `ci.yml` : run **planifié hebdomadaire** (lundi 06:00 UTC) + `workflow_dispatch`, pour voir une advisory sans attendre le push suivant (groupe de concurrence distinct par événement : un push pendant le run planifié ne l'annule plus) ; ajout des projets `Atlas.Shared.UnitTests` et `Atlas.Infrastructure.Storage.UnitTests`, jusque-là non exécutés en CI.
 - `bruno-inpi-e2e.yml` : service Postgres exposé sur **5433** (comme le harness `docs/13` et la factory design-time), pour que l'étape de migration passe et que le nightly redevienne le juge de paix INPI.
 - **Hors PR (réglages du dépôt, à faire à la main)** : renseigner les secrets **`INPI_USERNAME` / `INPI_PASSWORD`** (le dépôt n'a **aucun** secret : même avec le port corrigé, le nightly s'arrêtera à l'étape Bruno tant qu'ils manquent) ; activer **Dependabot alerts + security updates** (Settings → Code security ; le fichier ci-dessus ne fait que des *version updates*) ; protection de `main` (PR + CI verte obligatoires — #161 a été mergée sur des checks datés du 2 juin) ; notification d'échec des runs planifiés.
+
+---
+
+## 10. Addendum du 6 décembre 2026 — jeton d'accès d'un compte supprimé (500 → 401)
+
+> Hors périmètre de l'audit initial, même registre : **A07 — Auth Failures** (`docs/04`, tableau OWASP) et droit à l'effacement (`docs/04` §8).
+
+**Constat.** Au triage Bruno, `bru run 09-Flows 11-Favorites --env Local` : `09-Flows` supprime son compte (`DELETE /account`, RGPD art. 17), puis `11-Favorites/Add` réutilise l'access token restant → `POST /favorites/companies` répond **500** (Npgsql `23503` sur `FK_company_favorites_users_user_id`) au lieu d'un 401. L'access token est un JWT autoporteur de 15 min validé seulement cryptographiquement (signature, émetteur, audience, durée de vie) : l'effacement supprime en cascade les refresh tokens, mais rien ne rattachait l'access token à l'existence — ni à l'état — du compte. Même trou pour un compte **suspendu** (`UserStatus.Suspended`, sans use case à ce jour) : son access token restait accepté et `POST /auth/refresh` lui en délivrait de nouveaux. Endpoints protégés appelés avec le jeton d'un compte supprimé, avant correctif (test d'intégration + pile de dev réelle) :
+
+| Avant correctif | Endpoints |
+|---|---|
+| **500** (clé étrangère vers `users`) | Vérifiés : `POST /favorites/companies`, `/favorites/trademarks`, `/favorites/patents`, `POST /devices`, `POST /downloads/bulk`, `POST /feed/rules`, `POST /veille/packs/{code}/apply`, `PATCH /feed/items/{id}/state`. Même motif par lecture du code : `POST /veille/packs/{code}/like` · `/report` · `/sync`, `POST /veille/packs/user`, `POST /feed/sources` (après le fetch RSS sortant), `POST /inpi/connection`, et l'historique des recherches (`SearchPerformedNotification`). |
+| **2xx** sur des données déjà effacées | `GET /favorites/*` (et exports CSV), `/devices`, `/feed/rules`, `/feed/subscriptions`, `/feed/timeline`, `/veille/packs/mine`, `/search-history`, `/inpi/connection` |
+| **404** `users.not_found` | `GET` / `PUT /user/preferences/accessibility`, `POST /auth/2fa/setup` · `/enable` · `/disable`, `GET /account/export` |
+| Autres | `GET /companies/{siren}` 409 `inpi.not_connected` ; `DELETE /account` 204 (idempotent) |
+
+**Options comparées.**
+
+| Option | Sécurité / sémantique RGPD | Coût par requête | Multi-instance | Verdict |
+|---|---|---|---|---|
+| Traduire les violations de FK (23503) en 401 | Symptôme seulement : les lectures restent servies, les effets de bord hors FK (fetch RSS sortant de `POST /feed/sources`…) restent possibles ≤ 15 min pour une identité effacée ; rien pour la suspension | nul | neutre | **filet** uniquement |
+| Liste noire Redis des jetons révoqués (prévue par ADR-010) | *Fail-open* : l'état se perd au redémarrage (en mémoire) ou à une purge Redis, et le jeton d'un compte supprimé redevient valide ; chaque chemin de révocation doit l'alimenter | 1 lecture Redis | exige Redis, absent de la préprod (ADR-019) | écartée |
+| *Security stamp* / version de jeton en claim | Révoque aussi les jetons d'un compte **actif** (reset de mot de passe, 2FA) ; pour la suppression, rien de plus que l'absence de la ligne | même lecture + migration (colonne) | comme l'option retenue | différé (dette ci-dessous) |
+| **Contrôle du sujet à la validation du jeton** (existence + statut), cache court | *Fail-closed* : la base fait foi, un compte absent est refusé pour toujours (rien à perdre au redémarrage) ; couvre suppression et suspension | 1 requête PK projetée sans cache, ≈ 0 avec | strict : cohérent sans Redis ; cache par instance : fenêtre bornée | **retenu** |
+
+**Correctif.**
+1. **Validation de session** — `SessionValidationJwtBearerEvents` (`JwtBearerEvents.TokenValidated`, `Atlas.Api`) envoie `ValidateSessionQuery` : compte inexistant ou non `Active` → challenge Bearer standard **401** `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750), sur **tous** les endpoints protégés d'un coup, sans toucher aux handlers. Règle métier unique : `UserStatus.AllowsSession()` (seul `Active`). Lecture par projection (`IUserRepository.GetStatusAsync`, `SELECT status … WHERE id = @id`) : ni hash de mot de passe ni secret TOTP chargés à chaque requête.
+2. **Cache court** — port `IUserStatusCache`, adapter `InMemoryUserStatusCache` (premier adapter d'`Atlas.Infrastructure.Cache`) : l'état — y compris « absent » — est retenu `Auth:UserStatusCacheDuration` (30 s par défaut) ; `DeleteAccountHandler` l'invalide **après** la suppression et sans jeton d'annulation. Un état lu en base **avant** une invalidation n'est pas retenu après elle (compteur d'invalidations relevé avant chaque chargement, revérifié après l'écriture de l'entrée) : sans cela, une requête concurrente à cache froid qui avait lu « actif » juste avant l'effacement remettait cet état en cache pour 30 s. → révocation **immédiate**, dès la requête suivante, sur l'instance qui traite l'effacement (une requête déjà validée avant la suppression peut encore se terminer : cf. point 4). `00:00:00` = mode strict (relecture à chaque requête).
+3. **Émission de jetons** — `RefreshTokenHandler` refuse un compte non actif (`users.invalid_refresh_token`, 401) : sinon le client d'un compte suspendu obtiendrait un access token aussitôt rejeté et rejouerait le refresh à chaque requête. De même, `VerifyTwoFactorHandler` refuse le défi 2FA d'un compte suspendu depuis l'étape mot de passe (`users.invalid_two_factor_challenge`, 401), avant l'examen du code : ni jeton, ni ligne `refresh_tokens`, ni code de secours consommé.
+4. **Filet** — `RevokedSessionMiddleware` : quand l'écriture d'une requête authentifiée échoue comme sur une ligne disparue — insertion liée au compte qui viole une clé étrangère (SQLSTATE 23503), ou mise à jour / suppression d'une ligne chargée puis effacée en cascade (aucune ligne touchée : `DbUpdateConcurrencyException`, levée par EF Core sans SQLSTATE) —, la session est relue fraîchement (cache invalidé) ; révoquée → même 401 ; sinon l'exception est relancée (vrai défaut : 500 inchangé). Couvre la course « compte supprimé pendant une requête déjà authentifiée » (possible même en mode strict) et l'état périmé retenu par une autre instance. Un handler qui relit d'abord le compte (absent) répond, lui, 404 `users.not_found` — jamais 500.
+5. **Le verrouillage temporaire (lockout) ne révoque pas les sessions** — choix délibéré : il ne protège que la saisie du mot de passe ; s'il coupait les sessions, quiconque connaît l'email d'un utilisateur pourrait le déconnecter de tous ses appareils en échouant cinq connexions (déni de service).
+
+**Mesures.** Coût du contrôle par requête : build Release, 4 cycles entrelacés (chaque variante lancée seule, tour à tour, sur le même port et la même base de dev) × 3 000 requêtes séquentielles *keep-alive* par endpoint ; médiane des p50. Machine de dev chargée (load 5 à 8) : valeurs absolues gonflées, écarts relatifs stables d'un cycle à l'autre.
+
+| Endpoint (une requête SQL) | `origin/main` | contrôle strict (TTL 0) | contrôle + cache 30 s |
+|---|---|---|---|
+| `GET /favorites/companies` | 1,05 ms | 1,47 ms (+0,42 ms, +40 %) | 1,08 ms (+3 %) |
+| `GET /user/preferences/accessibility` | 0,74 ms | 0,92 ms (+0,18 ms, +25 %) | 0,76 ms (+3 %) |
+
+Le contrôle strict double les allers-retours SQL des endpoints les plus légers ; le cache ramène l'écart dans le bruit. D'où le cache court par défaut, le mode strict restant disponible par configuration.
+
+**Multi-instance et sémantique de l'effacement.** Le cache in-memory n'est invalidé que sur l'instance qui traite la suppression. En instance unique (préprod, ADR-019), la révocation est immédiate pour toute requête qui suit l'effacement. En multi-instance, une autre instance peut garder l'état « actif » au plus 30 s : celles de ses écritures qui insèrent une ligne liée au compte ou mettent à jour une ligne effacée sont rattrapées en 401 par le filet (qui assainit au passage son cache) ; les mises à jour qui relisent d'abord le compte répondent 404 `users.not_found` ; ses lectures servent des données déjà effacées (listes vides). Aucune donnée personnelle n'est donc ni servie ni recréée ; l'identité effacée reste seulement « reconnue » quelques secondes. Le jeton lui-même (claims `sub`, `email`) est la copie du client jusqu'à son expiration : rien n'en est conservé côté serveur.
+
+**Journalisation.** Le refus d'un jeton révoqué à la validation n'est journalisé qu'en `Debug` : un client le rejoue à chaque requête jusqu'à l'expiration du jeton, et chaque requête est déjà tracée (statut 401) par le journal des requêtes Serilog. Chaque 401 du filet, rare, produit une ligne `Information` « Écriture refusée en 401 ». Quand il fait suite à une violation de clé étrangère, cette ligne est précédée des deux entrées `Error` qu'EF Core émet pour une commande SQL en échec (`Failed executing DbCommand`, `An exception occurred in the database while saving changes…`) : si des alertes sont branchées sur le niveau `Error`, rapprocher ces entrées de cette ligne avant de conclure à une panne (filtrer ces catégories masquerait les vraies erreurs SQL). Une mise à jour sans ligne touchée (`DbUpdateConcurrencyException`) n'émet, elle, aucune entrée `Error` : EF Core la journalise en `Debug` (constaté sur une course réelle, 64 déclenchements du filet, aucune ligne `ERR`).
+
+**Dettes connues / suites.**
+- **Prod multi-instance** : remplacer l'adapter in-memory par un backend partagé (cache local + invalidation pub/sub Redis de préférence ; un cache Redis seul coûte une lecture réseau par requête, comparable à la requête PK PostgreSQL : il déleste la base sans gagner en latence) ou régler `Auth:UserStatusCacheDuration` à `00:00:00`. Seul `Atlas.Infrastructure.Cache` change (port `IUserStatusCache`).
+- **Révocation des access tokens d'un compte actif** : après réinitialisation du mot de passe (qui révoque les refresh tokens) ou désactivation du 2FA, l'access token déjà émis reste valide ≤ 15 min. Piste : *security stamp* (colonne + claim) comparé au même point (`ValidateSessionQuery`), invalidé via `IUserStatusCache`.
+- **Suspension** : aucun use case ne pose encore `UserStatus.Suspended` ; celui qui le fera devra appeler `IUserStatusCache.InvalidateAsync` après persistance (sinon prise d'effet sous 30 s).
+- **Limites du filet** : il ne couvre que les échecs d'écriture (clé étrangère, ligne disparue) des requêtes **authentifiées**. Un effet de bord antérieur à l'écriture dans la même requête (fetch RSS sortant de `POST /feed/sources`) peut encore se produire pendant la course. Les chemins **anonymes** d'émission de jetons (`POST /auth/login`, `/auth/refresh`, `/auth/2fa/verify`) sont hors filet : sans `sub`, la session ne peut pas être revérifiée avant de convertir l'erreur, et convertir sans vérifier maquillerait un vrai défaut en « identifiants invalides » (invisible des alertes 5xx). Si le compte est effacé entre la lecture et l'enregistrement de la rotation ou du login (fenêtre de quelques millisecondes), ils peuvent donc encore répondre **500** — course préexistante, sans donnée servie ni jeton remis (l'enregistrement échoue en bloc ; au nouvel essai, le client obtient 401). Piste si nécessaire : traduire ces deux exceptions en `users.invalid_refresh_token` / `users.invalid_credentials` après relecture du compte désigné par les entités en échec (`DbUpdateException.Entries`).
+
+**Tests.** `RevokedSessionTests` (intégration, 13 tests) : compte supprimé → 401 sur 27 endpoints protégés, dont une lecture juste après l'effacement (invalidation du cache) ; challenge `invalid_token` ; refresh refusé ; compte actif inchangé ; compte suspendu (access token et refresh refusés) ; lockout sans effet sur les sessions ; compte supprimé hors de l'instance, cache chaud (filet → 401, puis cache assaini) ; compte supprimé pendant la requête (course simulée par un `IPipelineBehavior`) → 401 ; compte effacé (vraie `DeleteAccountCommand`) juste avant l'enregistrement d'une **mise à jour** — ligne `users` (`PUT /user/preferences/accessibility`) et ligne fille (`POST /devices` avec un token déjà enregistré) → 401 ; garde-fou : clé étrangère ou `DbUpdateConcurrencyException` simulées pour un compte **actif** → 500 (pas de maquillage en 401) ; jeton bien signé sans `sub` exploitable → 401 (témoin forgé de la même façon accepté). Contre-épreuves : sans le filet, les scénarios de course renvoient 500 (`DbUpdateConcurrencyException` pour les mises à jour, avant extension du filet) ; un filet qui ne revérifie pas la session fait échouer le garde-fou ; sans l'invalidation, la lecture post-effacement renvoie 200. Unitaires : `ValidateSessionHandlerTests`, `RefreshTokenHandlerTests` (compte non actif, lockout), `VerifyTwoFactorHandlerTests` (compte suspendu depuis le login), `PrivacyHandlersTests` (invalidation après suppression), `UserStatusTests`, `InMemoryUserStatusCacheTests` (8 tests, dont une invalidation pendant un chargement en vol et une juste avant l'écriture de l'entrée ; nouveau projet `Atlas.Infrastructure.Cache.UnitTests`, ajouté à `ci.yml`) ; persistance : `UserStatusQueryTests`. Bruno : `09-Flows/10 Access token after delete (401)`. Course réelle (API locale en Release, base de dev, comptes jetables effacés par le scénario) : 8 tours de `DELETE /account` pendant que 8 workers martèlent `PUT /user/preferences/accessibility` et `POST /devices` (token déjà enregistré) → 19 570 réponses, **aucune 5xx** (204/200 avant l'effacement, 401 après), filet déclenché 64 fois ; la revue avait relevé 32 × 500 par endpoint sur ce scénario avant l'extension du filet.
 

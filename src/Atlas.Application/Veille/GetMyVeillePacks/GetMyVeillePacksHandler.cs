@@ -23,7 +23,12 @@ internal sealed class GetMyVeillePacksHandler(
         foreach (VeillePackEnrollment enrollment in enrollments)
         {
             VeillePack? pack = await packRepository.GetByIdAsync(enrollment.PackId, cancellationToken);
-            if (pack is null || !pack.IsActive)
+
+            // Seuls les packs encore visibles sont listés (F-049) : un pack repassé en brouillon par son
+            // auteur (Unpublish) ou désactivé disparaît de la liste d'un adhérent tiers. L'inscription est
+            // conservée (dormante, elle réapparaît si le pack est republié) et les abonnements déjà créés
+            // restent ceux de l'utilisateur ; seuls les métadonnées et l'état courant du pack sont masqués.
+            if (pack is null || !pack.IsVisibleTo(userId))
             {
                 continue;
             }

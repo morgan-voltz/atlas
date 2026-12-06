@@ -16,3 +16,5 @@
 - Catalogue persisté en BDD avec structure `Template > Sources > FeedDetails`
 - Constitué initialement à partir du document `07-flux-rss-veille.md` (cercles de pertinence)
 - Versionné (un template peut évoluer, les utilisateurs choisissent s'ils synchronisent)
+
+**Périmètre du catalogue (précisé le 6 décembre 2026, correctif F-049)** : `GET /veille/packs` n'expose que les packs **système** actifs. Depuis F-049, la table `veille_pack` contient aussi des packs créés par les utilisateurs (brouillons `Private` et packs publiés `Public`) : ils n'apparaissent jamais dans ce catalogue — les packs publiés ont leur catalogue communautaire (`GET /veille/packs/community`), un brouillon n'est visible que de son auteur. `apply` / `sync` acceptent un pack système, un pack publié ou un brouillon de l'appelant ; tout autre code répond `404 veille.veille_pack_not_found`, comme un code inconnu. Règles complètes : fiche F-049 § « Règles de visibilité » et `docs/11-api-endpoints.md`.
