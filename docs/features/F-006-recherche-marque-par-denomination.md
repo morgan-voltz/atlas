@@ -29,3 +29,4 @@
 - Auth INPI PI est plus complexe (XSRF + access_token + refresh_token). Cette feature force à implémenter cet adapter dès le MVP 1.
 - Parsing XML ou JSON selon le format demandé.
 - Affichage : nom marque, déposant, date dépôt, n° dépôt, statut juridique.
+- Réponse PI 200 illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu) → `inpi.unavailable` (502), journalisé (`Warning`, `InpiResponseReader`) sans le terme recherché ni le cookie de session ; une entrée `null` dans `results` est ignorée. Avant le 6 décembre 2026, un `charset` inconnu ou une entrée `null` faisaient répondre 500 (audit M10, `docs/17`).

@@ -17,3 +17,4 @@
 - Test de connexion en appelant `/sso/login` du RNE.
 - Stockage du token JWT obtenu en cache court (expiration du JWT moins 1 min ; repli 1h si le JWT n'expose pas `exp`), y compris celui du test de connexion.
 - Refresh automatique lorsque le token approche de l'expiration (entrée de cache expirée → nouveau `sso/login`) ou sur 401.
+- Réponse `sso/login` 200 inexploitable — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu, ou sans `token` — → `inpi.unavailable` (502), jamais une exception : avant le 6 décembre 2026, un corps illisible faisait répondre **500** à `POST /inpi/connection` comme à toute requête RNE à authentifier (audit M10, `docs/17`). Le rejet est journalisé (`Warning`, `InpiResponseReader`) sans le corps : ni jeton ni identifiants dans les logs.

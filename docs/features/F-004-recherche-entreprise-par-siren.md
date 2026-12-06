@@ -17,3 +17,4 @@
 - Mapping de la réponse JSON RNE vers le modèle de domaine `Company`.
 - Gestion des champs absents (certaines entreprises n'ont pas tous les champs renseignés).
 - Respect du flag de diffusion partielle (`diffusionINSEE = "N"` → affichage restreint).
+- Réponse RNE 200 inexploitable — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu, ou valeur JSON qui n'est pas un objet — → `inpi.unavailable` (502). Avant le 6 décembre 2026, un corps illisible levait une exception : **500** sur `GET /companies/{siren}` (et `report.pdf`, F-022), et interruption du job de rafraîchissement des favoris (F-017/F-019) — audit M10, `docs/17`. Rejet journalisé (`Warning`, `InpiResponseReader`) avec la route `GET companies/{siren}`, sans le SIREN ni le contenu (dirigeants = données personnelles).

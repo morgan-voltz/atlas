@@ -15,3 +15,5 @@
 **Dépendances** : F-015.
 
 **Détails techniques** : maîtrise de la syntaxe de requête SolR INPI (`[DENM=...]`, `[TIT=...]`, etc.) à abstraire derrière un query builder C# fluent.
+
+**Robustesse** : réponse PI 200 illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu) → `inpi.unavailable` (502), journalisé (`Warning`, `InpiResponseReader`) sans les critères recherchés ; une entrée `null` dans `results` est ignorée. Avant le 6 décembre 2026, un `charset` inconnu ou une entrée `null` faisaient répondre 500 (audit M10, `docs/17`).

@@ -16,3 +16,4 @@
 - Debouncing côté client (300ms) pour éviter de saturer l'API.
 - Pagination avec curseur (`searchAfter`).
 - Affichage des résultats avec SIREN, dénomination, ville, code NAF.
+- Réponse RNE 200 illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu) → `inpi.unavailable` (502), et non plus une exception (500 avant le 6 décembre 2026, audit M10) ; rejet journalisé (`Warning`, `InpiResponseReader`) sans le terme recherché, qui peut être le nom d'une personne. **Limite connue** : un JSON valide qui n'est pas un tableau (`{}`, `null`) donne encore une page vide, à l'inverse de la fiche (non-objet → 502) — à trancher au regard d'ADR-018 (indisponible ≠ vide).

@@ -11,3 +11,5 @@
 **APIs externes** : INPI PI brevets.
 
 **Dépendances** : F-003.
+
+**Robustesse** : notice PI 200 illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu) ou `null` → `inpi.unavailable` (502), journalisé (`Warning`, `InpiResponseReader`) sans le numéro de publication ni le contenu. Avant le 6 décembre 2026, un corps illisible levait une exception : 500 sur `GET /patents/{publicationNumber}` (audit M10, `docs/17`).

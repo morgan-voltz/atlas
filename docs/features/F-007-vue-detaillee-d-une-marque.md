@@ -11,3 +11,5 @@
 **APIs externes** : INPI PI (`GET /marques/notice/{id}`, `GET /marques/image/{id}`).
 
 **Dépendances** : F-006.
+
+**Robustesse** : notice PI 200 illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu) ou `null` → `inpi.unavailable` (502), journalisé (`Warning`, `InpiResponseReader`) sans le numéro de dépôt ni le contenu ; une entrée `null` dans `classes` est ignorée. Avant le 6 décembre 2026, un corps illisible levait une exception : 500 sur `GET /trademarks/{depositNumber}` (audit M10, `docs/17`).

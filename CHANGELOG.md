@@ -976,6 +976,20 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
 - **F-003 — cache de jeton RNE partagé (6 décembre 2026)** : le jeton obtenu par le test de
   connexion (`POST /inpi/connection`) alimente le cache (`InpiTokenCache`) que lit le client RNE ;
   lier un compte puis faire sa première requête RNE ne coûte plus qu'un `sso/login` au lieu de deux.
+- **INPI — réponses illisibles (6 décembre 2026, M10)** : un 200 de l'INPI au corps vide, en page
+  HTML (WAF), en JSON tronqué ou d'un jeu de caractères inconnu faisait lever une exception au
+  parsing de la fiche entreprise (F-004, rapport PDF F-022 compris), de la recherche (F-005), de
+  `sso/login` (F-003 : `POST /inpi/connection` et toute requête RNE à authentifier) et des notices
+  PI (F-007, F-015) — **HTTP 500** au lieu de 502, et interruption du job de rafraîchissement des
+  favoris ; la liste des pièces (F-013) et les recherches PI (F-006, F-016) ne capturaient que
+  `JsonException` (500 sur un charset inconnu), et une entrée `null` dans une liste de résultats PI
+  faisait échouer toute la recherche. Tous les corps JSON de l'INPI sont désormais lus par
+  `InpiResponseReader` : corps illisible → `inpi.unavailable` (502). Chaque rejet — illisible ou hors
+  contrat (fiche non objet, liste hors contrat, `sso/login` sans jeton, notice `null`, pièce sans
+  `%PDF-`) — est journalisé en `Warning` avec l'opération (route sans SIREN, terme, numéro ni id), le
+  statut, le type et la taille du contenu et la position de l'erreur JSON : jamais le corps ni le
+  message d'exception (jeton, dirigeants), jamais les identifiants. Les entrées `null` des listes PI
+  sont ignorées.
 
 ### Sécurité
 

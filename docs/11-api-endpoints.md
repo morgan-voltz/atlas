@@ -113,7 +113,7 @@ Cf. [`InpiEndpoints.cs`](../src/Atlas.Api/Endpoints/InpiEndpoints.cs).
 |---|---|---|
 | `inpi.invalid_credentials` | 400 | Test `/sso/login` refusé |
 | `inpi.api_access_not_allowed` | 403 | Compte INPI sans droit API |
-| `inpi.unavailable` | 502 | RNE injoignable |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur ou trop lent (budget du pipeline de résilience dépassé) ; réponse `/sso/login` illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu) ou sans jeton — jamais une 500 |
 | `inpi.not_connected` | 409 | Aucun compte INPI lié (pour les endpoints qui en ont besoin) |
 
 ---
@@ -137,7 +137,7 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 | `companies.attachment_not_found` | 404 | Id absent de la liste des pièces de ce SIREN (inconnu, supprimé à la source ou d'une autre entreprise), ou inconnu de l'INPI au téléchargement |
 | `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, fail-safe) : refus décidé par Atlas, sans appel de téléchargement INPI (seule la liste est relue) |
 | `inpi.api_access_not_allowed` | 403 | L'INPI refuse la liste ou le téléchargement d'une pièce listée `Public` (403 : « l'utilisateur authentifié n'a pas les habilitations nécessaires ») — compte INPI non habilité |
-| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu — fiche, recherche, liste ou `/sso/login`) ; fiche qui n'est pas un objet JSON ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF |
 
 ---
 
