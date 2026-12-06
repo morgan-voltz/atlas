@@ -32,8 +32,6 @@ public sealed class TwoFactorRecoveryCode : Entity<RecoveryCodeId>
 
     public DateTimeOffset? UsedAt { get; private set; }
 
-    public bool IsUsed => UsedAt is not null;
-
     public static TwoFactorRecoveryCode Create(UserId userId, string codeHash, DateTimeOffset now) =>
         new(RecoveryCodeId.New(), userId, codeHash, now);
 }
