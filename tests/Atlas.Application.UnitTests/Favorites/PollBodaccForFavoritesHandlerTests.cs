@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Application.Favorites.PollBodacc;
 using Atlas.Domain.Bodacc;
 using Atlas.Domain.Common;
@@ -21,6 +22,7 @@ public class PollBodaccForFavoritesHandlerTests
     private readonly IBodaccProvider _bodacc = Substitute.For<IBodaccProvider>();
     private readonly IDateTimeProvider _clock = Substitute.For<IDateTimeProvider>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
+    private readonly IUserRepository _users = Substitute.For<IUserRepository>();
 
     public PollBodaccForFavoritesHandlerTests()
     {
@@ -28,7 +30,8 @@ public class PollBodaccForFavoritesHandlerTests
     }
 
     private PollBodaccForFavoritesHandler CreateHandler() => new(
-        _favorites, _events, _bodacc, _clock, _unitOfWork,
+        _favorites, _events, _bodacc, _clock,
+        new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance),
         NullLogger<PollBodaccForFavoritesHandler>.Instance);
 
     private static CompanyFavorite NewFavorite(UserId userId, Siren siren, string name) =>
@@ -63,7 +66,50 @@ public class PollBodaccForFavoritesHandlerTests
         result.Value!.SirensQueried.Should().Be(1); // dédup cross-user : 1 appel API pour 2 users.
         result.Value!.EventsCreated.Should().Be(4); // 2 users × 2 annonces.
         await _events.Received(4).AddAsync(Arg.Any<FavoriteEvent>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        // Un enregistrement par utilisateur (un compte supprimé en cours de route n'emporte pas les autres).
+        await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_skips_a_user_deleted_during_polling_and_saves_the_others()
+    {
+        // Compte effacé (RGPD, cascade) pendant les appels BODACC : l'insertion de ses événements viole la clé
+        // étrangère vers users. Avant correctif, l'enregistrement unique de fin de job échouait pour TOUS les comptes.
+        UserId deleted = UserId.New();
+        UserId other = UserId.New();
+        _favorites.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new List<CompanyFavorite>
+        {
+            NewFavorite(deleted, Renault, "Renault"),
+            NewFavorite(other, Renault, "Renault"),
+        });
+        _bodacc.GetAnnouncementsAsync(Renault, Arg.Any<DateTimeOffset>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<BodaccAnnouncement>>.Ok(new List<BodaccAnnouncement>
+            {
+                NewAnnouncement("A-1"),
+                NewAnnouncement("A-2"),
+            }));
+        _events.GetKnownExternalIdsForUsersAsync(
+                Arg.Any<IReadOnlyCollection<UserId>>(),
+                Arg.Any<IReadOnlyCollection<string>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<UserId, IReadOnlyCollection<string>>());
+
+        // La base refuse les écritures en attente quand elles concernent le compte supprimé.
+        UserId? lastWriter = null;
+        _events.When(repository => repository.AddAsync(Arg.Any<FavoriteEvent>(), Arg.Any<CancellationToken>()))
+            .Do(call => lastWriter = call.ArgAt<FavoriteEvent>(0).UserId);
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(_ => lastWriter == deleted
+            ? Task.FromException<int>(new InvalidOperationException("Violation de clé étrangère vers users."))
+            : Task.FromResult(2));
+        _users.GetStatusAsync(deleted, Arg.Any<CancellationToken>()).Returns((UserStatus?)null);
+
+        Result<BodaccPollSummary> result = await CreateHandler()
+            .Handle(new PollBodaccForFavoritesCommand(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.EventsCreated.Should().Be(2); // seuls ceux du compte restant sont enregistrés.
+        _unitOfWork.Received(1).DiscardPendingChanges();
+        await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

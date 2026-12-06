@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Application.Veille.MatchFavoritesInFeedItems;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -19,6 +20,7 @@ public class MatchFavoritesInFeedItemsHandlerTests
     private readonly IFeedItemFavoriteMatchRepository _matches = Substitute.For<IFeedItemFavoriteMatchRepository>();
     private readonly IDateTimeProvider _clock = Substitute.For<IDateTimeProvider>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
+    private readonly IUserRepository _users = Substitute.For<IUserRepository>();
 
     public MatchFavoritesInFeedItemsHandlerTests()
     {
@@ -29,7 +31,7 @@ public class MatchFavoritesInFeedItemsHandlerTests
         _favorites,
         _matches,
         _clock,
-        _unitOfWork,
+        new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance),
         NullLogger<MatchFavoritesInFeedItemsHandler>.Instance);
 
     private static FeedItem NewItem(string title, string? summary = null) =>
@@ -152,5 +154,41 @@ public class MatchFavoritesInFeedItemsHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.MatchesCreated.Should().Be(0);
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Match_skips_a_user_deleted_during_the_run_and_saves_the_others()
+    {
+        // Compte effacé (RGPD, cascade) pendant le matching : l'insertion de ses mentions viole la clé étrangère vers
+        // users. Avant correctif, l'enregistrement unique de fin de job échouait pour TOUS les comptes (et l'évaluation
+        // des règles, chaînée après dans FeedPollingJob, n'était pas lancée).
+        UserId deleted = UserId.New();
+        UserId other = UserId.New();
+        _favorites.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new List<CompanyFavorite>
+        {
+            NewFavorite(deleted, "552032534", "Renault"),
+            NewFavorite(other, "552032534", "Renault"),
+        });
+        FeedItem item = NewItem("Renault annonce une nouvelle usine");
+        _matches.GetCandidatesForUserAsync(Arg.Any<UserId>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new List<FeedItem> { item });
+
+        // La base refuse les écritures en attente quand elles concernent le compte supprimé.
+        UserId? lastWriter = null;
+        _matches.When(repository => repository.AddRangeAsync(
+                Arg.Any<IEnumerable<FeedItemFavoriteMatch>>(), Arg.Any<CancellationToken>()))
+            .Do(call => lastWriter = call.ArgAt<IEnumerable<FeedItemFavoriteMatch>>(0).First().UserId);
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(_ => lastWriter == deleted
+            ? Task.FromException<int>(new InvalidOperationException("Violation de clé étrangère vers users."))
+            : Task.FromResult(1));
+        _users.GetStatusAsync(deleted, Arg.Any<CancellationToken>()).Returns((UserStatus?)null);
+
+        Result<FavoriteMatchSummary> result = await CreateHandler()
+            .Handle(new MatchFavoritesInFeedItemsCommand(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.MatchesCreated.Should().Be(1); // seule la mention du compte restant est enregistrée.
+        _unitOfWork.Received(1).DiscardPendingChanges();
+        await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 }

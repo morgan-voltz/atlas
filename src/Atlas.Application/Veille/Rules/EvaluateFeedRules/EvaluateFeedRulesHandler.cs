@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Users;
@@ -15,7 +16,7 @@ internal sealed class EvaluateFeedRulesHandler(
     IFeedItemFavoriteMatchRepository favoriteMatches,
     IUserRepository usersRepository,
     IDateTimeProvider clock,
-    IUnitOfWork unitOfWork,
+    PerUserSaver userSaver,
     IPublisher publisher,
     ILogger<EvaluateFeedRulesHandler> logger)
     : IRequestHandler<EvaluateFeedRulesCommand, Result<FeedRuleEvaluationSummary>>
@@ -63,7 +64,7 @@ internal sealed class EvaluateFeedRulesHandler(
                     rule.RegisterEvaluation(now);
                     rulesProcessed++;
                 }
-                await unitOfWork.SaveChangesAsync(cancellationToken);
+                await userSaver.TrySaveAsync(userId, cancellationToken);
                 continue;
             }
 
@@ -156,7 +157,9 @@ internal sealed class EvaluateFeedRulesHandler(
                 }
             }
 
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            // Un compte supprimé pendant son évaluation (ses règles effacées en cascade) est ignoré sans interrompre
+            // le job : les watermarks des règles des autres comptes sont enregistrés.
+            await userSaver.TrySaveAsync(userId, cancellationToken);
         }
 
         return Result<FeedRuleEvaluationSummary>.Ok(new FeedRuleEvaluationSummary(

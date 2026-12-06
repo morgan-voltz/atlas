@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Application.Veille.Rules.EvaluateFeedRules;
 using Atlas.Domain.Common;
 using Atlas.Domain.Users;
@@ -31,7 +32,8 @@ public sealed class EvaluateFeedRulesHandlerTests
     }
 
     private EvaluateFeedRulesHandler CreateHandler() => new(
-        _rules, _items, _sources, _favoriteMatches, _users, _clock, _unitOfWork, _publisher,
+        _rules, _items, _sources, _favoriteMatches, _users, _clock,
+        new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance), _publisher,
         NullLogger<EvaluateFeedRulesHandler>.Instance);
 
     private static User CreateUser(UserId userId)
@@ -136,5 +138,46 @@ public sealed class EvaluateFeedRulesHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.RulesTriggered.Should().Be(0);
         await _publisher.DidNotReceive().Publish(Arg.Any<FeedRuleMatchedNotification>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_skips_a_user_deleted_during_evaluation_and_saves_the_others()
+    {
+        // Compte effacé (RGPD, cascade) après sa relecture mais avant l'enregistrement : ses règles n'existent plus,
+        // la mise à jour de leur watermark ne touche aucune ligne. Avant correctif, l'exception interrompait le job
+        // (règles des comptes suivants non évaluées jusqu'au retry Hangfire).
+        var deletedId = new UserId(Guid.NewGuid());
+        var otherId = new UserId(Guid.NewGuid());
+        FeedSource source = FeedSource.Create(
+            "BlogX", "https://x.test/feed", FeedSourceType.Rss, TimeSpan.FromMinutes(30), Earlier).Value!;
+        FeedRule deletedRule =
+            FeedRule.Create(deletedId, "Mention RGPD", "RGPD", null, null, true, false, Earlier).Value!;
+        FeedRule otherRule = FeedRule.Create(otherId, "Mention RGPD", "RGPD", null, null, true, false, Earlier).Value!;
+        FeedItem item = FeedItem.Create(source.Id, "Nouveau RGPD 2026", "https://x.test/a", null, Now, null, Now);
+
+        _rules.ListActiveAsync(Arg.Any<CancellationToken>()).Returns([deletedRule, otherRule]);
+        _sources.GetActiveAsync(Arg.Any<CancellationToken>()).Returns([source]);
+        _items.ListFetchedSinceAsync(Arg.Any<DateTimeOffset>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns([item]);
+        _users.GetByIdAsync(deletedId, Arg.Any<CancellationToken>()).Returns(CreateUser(deletedId));
+        _users.GetByIdAsync(otherId, Arg.Any<CancellationToken>()).Returns(CreateUser(otherId));
+
+        // 1er enregistrement (compte supprimé entre-temps) : aucune ligne touchée ; 2e : accepté.
+        _unitOfWork.SaveChangesAsync(Arg.Any<CancellationToken>()).Returns(
+            Task.FromException<int>(new InvalidOperationException("0 ligne touchée sur 1 attendue.")),
+            Task.FromResult(1));
+        _users.GetStatusAsync(deletedId, Arg.Any<CancellationToken>()).Returns((UserStatus?)null);
+        _users.GetStatusAsync(otherId, Arg.Any<CancellationToken>()).Returns(UserStatus.Active);
+
+        Result<FeedRuleEvaluationSummary> result = await CreateHandler().Handle(
+            new EvaluateFeedRulesCommand(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _unitOfWork.Received(1).DiscardPendingChanges();
+        await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
+        otherRule.LastEvaluatedAt.Should().Be(Now);
+        await _publisher.Received(1).Publish(
+            Arg.Is<FeedRuleMatchedNotification>(notification => notification.UserId == otherId),
+            Arg.Any<CancellationToken>());
     }
 }

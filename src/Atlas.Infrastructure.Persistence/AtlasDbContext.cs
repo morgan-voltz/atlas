@@ -96,6 +96,28 @@ public sealed class AtlasDbContext(
         return affected;
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Après un <c>SaveChanges</c> en échec, EF Core garde les entrées en attente : sans cet abandon, chaque
+    /// enregistrement suivant du même contexte les retenterait (et échouerait de nouveau). Les entrées sont détachées,
+    /// pas remises dans leur état d'origine : réservé aux entités que l'appelant ne réutilise plus.
+    /// </remarks>
+    public void DiscardPendingChanges()
+    {
+        // Copie préalable : on modifie l'état des entrées pendant le parcours. Entries() détecte d'abord les
+        // modifications des entités suivies, qui sont donc abandonnées elles aussi.
+        List<EntityEntry> pending =
+        [
+            .. ChangeTracker.Entries()
+                .Where(entry => entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted),
+        ];
+
+        foreach (EntityEntry entry in pending)
+        {
+            entry.State = EntityState.Detached;
+        }
+    }
+
     private List<IDomainEvent> CollectAndClearDomainEvents()
     {
         List<IDomainEvent> events = [];

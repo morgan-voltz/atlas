@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Atlas.Application.Common.Services;
 using Atlas.Application.Inpi;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -20,7 +21,7 @@ internal sealed class RefreshFavoritesHandler(
     ICryptoService crypto,
     ICompanyDataProvider companyProvider,
     IDateTimeProvider clock,
-    IUnitOfWork unitOfWork,
+    PerUserSaver userSaver,
     IPublisher publisher,
     ILogger<RefreshFavoritesHandler> logger)
     : IRequestHandler<RefreshFavoritesCommand, Result<FavoriteRefreshSummary>>
@@ -131,7 +132,9 @@ internal sealed class RefreshFavoritesHandler(
                     cancellationToken);
             }
 
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            // Un compte supprimé pendant son traitement (INPI interrogé entre-temps) est ignoré sans interrompre le
+            // job : ses snapshots ne sont pas enregistrés, les comptes suivants sont traités.
+            await userSaver.TrySaveAsync(userId, cancellationToken);
         }
 
         return Result<FavoriteRefreshSummary>.Ok(new FavoriteRefreshSummary(

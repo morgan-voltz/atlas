@@ -1,5 +1,6 @@
 using System.Reflection;
 using Atlas.Application.Common.Behaviors;
+using Atlas.Application.Common.Services;
 using Atlas.Application.Users;
 using Atlas.Application.Veille;
 using FluentValidation;
@@ -23,6 +24,7 @@ public static class DependencyInjection
         services.AddValidatorsFromAssembly(assembly, includeInternalTypes: true);
         services.AddScoped<AuthTokenFactory>();
         services.AddScoped<VeillePackEnroller>();
+        services.AddScoped<PerUserSaver>();
 
         return services;
     }

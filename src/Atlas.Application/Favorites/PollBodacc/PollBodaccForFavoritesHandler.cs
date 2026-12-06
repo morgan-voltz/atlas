@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Domain.Bodacc;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -14,7 +15,7 @@ internal sealed class PollBodaccForFavoritesHandler(
     IFavoriteEventRepository events,
     IBodaccProvider bodacc,
     IDateTimeProvider clock,
-    IUnitOfWork unitOfWork,
+    PerUserSaver userSaver,
     ILogger<PollBodaccForFavoritesHandler> logger)
     : IRequestHandler<PollBodaccForFavoritesCommand, Result<BodaccPollSummary>>
 {
@@ -34,6 +35,10 @@ internal sealed class PollBodaccForFavoritesHandler(
         int sirensQueried = 0;
         int sirensFailed = 0;
         int eventsCreated = 0;
+
+        // Événements à créer, regroupés par utilisateur : chaque compte est enregistré séparément, pour qu'un compte
+        // supprimé pendant le polling (appels BODACC entre-temps) n'empêche pas d'enregistrer ceux des autres.
+        var newEventsByUser = new Dictionary<UserId, List<FavoriteEvent>>();
 
         foreach (IGrouping<Siren, CompanyFavorite> group in bySiren)
         {
@@ -72,7 +77,7 @@ internal sealed class PollBodaccForFavoritesHandler(
             IReadOnlyDictionary<UserId, IReadOnlyCollection<string>> knownByUser =
                 await events.GetKnownExternalIdsForUsersAsync(userIds, candidateIds, cancellationToken);
 
-            // Pour chaque user qui suit ce SIREN, créer les events manquants.
+            // Pour chaque user qui suit ce SIREN, préparer les events manquants.
             foreach (CompanyFavorite favorite in group)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -97,15 +102,31 @@ internal sealed class PollBodaccForFavoritesHandler(
                         now: announcement.PublishedAt,
                         externalId: announcement.AnnouncementId);
 
-                    await events.AddAsync(favoriteEvent, cancellationToken);
-                    eventsCreated++;
+                    if (!newEventsByUser.TryGetValue(favorite.UserId, out List<FavoriteEvent>? userEvents))
+                    {
+                        userEvents = [];
+                        newEventsByUser.Add(favorite.UserId, userEvents);
+                    }
+
+                    userEvents.Add(favoriteEvent);
                 }
             }
         }
 
-        if (eventsCreated > 0)
+        foreach ((UserId userId, List<FavoriteEvent> userEvents) in newEventsByUser)
         {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            foreach (FavoriteEvent favoriteEvent in userEvents)
+            {
+                await events.AddAsync(favoriteEvent, cancellationToken);
+            }
+
+            // Compte supprimé entre-temps : ses événements sont abandonnés, ceux des autres comptes enregistrés.
+            if (await userSaver.TrySaveAsync(userId, cancellationToken))
+            {
+                eventsCreated += userEvents.Count;
+            }
         }
 
         return Result<BodaccPollSummary>.Ok(new BodaccPollSummary(sirensQueried, sirensFailed, eventsCreated));

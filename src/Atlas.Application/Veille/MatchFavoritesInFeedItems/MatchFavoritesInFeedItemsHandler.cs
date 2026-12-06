@@ -1,3 +1,4 @@
+using Atlas.Application.Common.Services;
 using Atlas.Domain.Common;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.Users;
@@ -12,7 +13,7 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
     ICompanyFavoriteRepository favorites,
     IFeedItemFavoriteMatchRepository matches,
     IDateTimeProvider clock,
-    IUnitOfWork unitOfWork,
+    PerUserSaver userSaver,
     ILogger<MatchFavoritesInFeedItemsHandler> logger)
     : IRequestHandler<MatchFavoritesInFeedItemsCommand, Result<FavoriteMatchSummary>>
 {
@@ -74,16 +75,18 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
                 }
             }
 
-            if (newMatches.Count > 0)
+            if (newMatches.Count == 0)
             {
-                await matches.AddRangeAsync(newMatches, cancellationToken);
+                continue;
+            }
+
+            // Enregistrement par utilisateur : un compte supprimé pendant le matching voit ses mentions abandonnées
+            // sans empêcher d'enregistrer celles des autres comptes.
+            await matches.AddRangeAsync(newMatches, cancellationToken);
+            if (await userSaver.TrySaveAsync(userId, cancellationToken))
+            {
                 matchesCreated += newMatches.Count;
             }
-        }
-
-        if (matchesCreated > 0)
-        {
-            await unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
         if (logger.IsEnabled(LogLevel.Debug))
