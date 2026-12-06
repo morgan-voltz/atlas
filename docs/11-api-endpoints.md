@@ -194,7 +194,7 @@ Cf. [`AccountEndpoints.cs`](../src/Atlas.Api/Endpoints/AccountEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/account/export` | 🔐 | Export RGPD (art. 20) — JSON structuré, **sans** hash de mot de passe ni credentials INPI. |
-| `DELETE` | `/account` | 🔐 | Suppression du compte (art. 17). **Cascade FK** sur tout : refresh tokens, INPI credentials, codes 2FA, historique, favoris, snapshots, devices, mentions, événements, veille (abonnements, inscriptions, règles, packs créés, likes). Dans la **même transaction**, le `likesCount` des packs que le compte aimait est décrémenté (la cascade ne maintient pas ce compteur dénormalisé) ; des suppressions simultanées du même compte (double clic, rejeu client) sont sérialisées : toutes répondent `204`, une seule décrémente. **Révoque les sessions** : l'access token encore valide est ensuite refusé en `401` sur tous les endpoints 🔐. |
+| `DELETE` | `/account` | 🔐 | Suppression du compte (art. 17). **Cascade FK** sur tout : refresh tokens, INPI credentials, codes 2FA, historique, favoris, snapshots, devices, mentions, événements, veille (abonnements, inscriptions, règles, packs créés, likes). Dans la **même transaction**, le `likesCount` des packs que le compte aimait est décrémenté (la cascade ne maintient pas ce compteur dénormalisé) ; des suppressions simultanées du même compte (double clic, rejeu client), authentifiées avant l'effacement, sont sérialisées : toutes répondent `204`, une seule décrémente (une requête arrivée après l'effacement reçoit `401` : session révoquée). **Révoque les sessions** : l'access token encore valide est ensuite refusé en `401` sur tous les endpoints 🔐. |
 
 ---
 
