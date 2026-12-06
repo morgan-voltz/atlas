@@ -1,3 +1,4 @@
+using Atlas.Domain.Companies;
 using Atlas.Domain.Users;
 using Atlas.Domain.Veille;
 
@@ -38,4 +39,19 @@ public interface IFavoriteEventRepository
         IReadOnlyCollection<UserId> userIds,
         IReadOnlyCollection<string> candidateExternalIds,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Événements d'un favori, <b>suivis</b> par l'unité de travail : le job nocturne les neutralise
+    /// (<see cref="FavoriteEvent.Neutralize"/>) quand l'entreprise est en diffusion restreinte (doc 04 §12.5).
+    /// </summary>
+    Task<IReadOnlyList<FavoriteEvent>> GetForUserAndSirenAsync(
+        UserId userId,
+        Siren siren,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Supprime immédiatement (hors unité de travail) les événements d'un favori retiré : un événement n'a plus de
+    /// raison d'être conservé quand l'utilisateur ne suit plus l'entreprise. Idempotent.
+    /// </summary>
+    Task<int> RemoveForUserAndSirenAsync(UserId userId, Siren siren, CancellationToken ct = default);
 }

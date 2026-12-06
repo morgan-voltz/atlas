@@ -1,3 +1,4 @@
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Favorites;
 using Atlas.Application.Favorites.AddCompanyFavorite;
 using Atlas.Application.Favorites.GetMyCompanyFavorites;
@@ -5,10 +6,15 @@ using Atlas.Application.Favorites.RemoveCompanyFavorite;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Favorites;
+using Atlas.Domain.Inpi;
+using Atlas.Domain.Security;
 using Atlas.Domain.Users;
+using Atlas.Domain.Veille;
 using Atlas.Shared.Result;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Favorites;
 
@@ -20,23 +26,36 @@ public class CompanyFavoriteHandlersTests
     private const string ValidSiren = "652014051";
 
     private readonly ICompanyFavoriteRepository _favorites = Substitute.For<ICompanyFavoriteRepository>();
+    private readonly ICompanyFavoriteSnapshotRepository _snapshots = Substitute.For<ICompanyFavoriteSnapshotRepository>();
+    private readonly IFavoriteEventRepository _events = Substitute.For<IFavoriteEventRepository>();
+    private readonly IFeedItemFavoriteMatchRepository _mentions = Substitute.For<IFeedItemFavoriteMatchRepository>();
+    private readonly IInpiCredentialsRepository _inpiCredentials = Substitute.For<IInpiCredentialsRepository>();
+    private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
+    private readonly ICompanyDataProvider _provider = ProviderWithDiffusibleSheets();
     private readonly IDateTimeProvider _clock = Substitute.For<IDateTimeProvider>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
 
     public CompanyFavoriteHandlersTests()
     {
         _clock.UtcNow.Returns(Now);
+        _crypto.Decrypt(Arg.Any<string>()).Returns("decrypted");
+        _inpiCredentials.GetByUserIdAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>())
+            .Returns(InpiCredentials.Create(UserId.New(), "enc-u", "enc-p", Now));
     }
+
+    private AddCompanyFavoriteHandler AddHandler(DiffusionMode mode = DiffusionMode.Minimale) =>
+        new(_favorites, _inpiCredentials, _crypto, Reader(_provider, mode), _clock, _unitOfWork,
+            NullLogger<AddCompanyFavoriteHandler>.Instance);
+
+    private RemoveCompanyFavoriteHandler RemoveHandler() => new(_favorites, _snapshots, _events, _mentions, _unitOfWork);
 
     // ── Add ─────────────────────────────────────────────────────────────────────
 
     [Fact]
     public async Task Add_returns_invalid_siren_when_format_is_wrong()
     {
-        var handler = new AddCompanyFavoriteHandler(_favorites, _clock, _unitOfWork);
-
-        Result result = await handler.Handle(
-            new AddCompanyFavoriteCommand(Guid.NewGuid(), "ABC", null),
+        Result result = await AddHandler().Handle(
+            new AddCompanyFavoriteCommand(Guid.NewGuid(), "ABC"),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -45,32 +64,32 @@ public class CompanyFavoriteHandlersTests
     }
 
     [Fact]
-    public async Task Add_returns_already_favorite_when_existing()
+    public async Task Add_returns_already_favorite_when_existing_without_calling_the_inpi()
     {
         Guid userId = Guid.NewGuid();
         Siren siren = Siren.Create(ValidSiren).Value;
         _favorites.GetByUserAndSirenAsync(new UserId(userId), siren, Arg.Any<CancellationToken>())
             .Returns(CompanyFavorite.Mark(new UserId(userId), siren, "Carrefour", Now));
 
-        var handler = new AddCompanyFavoriteHandler(_favorites, _clock, _unitOfWork);
-
-        Result result = await handler.Handle(
-            new AddCompanyFavoriteCommand(userId, ValidSiren, "Carrefour"),
+        Result result = await AddHandler().Handle(
+            new AddCompanyFavoriteCommand(userId, ValidSiren),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("favorites.company_already_favorite");
         await _favorites.DidNotReceive().AddAsync(Arg.Any<CompanyFavorite>(), Arg.Any<CancellationToken>());
+        await _provider.DidNotReceive().GetBySirenAsync(
+            Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Add_persists_favorite_and_saves_changes()
+    public async Task Add_keeps_the_name_read_from_the_registry_for_a_diffusible_company()
     {
         Guid userId = Guid.NewGuid();
-        var handler = new AddCompanyFavoriteHandler(_favorites, _clock, _unitOfWork);
+        StubSheet(_provider, Diffusible(Siren.Create(ValidSiren).Value, "CARREFOUR"));
 
-        Result result = await handler.Handle(
-            new AddCompanyFavoriteCommand(userId, ValidSiren, "Carrefour SA"),
+        Result result = await AddHandler().Handle(
+            new AddCompanyFavoriteCommand(userId, ValidSiren),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
@@ -78,10 +97,58 @@ public class CompanyFavoriteHandlersTests
             Arg.Is<CompanyFavorite>(f =>
                 f.UserId == new UserId(userId)
                 && f.Siren.Value == ValidSiren
-                && f.NameSnapshot == "Carrefour SA"
+                && f.NameSnapshot == "CARREFOUR"
                 && f.AddedAt == Now),
             Arg.Any<CancellationToken>());
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(DiffusionMode.Minimale, TypePersonne.Physique)]
+    [InlineData(DiffusionMode.Minimale, TypePersonne.Morale)]
+    [InlineData(DiffusionMode.Stricte, TypePersonne.Morale)]
+    public async Task Add_keeps_no_name_for_a_restricted_company(DiffusionMode mode, TypePersonne type)
+    {
+        // Données conservées indépendantes du mode : même une personne morale restreinte (dénomination visible sur la
+        // fiche en mode minimal) n'a pas de nom conservé.
+        StubSheet(_provider, Company(EiSiren, StatutDiffusion.Partielle, type));
+
+        Result result = await AddHandler(mode).Handle(
+            new AddCompanyFavoriteCommand(Guid.NewGuid(), EiSiren.Value),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _favorites.Received(1).AddAsync(
+            Arg.Is<CompanyFavorite>(f => f.NameSnapshot == null), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Add_succeeds_without_a_name_when_the_inpi_account_is_not_connected()
+    {
+        _inpiCredentials.GetByUserIdAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>()).Returns((InpiCredentials?)null);
+
+        Result result = await AddHandler().Handle(
+            new AddCompanyFavoriteCommand(Guid.NewGuid(), ValidSiren),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _favorites.Received(1).AddAsync(
+            Arg.Is<CompanyFavorite>(f => f.NameSnapshot == null), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Add_succeeds_without_a_name_when_the_sheet_cannot_be_read()
+    {
+        _provider.GetBySirenAsync(Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Fail(InpiErrors.Unavailable));
+
+        Result result = await AddHandler().Handle(
+            new AddCompanyFavoriteCommand(Guid.NewGuid(), ValidSiren),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _favorites.Received(1).AddAsync(
+            Arg.Is<CompanyFavorite>(f => f.NameSnapshot == null), Arg.Any<CancellationToken>());
     }
 
     // ── Remove ──────────────────────────────────────────────────────────────────
@@ -89,33 +156,37 @@ public class CompanyFavoriteHandlersTests
     [Fact]
     public async Task Remove_returns_not_favorite_when_missing()
     {
-        var handler = new RemoveCompanyFavoriteHandler(_favorites, _unitOfWork);
-
-        Result result = await handler.Handle(
+        Result result = await RemoveHandler().Handle(
             new RemoveCompanyFavoriteCommand(Guid.NewGuid(), ValidSiren),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("favorites.company_not_favorite");
+        await _events.DidNotReceive().RemoveForUserAndSirenAsync(
+            Arg.Any<UserId>(), Arg.Any<Siren>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Remove_deletes_existing_favorite_and_saves_changes()
+    public async Task Remove_deletes_the_favorite_and_its_derived_data()
     {
         Guid userId = Guid.NewGuid();
         Siren siren = Siren.Create(ValidSiren).Value;
         CompanyFavorite existing = CompanyFavorite.Mark(new UserId(userId), siren, null, Now);
         _favorites.GetByUserAndSirenAsync(new UserId(userId), siren, Arg.Any<CancellationToken>())
             .Returns(existing);
+        CompanyFavoriteSnapshot snapshot = CompanyFavoriteSnapshot.Capture(
+            new UserId(userId), siren, CompanyFavoriteSnapshotValues.WithIdentityWithheld("5710", "4711D"), Now);
+        _snapshots.GetCurrentAsync(new UserId(userId), siren, Arg.Any<CancellationToken>()).Returns(snapshot);
 
-        var handler = new RemoveCompanyFavoriteHandler(_favorites, _unitOfWork);
-
-        Result result = await handler.Handle(
+        Result result = await RemoveHandler().Handle(
             new RemoveCompanyFavoriteCommand(userId, ValidSiren),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         await _favorites.Received(1).RemoveAsync(existing, Arg.Any<CancellationToken>());
+        await _snapshots.Received(1).RemoveAsync(snapshot, Arg.Any<CancellationToken>());
+        await _events.Received(1).RemoveForUserAndSirenAsync(new UserId(userId), siren, Arg.Any<CancellationToken>());
+        await _mentions.Received(1).RemoveForUserAndSirenAsync(new UserId(userId), siren, Arg.Any<CancellationToken>());
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 

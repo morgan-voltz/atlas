@@ -50,7 +50,14 @@ internal sealed class CompanyFavoriteSnapshotConfiguration : IEntityTypeConfigur
             .HasMaxLength(64)
             .IsRequired();
 
+        // Diffusion restreinte (doc 04 §12.5) : identité retenue, jamais comparée ni conservée.
+        builder.Property(snap => snap.IdentityWithheld)
+            .HasColumnName("identity_withheld")
+            .IsRequired();
+
         builder.Property(snap => snap.CapturedAt).HasColumnName("captured_at");
+
+        builder.Property(snap => snap.EvaluatedAt).HasColumnName("evaluated_at");
 
         // Un seul snapshot vivant par (user, siren) — politique « replace ».
         builder.HasIndex(snap => new { snap.UserId, snap.Siren }).IsUnique();

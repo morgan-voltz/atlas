@@ -1,3 +1,4 @@
+using Atlas.Domain.Companies;
 using Atlas.Domain.Users;
 using Atlas.Domain.Veille;
 using Microsoft.EntityFrameworkCore;
@@ -37,8 +38,11 @@ internal sealed class FeedItemFavoriteMatchRepository(AtlasDbContext dbContext)
             return new Dictionary<FeedItemId, IReadOnlyList<FavoriteMention>>();
         }
 
+        // Garde de lecture (doc 04 §12.5) : seulement les mentions d'un favori suivi au nom validé.
         var rows = await dbContext.FeedItemFavoriteMatches
             .Where(m => m.UserId == userId && feedItemIds.Contains(m.FeedItemId))
+            .Where(m => dbContext.CompanyFavorites.Any(favorite =>
+                favorite.UserId == m.UserId && favorite.Siren == m.Siren && favorite.NameSnapshot != null))
             .Select(m => new { m.FeedItemId, m.Siren, m.MatchedName })
             .ToListAsync(ct);
 
@@ -56,7 +60,20 @@ internal sealed class FeedItemFavoriteMatchRepository(AtlasDbContext dbContext)
         CancellationToken ct = default) =>
         await dbContext.FeedItemFavoriteMatches
             .Where(m => m.UserId == userId)
+            .Where(m => dbContext.CompanyFavorites.Any(favorite =>
+                favorite.UserId == m.UserId && favorite.Siren == m.Siren && favorite.NameSnapshot != null))
             .Select(m => m.FeedItemId)
             .Distinct()
             .ToListAsync(ct);
+
+    public Task<int> RemoveForUserAndSirenAsync(UserId userId, Siren siren, CancellationToken ct = default) =>
+        dbContext.FeedItemFavoriteMatches
+            .Where(m => m.UserId == userId && m.Siren == siren)
+            .ExecuteDeleteAsync(ct);
+
+    public Task<int> RemoveWithoutValidatedNameAsync(CancellationToken ct = default) =>
+        dbContext.FeedItemFavoriteMatches
+            .Where(m => !dbContext.CompanyFavorites.Any(favorite =>
+                favorite.UserId == m.UserId && favorite.Siren == m.Siren && favorite.NameSnapshot != null))
+            .ExecuteDeleteAsync(ct);
 }

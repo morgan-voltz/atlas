@@ -21,6 +21,7 @@ public static class DependencyInjection
         services.AddSingleton(Companies.Diffusion.DiffusionSettings.Default);
         services.AddSingleton<Companies.Diffusion.DiffusionPolicy>();
         services.AddScoped<Companies.Diffusion.DiffusableCompanyReader>();
+        services.AddScoped<Favorites.FavoriteRefresh.FavoriteDiffusionReconciler>();
 
         services.AddMediatR(configuration =>
         {

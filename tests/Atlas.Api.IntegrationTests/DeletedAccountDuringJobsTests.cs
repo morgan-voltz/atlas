@@ -66,8 +66,11 @@ public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
                 foreach (Siren siren in sirens)
                 {
                     await db.CompanyFavorites.AddAsync(CompanyFavorite.Mark(user.Id, siren, previousName, now));
-                    await db.CompanyFavoriteSnapshots.AddAsync(
-                        CompanyFavoriteSnapshot.Capture(user.Id, Unite(siren, previousName), now.AddDays(-1)));
+                    await db.CompanyFavoriteSnapshots.AddAsync(CompanyFavoriteSnapshot.Capture(
+                        user.Id,
+                        siren,
+                        CompanyFavoriteSnapshotValues.Complete(previousName, "SAS", null, null, []),
+                        now.AddDays(-1)));
                 }
             }
         });

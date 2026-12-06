@@ -100,13 +100,16 @@ internal sealed class PollBodaccForFavoritesHandler(
                         continue;
                     }
 
+                    // Nom validé (invariant de NameSnapshot, doc 04 §12.5) : sans lui — entreprise en diffusion
+                    // restreinte, non évaluée ou non réévaluable — le titre ne cite que le SIREN et l'extrait, qui
+                    // nomme le commerçant, n'est pas conservé.
                     string companyLabel = favorite.NameSnapshot ?? favorite.Siren.Value;
                     var favoriteEvent = FavoriteEvent.Record(
                         favorite.UserId,
                         favorite.Siren,
                         FavoriteEventType.BodaccPublished,
-                        title: $"BODACC : {announcement.TypeLabel} — {companyLabel}",
-                        summary: announcement.Excerpt,
+                        title: FavoriteEventTexts.BodaccTitle(announcement.TypeLabel, companyLabel),
+                        summary: favorite.NameSnapshot is null ? null : announcement.Excerpt,
                         now: announcement.PublishedAt,
                         externalId: announcement.AnnouncementId);
 

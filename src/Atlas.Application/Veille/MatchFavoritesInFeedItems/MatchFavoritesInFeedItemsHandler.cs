@@ -27,9 +27,17 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
         MatchFavoritesInFeedItemsCommand request,
         CancellationToken cancellationToken)
     {
+        // Doc 04 §12.5 : une mention ne survit pas au nom validé qui l'a produite (entreprise devenue restreinte,
+        // non réévaluable, favori retiré) — elle conserve ce nom et lie l'article au SIREN. Toutes les 30 minutes.
+        int purged = await matches.RemoveWithoutValidatedNameAsync(cancellationToken);
+        if (purged > 0 && logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("Favoris/Veille : {Purged} mention(s) sans nom validé supprimée(s).", purged);
+        }
+
         IReadOnlyList<CompanyFavorite> all = await favorites.GetAllAsync(cancellationToken);
 
-        // Groupes par user : un user → ses favoris avec un NameSnapshot exploitable.
+        // Groupes par user : un user → ses favoris avec un NameSnapshot (nom validé) exploitable.
         var byUser = all
             .Where(f => !string.IsNullOrWhiteSpace(f.NameSnapshot) && f.NameSnapshot!.Trim().Length >= MinNameLength)
             .GroupBy(f => f.UserId)

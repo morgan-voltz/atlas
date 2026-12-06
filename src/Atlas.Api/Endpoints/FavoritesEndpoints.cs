@@ -60,9 +60,9 @@ internal static class FavoritesEndpoints
         ISender sender,
         CancellationToken ct)
     {
-        Result result = await sender.Send(
-            new AddCompanyFavoriteCommand(user.Id, request.Siren, request.Name),
-            ct);
+        // Le nom éventuellement envoyé par le client est ignoré (compatibilité) : il est relu côté serveur et soumis à
+        // la politique de diffusion (doc 04 §12.5).
+        Result result = await sender.Send(new AddCompanyFavoriteCommand(user.Id, request.Siren), ct);
 
         return result.IsSuccess ? Results.NoContent() : result.Error!.ToProblem();
     }
@@ -183,6 +183,7 @@ internal static class FavoritesEndpoints
     }
 }
 
+/// <param name="Name">Ignoré (rétrocompatibilité) : le nom conservé est relu côté serveur (doc 04 §12.5).</param>
 internal sealed record AddCompanyFavoriteRequest(string Siren, string? Name);
 
 internal sealed record AddTrademarkFavoriteRequest(string DepositNumber, string? Name);

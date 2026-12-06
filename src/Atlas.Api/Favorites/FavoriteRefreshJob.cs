@@ -22,12 +22,16 @@ public sealed class FavoriteRefreshJob(ISender sender, ILogger<FavoriteRefreshJo
             {
                 logger.LogInformation(
                     "Favoris : {Users} user(s), {Favorites} favori(s) traité(s), {Changes} changement(s), "
-                    + "{Failed} échec(s), {Skipped} user(s) ignoré(s) (supprimé(s) en cours de route).",
+                    + "{Failed} échec(s), {Skipped} user(s) ignoré(s) (supprimé(s) en cours de route), "
+                    + "{Withheld} favori(s) sans nom ni identité conservés (diffusion restreinte ou non réévaluable), "
+                    + "{Purged} mention(s) sans nom validé supprimée(s).",
                     summary.UsersProcessed,
                     summary.FavoritesProcessed,
                     summary.FavoritesWithChanges,
                     summary.FavoritesFailed,
-                    summary.UsersSkipped);
+                    summary.UsersSkipped,
+                    summary.FavoritesWithheld,
+                    summary.MentionsPurged);
             }
         }
         else if (logger.IsEnabled(LogLevel.Warning))

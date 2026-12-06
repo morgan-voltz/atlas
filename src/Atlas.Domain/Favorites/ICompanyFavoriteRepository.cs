@@ -20,4 +20,11 @@ public interface ICompanyFavoriteRepository
     Task AddAsync(CompanyFavorite favorite, CancellationToken ct = default);
 
     Task RemoveAsync(CompanyFavorite favorite, CancellationToken ct = default);
+
+    /// <summary>
+    /// SIREN des favoris de l'utilisateur dont le nom est <b>validé</b> (<see cref="CompanyFavorite.NameSnapshot"/> non
+    /// nul : entité diffusible à la dernière évaluation, doc 04 §12.5). Garde de lecture de la timeline : un événement
+    /// d'un autre SIREN est affiché neutre. Lecture seule.
+    /// </summary>
+    Task<IReadOnlyCollection<Siren>> GetSirensWithNameAsync(UserId userId, CancellationToken ct = default);
 }
