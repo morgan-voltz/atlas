@@ -1,0 +1,28 @@
+meta {
+  name: 18 Unpublish
+  type: http
+  seq: 18
+}
+
+patch {
+  url: {{baseUrl}}/veille/packs/user/{{userPackCode}}/unpublish
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("visibility = Private après dépublication", function () {
+    expect(res.getBody().visibility).to.equal("Private");
+  });
+}
+
+docs {
+  F-049 — L'AUTEUR retire son pack de la marketplace : 200 + `visibility: Private`. Le pack reste
+  dans `/mine/authored` mais disparaît de `/community`.
+}

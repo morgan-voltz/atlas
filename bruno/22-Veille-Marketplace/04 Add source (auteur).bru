@@ -1,0 +1,49 @@
+meta {
+  name: 04 Add source (auteur)
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/feed/sources
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "url": "{{feedSourceUrl}}",
+    "name": "Source du pack Bruno"
+  }
+}
+
+script:pre-request {
+  bru.setVar("packSubscriptionId", "");
+}
+
+script:post-response {
+  const body = res.getBody();
+  bru.setVar("packSubscriptionId", res.getStatus() === 201 && body && body.subscriptionId ? body.subscriptionId : "");
+}
+
+tests {
+  test("statut 201 et abonnement capturé", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(bru.getVar("packSubscriptionId")).to.be.a("string").and.not.equal("");
+  });
+}
+
+docs {
+  Prépare « 05 Create user pack » : un pack utilisateur se construit à partir d'au moins UN
+  abonnement de son auteur (`CreateUserVeillePackValidator` : `subscriptionIds` NotEmpty). Abonne
+  l'auteur à `feedSourceUrl` (source seedée, aucun appel réseau sortant) ; l'abonnement disparaît
+  avec le compte auteur.
+}

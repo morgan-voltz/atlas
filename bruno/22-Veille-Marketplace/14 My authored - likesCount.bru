@@ -1,0 +1,28 @@
+meta {
+  name: 14 My authored - likesCount
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/veille/packs/mine/authored
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("un seul like compté malgré deux likes du même compte", function () {
+    const pack = res.getBody().find(p => p.code === bru.getVar("userPackCode"));
+    expect(pack.likesCount).to.equal(1);
+  });
+}
+
+docs {
+  F-049 — L'AUTEUR voit `likesCount: 1` après « 12 Like » + « 13 Like again » du compte communauté.
+}

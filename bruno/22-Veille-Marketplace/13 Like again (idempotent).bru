@@ -1,0 +1,22 @@
+meta {
+  name: 13 Like again (idempotent)
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/{{userPackCode}}/like
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  F-049 — Like idempotent : un second like renvoie 204 sans double comptage (cf. 14).
+}

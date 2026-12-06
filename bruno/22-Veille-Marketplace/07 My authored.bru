@@ -1,0 +1,31 @@
+meta {
+  name: 07 My authored
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/veille/packs/mine/authored
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le brouillon est le seul pack de l'auteur", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array").with.lengthOf(1);
+    expect(list[0].code).to.equal(bru.getVar("userPackCode"));
+    expect(list[0].visibility).to.equal("Private");
+    expect(list[0]).to.have.property("authorUserId");
+  });
+}
+
+docs {
+  F-049 — Packs dont je suis l'auteur (brouillons ET publiés) : tableau de `VeillePackMarketplaceDto`.
+}

@@ -1,0 +1,30 @@
+meta {
+  name: 10 Publish
+  type: http
+  seq: 10
+}
+
+patch {
+  url: {{baseUrl}}/veille/packs/user/{{userPackCode}}/publish
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("visibility = Public après publication", function () {
+    expect(res.getBody().code).to.equal(bru.getVar("userPackCode"));
+    expect(res.getBody().visibility).to.equal("Public");
+  });
+}
+
+docs {
+  F-049 — L'AUTEUR publie son pack dans la marketplace communautaire : 200 +
+  `VeillePackMarketplaceDto` avec `visibility: Public`. Erreurs : 404 `veille.veille_pack_not_found`
+  (code inconnu), 403 `veille.veille_pack_forbidden` (pas l'auteur, cf. 17).
+}

@@ -1,0 +1,61 @@
+meta {
+  name: 05 Create user pack
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/user
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "code": "{{userPackCode}}",
+    "name": "Pack Bruno test",
+    "description": "Créé depuis la collection Bruno pour valider F-049",
+    "subscriptionIds": ["{{packSubscriptionId}}"]
+  }
+}
+
+script:pre-request {
+  // Code unique par run (aucun endpoint ne supprime un pack : seule la suppression du compte auteur
+  // l'efface, en cascade).
+  bru.setVar("userPackCode", "bruno-pack-" + Date.now() + "-" + Math.floor(Math.random() * 1000000));
+}
+
+tests {
+  test("statut 201", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("Location pointe sur le nouveau pack utilisateur", function () {
+    const location = res.getHeaders()["location"] || res.getHeaders()["Location"];
+    expect(location).to.equal("/veille/packs/user/" + bru.getVar("userPackCode"));
+  });
+  test("brouillon Private de l'auteur, une source", function () {
+    const body = res.getBody();
+    expect(body.code).to.equal(bru.getVar("userPackCode"));
+    expect(body.visibility).to.equal("Private");
+    expect(body.authorUserId).to.match(/^[0-9a-f-]{36}$/i);
+    expect(body.authorUserId).to.not.equal("00000000-0000-0000-0000-000000000000");
+    expect(body.sourceCount).to.equal(1);
+    expect(body.likesCount).to.equal(0);
+  });
+}
+
+docs {
+  F-049 — Crée un pack utilisateur en **brouillon** (`visibility: Private`) à partir des abonnements
+  de l'auteur. Body : `{ code, name, description?, subscriptionIds }` (au moins un abonnement de
+  l'appelant ; sinon 400 `validation.failed`, ou 400 `veille.invalid_veille_pack` si aucun ne lui
+  appartient). 201 + Location `/veille/packs/user/{code}` + `VeillePackMarketplaceDto`.
+  409 `veille.veille_pack_code_already_used` si le code est pris (cf. 06).
+}

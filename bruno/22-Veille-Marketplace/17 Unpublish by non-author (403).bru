@@ -1,0 +1,24 @@
+meta {
+  name: 17 Unpublish by non-author (403)
+  type: http
+  seq: 17
+}
+
+patch {
+  url: {{baseUrl}}/veille/packs/user/{{userPackCode}}/unpublish
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+assert {
+  res.status: eq 403
+  res.body.code: eq veille.veille_pack_forbidden
+}
+
+docs {
+  F-049 — Cas négatif : la COMMUNAUTÉ tente de dépublier le pack (publié) de l'auteur → 403
+  `veille.veille_pack_forbidden`.
+}

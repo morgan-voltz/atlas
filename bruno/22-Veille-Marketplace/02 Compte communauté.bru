@@ -1,0 +1,48 @@
+meta {
+  name: 02 Compte communauté
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "{{communityEmail}}",
+    "password": "{{password}}"
+  }
+}
+
+script:pre-request {
+  // Compte jetable propre au dossier : inscription → GET /dev/verification-token → vérification
+  // (aide `atlas.createVerifiedAccount`, cf. collection.bru). Le jeton est vidé au préalable :
+  // rien n'est hérité d'un dossier précédent.
+  await atlas.createVerifiedAccount("communityEmail", "mkt-community", "communityAccessToken");
+}
+
+script:post-response {
+  // Jeton capturé uniquement sur succès, vidé sinon (jamais de jeton étranger).
+  const body = res.getBody();
+  bru.setVar("communityAccessToken", res.getStatus() === 200 && body && body.accessToken ? body.accessToken : "");
+}
+
+tests {
+  test("compte jetable connecté (200 + accessToken)", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().accessToken).to.be.a("string");
+  });
+}
+
+docs {
+  Second compte jetable, COMMUNAUTÉ (`mkt-community-<horodatage>-<aléa>@atlas.test`, jeton dans
+  `communityAccessToken`) : like, unlike et signale le pack publié par l'auteur. Supprimé par
+  « 98 Nettoyage - compte communauté ».
+}

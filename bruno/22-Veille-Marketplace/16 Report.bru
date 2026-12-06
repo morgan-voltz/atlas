@@ -1,0 +1,35 @@
+meta {
+  name: 16 Report
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/{{userPackCode}}/report
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "reason": "Contenu hors sujet, sources non sourcées."
+  }
+}
+
+assert {
+  res.status: eq 202
+}
+
+docs {
+  F-049 — La COMMUNAUTÉ signale le pack publié (modération) : 202 Accepted. Le signalement est
+  persisté pour examen manuel ; supprimé avec le compte qui l'a émis ou le pack signalé.
+  400 `veille.invalid_veille_pack_report` si la raison est vide ou trop longue.
+}

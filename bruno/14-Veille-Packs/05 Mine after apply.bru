@@ -1,0 +1,35 @@
+meta {
+  name: 05 Mine after apply
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/veille/packs/mine
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("inscription au pack, versions appliquée et courante", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array").with.lengthOf(1);
+    const mine = list[0];
+    expect(mine.code).to.equal(bru.interpolate("{{packCode}}"));
+    expect(mine).to.include.all.keys("code", "name", "appliedVersion", "currentVersion", "updateAvailable", "appliedAt");
+    expect(mine.appliedVersion).to.equal(mine.currentVersion);
+    expect(mine.updateAvailable).to.equal(false);
+  });
+}
+
+docs {
+  F-042 — Mes inscriptions (`MyVeillePackDto` : `code, name, appliedVersion, currentVersion,
+  updateAvailable, appliedAt`). Juste après Apply, `appliedVersion = currentVersion` ; si le
+  catalogue évolue, `updateAvailable` passe à true et « 06 Sync » rattrape la version courante.
+}

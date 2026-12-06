@@ -1,0 +1,34 @@
+meta {
+  name: 98 Nettoyage - compte communauté
+  type: http
+  seq: 98
+}
+
+delete {
+  url: {{baseUrl}}/account
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+script:pre-request {
+  // Rien à supprimer si le compte du dossier n'a pas pu se connecter.
+  if (!bru.getVar("communityAccessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  bru.setVar("communityAccessToken", "");
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Supprime le compte jetable du dossier : la cascade RGPD efface ses données liées
+  (favoris, abonnements, packs, likes, signalements, credentials INPI…). Le jeton est ensuite vidé.
+}

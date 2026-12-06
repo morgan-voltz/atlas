@@ -1,0 +1,25 @@
+meta {
+  name: 03 Mine
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/veille/packs/mine
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200 et aucune inscription (compte neuf)", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody()).to.be.an("array").that.is.empty;
+  });
+}
+
+docs {
+  F-042 — Mes inscriptions aux packs, avant « 04 Apply » : liste vide.
+}

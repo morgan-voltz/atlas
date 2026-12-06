@@ -1,0 +1,26 @@
+meta {
+  name: 19 Like after unpublish (404)
+  type: http
+  seq: 19
+}
+
+post {
+  url: {{baseUrl}}/veille/packs/{{userPackCode}}/like
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{communityAccessToken}}
+}
+
+tests {
+  test("404 : un pack dépublié n'est plus likable", function () {
+    expect(res.getStatus()).to.equal(404);
+    expect(res.getBody().code).to.be.oneOf(["veille.veille_pack_not_found", "veille.veille_pack_not_public"]);
+  });
+}
+
+docs {
+  F-049 — Après « 18 Unpublish », le pack redevient un brouillon : like refusé en 404
+  (`veille_pack_not_public` aujourd'hui, `veille_pack_not_found` après `fix/F-049-packs-prives`).
+}
