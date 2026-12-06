@@ -55,14 +55,18 @@ public class DeviceHandlersTests
         result.Error!.Code.Should().Be("devices.invalid_platform");
     }
 
-    [Fact]
-    public async Task Register_fails_when_platform_is_an_undefined_numeric_value()
+    [Theory]
+    [InlineData("42")] // Enum.TryParse : plateforme inexistante, enregistrée sans contrôle
+    [InlineData("3")] // Enum.TryParse : WindowsWns
+    [InlineData("FcmAndroid, ApnsIos")] // Enum.TryParse : 1 | 2 = WindowsWns
+    public async Task Register_fails_when_platform_is_not_a_platform_name(string platform)
     {
-        // Enum.TryParse accepte « 42 » : sans contrôle, l'appareil était enregistré sur une plateforme inexistante.
+        // Le token est un ChannelUri valide : avant correctif, « 3 » et « FcmAndroid, ApnsIos » enregistraient un
+        // appareil WindowsWns alors que le client n'avait nommé aucune plateforme (docs/11 : un nom de DevicePlatform).
         var handler = new RegisterDeviceHandler(_devices, _clock, _unitOfWork);
 
         Result<Guid> result = await handler.Handle(
-            new RegisterDeviceCommand(Guid.NewGuid(), "42", "token-abc", null),
+            new RegisterDeviceCommand(Guid.NewGuid(), platform, WnsChannelUri, null),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();

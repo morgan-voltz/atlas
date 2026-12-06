@@ -93,6 +93,8 @@ public sealed class RegisterDeviceValidatorTests
     [Theory]
     [InlineData("BlackBerry")]
     [InlineData("42")]
+    [InlineData("3")] // valeur numérique : pas un nom de plateforme
+    [InlineData("FcmAndroid, ApnsIos")]
     public void Unknown_platform_is_left_to_the_handler(string platform)
     {
         // La forme du token dépend de la plateforme : inconnue, le handler répond devices.invalid_platform.
