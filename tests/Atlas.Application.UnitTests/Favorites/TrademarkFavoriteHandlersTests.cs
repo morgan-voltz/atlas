@@ -2,6 +2,7 @@ using Atlas.Application.Favorites;
 using Atlas.Application.Favorites.AddTrademarkFavorite;
 using Atlas.Application.Favorites.GetMyTrademarkFavorites;
 using Atlas.Application.Favorites.RemoveTrademarkFavorite;
+using Atlas.Application.UnitTests.Common;
 using Atlas.Domain.Common;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.IntellectualProperty;
@@ -65,7 +66,18 @@ public class TrademarkFavoriteHandlersTests
             Arg.Is<TrademarkFavorite>(f =>
                 f.DepositNumber.Value == DepositValue && f.NameSnapshot == "Nike"),
             Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.TrademarkFavoriteUserDepositNumber);
+    }
+
+    [Fact]
+    public async Task Add_returns_already_favorite_when_a_concurrent_addition_wins_the_race()
+    {
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.TrademarkFavoriteUserDepositNumber);
+
+        Result result = await new AddTrademarkFavoriteHandler(_favorites, _clock, _unitOfWork)
+            .Handle(new AddTrademarkFavoriteCommand(Guid.NewGuid(), DepositValue, "Nike"), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("favorites.trademark_already_favorite");
     }
 
     [Fact]

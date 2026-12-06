@@ -1,3 +1,4 @@
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Veille.AddUserFeedSource;
 using Atlas.Domain.Common;
 using Atlas.Domain.Users;
@@ -49,7 +50,7 @@ public sealed class AddUserFeedSourceHandlerTests
         result.Value!.SourceName.Should().Be("Mon flux");
         await _sourceRepo.Received(1).AddAsync(Arg.Any<FeedSource>(), Arg.Any<CancellationToken>());
         await _subscriptionRepo.Received(1).AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.FeedSourceUrl);
     }
 
     [Fact]
@@ -74,7 +75,7 @@ public sealed class AddUserFeedSourceHandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.source_blocked");
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]
@@ -104,7 +105,7 @@ public sealed class AddUserFeedSourceHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.feed_unreachable");
         await _sourceRepo.DidNotReceive().AddAsync(Arg.Any<FeedSource>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]
@@ -122,6 +123,7 @@ public sealed class AddUserFeedSourceHandlerTests
         await _sourceRepo.DidNotReceive().AddAsync(Arg.Any<FeedSource>(), Arg.Any<CancellationToken>());
         await _provider.DidNotReceive().FetchAsync(Arg.Any<FeedSource>(), Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>());
         await _subscriptionRepo.Received(1).AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.VeilleSubscriptionUserSource);
     }
 
     [Fact]
@@ -137,5 +139,60 @@ public sealed class AddUserFeedSourceHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.already_subscribed");
         await _subscriptionRepo.DidNotReceive().AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
+    }
+
+    // ---- Courses « vérifier puis insérer » (docs/17 §16) ----
+
+    [Fact]
+    public async Task Handle_subscribes_to_the_source_stored_by_a_concurrent_request_for_the_same_new_url()
+    {
+        // Même URL nouvelle ajoutée au même instant ailleurs (autre compte) : l'index unique garde l'autre source,
+        // à laquelle on s'abonne — sans second fetch.
+        FeedSource winner = FeedSource.Create("Gagnante", Url, FeedSourceType.Rss, TimeSpan.FromMinutes(30), Now).Value!;
+        _sourceRepo.GetByUrlAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((FeedSource?)null, winner);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), winner.Id, Arg.Any<CancellationToken>()).Returns(false);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.FeedSourceUrl);
+
+        Result<Application.Veille.GetMySubscriptions.VeilleSubscriptionDto> result =
+            await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SourceId.Should().Be(winner.Id.Value);
+        await _provider.Received(1).FetchAsync(Arg.Any<FeedSource>(), Arg.Any<DateTimeOffset?>(), Arg.Any<CancellationToken>());
+        await _subscriptionRepo.Received(1).AddAsync(
+            Arg.Is<VeilleSubscription>(subscription => subscription.SourceId == winner.Id), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).TrySaveChangesAsync(
+            Arg.Is<IReadOnlyCollection<UniqueConstraint>>(expected =>
+                expected.Count == 1 && expected.Contains(UniqueConstraint.VeilleSubscriptionUserSource)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_returns_already_subscribed_when_the_concurrent_request_was_the_same_account()
+    {
+        // Double clic sur une URL nouvelle : l'autre requête a créé la source ET l'abonnement de ce compte.
+        FeedSource winner = FeedSource.Create("Gagnante", Url, FeedSourceType.Rss, TimeSpan.FromMinutes(30), Now).Value!;
+        _sourceRepo.GetByUrlAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((FeedSource?)null, winner);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), winner.Id, Arg.Any<CancellationToken>()).Returns(true);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.FeedSourceUrl);
+
+        Result<Application.Veille.GetMySubscriptions.VeilleSubscriptionDto> result =
+            await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("veille.already_subscribed");
+    }
+
+    [Fact]
+    public async Task Handle_returns_already_subscribed_when_a_concurrent_subscription_to_an_existing_source_wins()
+    {
+        FeedSource existing = FeedSource.Create("Existant", Url, FeedSourceType.Rss, TimeSpan.FromMinutes(30), Now).Value!;
+        _sourceRepo.GetByUrlAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(existing);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), existing.Id, Arg.Any<CancellationToken>()).Returns(false);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.VeilleSubscriptionUserSource);
+
+        Result<Application.Veille.GetMySubscriptions.VeilleSubscriptionDto> result =
+            await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("veille.already_subscribed");
     }
 }

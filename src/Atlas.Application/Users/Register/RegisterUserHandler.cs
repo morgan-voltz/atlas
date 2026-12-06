@@ -52,7 +52,13 @@ internal sealed class RegisterUserHandler(
 
         await userRepository.AddAsync(user, cancellationToken);
         await accountRepository.AddAsync(account, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Course : une inscription simultanée au même email a passé le même contrôle ; l'index unique garde le compte
+        // enregistré le premier, et celle-ci reçoit la réponse du contrôle (409), sans email envoyé (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.UserEmail], cancellationToken) is not null)
+        {
+            return Result.Fail(UserErrors.EmailAlreadyInUse(email));
+        }
 
         await emailSender.SendEmailVerificationAsync(email, user.Id, verificationToken, cancellationToken);
 

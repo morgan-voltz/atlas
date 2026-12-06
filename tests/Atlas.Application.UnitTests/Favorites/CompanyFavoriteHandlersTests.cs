@@ -1,5 +1,6 @@
 using Atlas.Application.Favorites;
 using Atlas.Application.Favorites.AddCompanyFavorite;
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Favorites.GetMyCompanyFavorites;
 using Atlas.Application.Favorites.RemoveCompanyFavorite;
 using Atlas.Domain.Common;
@@ -81,7 +82,21 @@ public class CompanyFavoriteHandlersTests
                 && f.NameSnapshot == "Carrefour SA"
                 && f.AddedAt == Now),
             Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.CompanyFavoriteUserSiren);
+    }
+
+    [Fact]
+    public async Task Add_returns_already_favorite_when_a_concurrent_addition_wins_the_race()
+    {
+        // Double clic : les deux ajouts passent le contrôle, l'index unique refuse le second (docs/17 §16).
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.CompanyFavoriteUserSiren);
+        var handler = new AddCompanyFavoriteHandler(_favorites, _clock, _unitOfWork);
+
+        Result result = await handler.Handle(
+            new AddCompanyFavoriteCommand(Guid.NewGuid(), ValidSiren, "Carrefour SA"),
+            CancellationToken.None);
+
+        result.Error!.Code.Should().Be("favorites.company_already_favorite");
     }
 
     // ── Remove ──────────────────────────────────────────────────────────────────

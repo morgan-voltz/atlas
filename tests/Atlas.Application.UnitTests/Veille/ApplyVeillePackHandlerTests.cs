@@ -1,3 +1,4 @@
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Veille;
 using Atlas.Application.Veille.ApplyVeillePack;
 using Atlas.Domain.Common;
@@ -43,7 +44,7 @@ public sealed class ApplyVeillePackHandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.veille_pack_not_found");
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]
@@ -63,6 +64,33 @@ public sealed class ApplyVeillePackHandlerTests
         result.Value!.Code.Should().Be("cabinet-pi");
         await _subscriptionRepo.Received(5).AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
         await _enrollmentRepo.Received(1).AddAsync(Arg.Any<VeillePackEnrollment>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(
+            UniqueConstraint.VeillePackEnrollmentUserPack, UniqueConstraint.VeilleSubscriptionUserSource);
+    }
+
+    [Theory]
+    [InlineData(UniqueConstraint.VeillePackEnrollmentUserPack)]
+    [InlineData(UniqueConstraint.VeilleSubscriptionUserSource)]
+    public async Task Handle_is_replayed_once_on_the_state_left_by_a_concurrent_application(UniqueConstraint violated)
+    {
+        // Double clic : l'autre application a inscrit le compte et créé ses abonnements entre nos lectures et notre
+        // enregistrement (docs/17 §16). Rejouée sur l'état relu, celle-ci n'ajoute rien et réussit.
+        VeillePack pack = PackWithSources(2, out _);
+        var caller = UserId.New();
+        VeillePackEnrollment concurrent = VeillePackEnrollment.Create(caller, pack.Id, pack.Version, Now);
+        _packRepo.GetByCodeAsync("cabinet-pi", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>())
+            .Returns((VeillePackEnrollment?)null, concurrent);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), Arg.Any<FeedSourceId>(), Arg.Any<CancellationToken>())
+            .Returns(false, false, true, true);
+        _unitOfWork.LosesNextInsertRaceOn(violated);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new ApplyVeillePackCommand(caller.Value, "cabinet-pi"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SubscriptionsAdded.Should().Be(0, "les abonnements sont ceux de l'autre requête");
+        _enrollmentRepo.Received(1).Update(concurrent);
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
@@ -108,7 +136,8 @@ public sealed class ApplyVeillePackHandlerTests
         await _enrollmentRepo.Received(1).AddAsync(
             Arg.Is<VeillePackEnrollment>(enrollment => enrollment.UserId == caller && enrollment.PackId == pack.Id),
             Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(
+            UniqueConstraint.VeillePackEnrollmentUserPack, UniqueConstraint.VeilleSubscriptionUserSource);
     }
 
     [Theory]
@@ -130,6 +159,6 @@ public sealed class ApplyVeillePackHandlerTests
             "même réponse qu'un code inconnu : l'existence du brouillon d'autrui n'est pas révélée");
         await _subscriptionRepo.DidNotReceive().AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
         await _enrollmentRepo.DidNotReceive().AddAsync(Arg.Any<VeillePackEnrollment>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 }

@@ -26,6 +26,32 @@ internal sealed class SetFeedItemStateHandler(
         var userId = new UserId(request.UserId);
         DateTimeOffset now = clock.UtcNow;
 
+        FeedItemUserState state = await ApplyAsync(request, userId, feedItemId, now, cancellationToken);
+
+        // Course : un premier changement d'état simultané du même item (autre onglet, double clic) a créé l'état que
+        // celui-ci croyait absent ; l'index unique (compte × item) garde le premier validé. On rejoue une fois sur
+        // l'état relu : nos drapeaux s'y appliquent, ceux de l'autre requête sont conservés (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.FeedItemUserStateUserItem], cancellationToken)
+            is not null)
+        {
+            state = await ApplyAsync(request, userId, feedItemId, now, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return Result<FeedItemStateDto>.Ok(
+            new FeedItemStateDto(feedItemId.Value, state.IsRead, state.IsFavorite, state.IsArchived));
+    }
+
+    /// <summary>
+    /// Applique les drapeaux fournis à l'état du compte sur l'item (relu, ou créé s'il n'existe pas), sans enregistrer.
+    /// </summary>
+    private async Task<FeedItemUserState> ApplyAsync(
+        SetFeedItemStateCommand request,
+        UserId userId,
+        FeedItemId feedItemId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         FeedItemUserState? state = await stateRepository.GetAsync(userId, feedItemId, cancellationToken);
         bool isNew = state is null;
         state ??= FeedItemUserState.Create(userId, feedItemId, now);
@@ -54,9 +80,6 @@ internal sealed class SetFeedItemStateHandler(
             stateRepository.Update(state);
         }
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        return Result<FeedItemStateDto>.Ok(
-            new FeedItemStateDto(feedItemId.Value, state.IsRead, state.IsFavorite, state.IsArchived));
+        return state;
     }
 }

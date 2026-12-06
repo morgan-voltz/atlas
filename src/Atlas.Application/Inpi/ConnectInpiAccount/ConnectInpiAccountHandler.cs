@@ -30,6 +30,30 @@ internal sealed class ConnectInpiAccountHandler(
         DateTimeOffset now = clock.UtcNow;
         var userId = new UserId(request.UserId);
 
+        await StoreAsync(userId, encryptedUsername, encryptedPassword, now, cancellationToken);
+
+        // Course : deux connexions simultanées d'un compte encore sans identifiants INPI ont passé la même lecture ;
+        // l'index unique (un jeu par compte) garde le premier validé. Connecter remplace les identifiants : on rejoue
+        // une fois sur l'état relu, sans nouvel appel à l'INPI, ce qui met à jour ceux de l'autre requête
+        // (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.InpiCredentialsUserId], cancellationToken)
+            is not null)
+        {
+            await StoreAsync(userId, encryptedUsername, encryptedPassword, now, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        return Result.Ok();
+    }
+
+    /// <summary>Prépare, sans enregistrer, la création ou le remplacement des identifiants chiffrés.</summary>
+    private async Task StoreAsync(
+        UserId userId,
+        string encryptedUsername,
+        string encryptedPassword,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         InpiCredentials? existing = await credentialsRepository.GetByUserIdAsync(userId, cancellationToken);
         if (existing is null)
         {
@@ -41,8 +65,5 @@ internal sealed class ConnectInpiAccountHandler(
             existing.UpdateCredentials(encryptedUsername, encryptedPassword, now);
             credentialsRepository.Update(existing);
         }
-
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        return Result.Ok();
     }
 }
