@@ -322,13 +322,23 @@ internal sealed class RunBulkDownloadHandler(
     private const string FallbackEntryName = "document.pdf";
 
     /// <summary>
+    /// Noms de périphériques réservés par Windows : <c>NUL.pdf</c> ou <c>com1.tar.gz</c> y désignent le périphérique,
+    /// pas un fichier, quelle que soit l'extension. Les variantes en exposant (<c>COM¹</c>…) ne passent pas la liste
+    /// blanche.
+    /// </summary>
+    private static readonly HashSet<string> WindowsReservedNames = new(
+        ["CON", "PRN", "AUX", "NUL", .. Numbered("COM"), .. Numbered("LPT")],
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Nom d'entrée ZIP sûr sur toute plateforme d'extraction, par <b>liste blanche</b> : lettres et chiffres ASCII,
     /// <c>-</c>, <c>_</c> et <c>.</c> ; tout autre caractère devient <c>_</c>.
     /// <see cref="Path.GetInvalidFileNameChars"/> dépend de l'OS qui construit l'archive (sous Linux : seulement
     /// <c>\0</c> et <c>/</c>) : un antislash ou un <c>:</c> passait, séparateur ou lecteur pour un extracteur Windows.
     /// Les points de tête et de queue sont retirés (ni <c>.</c>, ni <c>..</c>, ni fichier caché, ni point final que
-    /// Windows supprime) ; un nom vide ou blanc devient <c>document.pdf</c> ; un nom trop long est tronqué en gardant
-    /// son extension.
+    /// Windows supprime) ; un nom de périphérique Windows (<c>CON</c>, <c>NUL</c>, <c>COM1</c>…, avant le premier
+    /// point, casse ignorée) est préfixé de <c>_</c> ; un nom vide ou blanc devient <c>document.pdf</c> ; un nom trop
+    /// long est tronqué en gardant son extension.
     /// </summary>
     internal static string SanitizeFileName(string name)
     {
@@ -345,6 +355,13 @@ internal sealed class RunBulkDownloadHandler(
             return FallbackEntryName;
         }
 
+        // Avant la troncature, qui garde le début du nom : le préfixe y survit.
+        int stemEnd = clean.IndexOf('.');
+        if (WindowsReservedNames.Contains(stemEnd < 0 ? clean : clean[..stemEnd]))
+        {
+            clean = "_" + clean;
+        }
+
         if (clean.Length > MaxEntryNameLength)
         {
             // Extension courte (« .pdf ») conservée ; la liste blanche rend Path.GetExtension indépendant de l'OS.
@@ -355,6 +372,10 @@ internal sealed class RunBulkDownloadHandler(
 
         return clean;
     }
+
+    /// <summary><c>COM0</c> à <c>COM9</c>, <c>LPT0</c> à <c>LPT9</c>.</summary>
+    private static IEnumerable<string> Numbered(string prefix) =>
+        Enumerable.Range(0, 10).Select(digit => prefix + digit);
 
     /// <summary>Fichier temporaire asynchrone, supprimé à sa fermeture (succès comme échec du job).</summary>
     private static FileStream CreateTemporaryFile(string fileName) =>

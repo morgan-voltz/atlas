@@ -546,6 +546,36 @@ public class BulkDownloadHandlersTests
         sanitized.Should().HaveLength(RunBulkDownloadHandler.MaxEntryNameLength).And.EndWith("aaa.pdf");
     }
 
+    [Theory]
+    [InlineData("NUL.pdf", "_NUL.pdf")]
+    [InlineData("con", "_con")]
+    [InlineData("Aux.pdf", "_Aux.pdf")]
+    [InlineData("prn.txt", "_prn.txt")]
+    [InlineData("COM1.pdf", "_COM1.pdf")]
+    [InlineData("com0", "_com0")]
+    [InlineData("lpt9.tar.gz", "_lpt9.tar.gz")]
+    [InlineData("nul..pdf", "_nul..pdf")]
+    [InlineData(".NUL.pdf", "_NUL.pdf")] // point de tête retiré d'abord : le radical redevient « NUL »
+    [InlineData("CON .pdf", "CON_.pdf")] // l'espace devenu « _ » : plus un nom de périphérique
+    [InlineData("COM10.pdf", "COM10.pdf")]
+    [InlineData("CONSOLE.pdf", "CONSOLE.pdf")]
+    [InlineData("rapport.aux", "rapport.aux")]
+    [InlineData("552032534_acte_nul.pdf", "552032534_acte_nul.pdf")]
+    public void SanitizeFileName_prefixes_windows_device_names(string raw, string expected)
+    {
+        // Sous Windows, CON, PRN, AUX, NUL, COM0-9 et LPT0-9 désignent un périphérique, même suivis d'une extension :
+        // l'extraction échouerait ou écrirait dans le périphérique.
+        RunBulkDownloadHandler.SanitizeFileName(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void SanitizeFileName_keeps_the_device_name_prefix_when_it_truncates()
+    {
+        string sanitized = RunBulkDownloadHandler.SanitizeFileName("NUL" + new string('.', 200) + "x.pdf");
+
+        sanitized.Should().Be("_NUL.pdf");
+    }
+
     private (BulkDownloadJob Job, IInpiCredentialsRepository Credentials, ICryptoService Crypto) ArrangeConnectedJob(
         params string[] sirens)
     {
