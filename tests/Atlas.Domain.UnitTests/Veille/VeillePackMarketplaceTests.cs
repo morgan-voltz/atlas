@@ -25,7 +25,7 @@ public sealed class VeillePackMarketplaceTests
     [Fact]
     public void User_pack_starts_in_Private_with_author_set()
     {
-        VeillePack pack = VeillePack.CreateUserPack(Author, "ma-veille", "Ma veille", "Mon pack", Now).Value!;
+        VeillePack pack = VeillePack.CreateUserPack(Author, "u-ma-veille", "Ma veille", "Mon pack", Now).Value!;
 
         pack.Visibility.Should().Be(VeillePackVisibility.Private);
         pack.AuthorUserId.Should().Be(Author);
@@ -36,7 +36,7 @@ public sealed class VeillePackMarketplaceTests
     [Fact]
     public void Publish_flips_Private_to_Public_on_user_pack()
     {
-        VeillePack pack = VeillePack.CreateUserPack(Author, "p", "P", string.Empty, Now).Value!;
+        VeillePack pack = VeillePack.CreateUserPack(Author, "u-p", "P", string.Empty, Now).Value!;
 
         Result published = pack.Publish();
 
@@ -47,7 +47,7 @@ public sealed class VeillePackMarketplaceTests
     [Fact]
     public void Publish_is_idempotent_when_already_Public()
     {
-        VeillePack pack = VeillePack.CreateUserPack(Author, "p", "P", string.Empty, Now).Value!;
+        VeillePack pack = VeillePack.CreateUserPack(Author, "u-p", "P", string.Empty, Now).Value!;
         pack.Publish();
 
         Result second = pack.Publish();
@@ -71,7 +71,7 @@ public sealed class VeillePackMarketplaceTests
     [Fact]
     public void Unpublish_flips_Public_to_Private()
     {
-        VeillePack pack = VeillePack.CreateUserPack(Author, "p", "P", string.Empty, Now).Value!;
+        VeillePack pack = VeillePack.CreateUserPack(Author, "u-p", "P", string.Empty, Now).Value!;
         pack.Publish();
 
         Result result = pack.Unpublish();
@@ -94,7 +94,7 @@ public sealed class VeillePackMarketplaceTests
     [Fact]
     public void Likes_counter_increments_and_decrements_with_floor_zero()
     {
-        VeillePack pack = VeillePack.CreateUserPack(Author, "p", "P", string.Empty, Now).Value!;
+        VeillePack pack = VeillePack.CreateUserPack(Author, "u-p", "P", string.Empty, Now).Value!;
 
         pack.IncrementLikes();
         pack.IncrementLikes();

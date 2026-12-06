@@ -22,13 +22,14 @@ public sealed class PublishVeillePackHandlerTests
     public async Task Handle_author_publishes_successfully()
     {
         Guid authorId = Guid.NewGuid();
-        VeillePack pack = VeillePack.CreateUserPack(new UserId(authorId), "p", "P", string.Empty, Now).Value!;
-        _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
+        VeillePack pack = VeillePack.CreateUserPack(new UserId(authorId), "u-p", "P", string.Empty, Now).Value!;
+        _packs.GetByCodeAsync("u-p", Arg.Any<CancellationToken>()).Returns(pack);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
-            new PublishVeillePackCommand(authorId, "p"), CancellationToken.None);
+            new PublishVeillePackCommand(authorId, "u-p"), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
+        result.Value!.Code.Should().Be("u-p");
         pack.Visibility.Should().Be(VeillePackVisibility.Public);
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }

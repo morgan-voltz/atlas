@@ -19,14 +19,30 @@ internal sealed class CreateUserVeillePackHandler(
     {
         var userId = new UserId(request.UserId);
 
-        // 1. Code unique au catalogue (System + User packs).
-        string normalizedCode = (request.Code ?? string.Empty).Trim().ToLowerInvariant();
-        if (await packRepository.ExistsByCodeAsync(normalizedCode, cancellationToken))
+        // 1. Invariants du domaine d'abord (code normalisé, bien formé et dans l'espace « u- », nom, description),
+        //    déjà vérifiés par le validateur : en défense en profondeur, un code du catalogue système est refusé comme
+        //    invalide avant toute lecture du catalogue, jamais en 409 « code déjà pris ».
+        Result<VeillePack> created = VeillePack.CreateUserPack(
+            userId,
+            request.Code,
+            request.Name,
+            request.Description ?? string.Empty,
+            clock.UtcNow);
+
+        if (created.IsFailure)
+        {
+            return Result<VeillePackMarketplaceDto>.Fail(created.Error!);
+        }
+
+        VeillePack pack = created.Value!;
+
+        // 2. Code unique au catalogue (System + User packs), sur le code normalisé par le domaine.
+        if (await packRepository.ExistsByCodeAsync(pack.Code, cancellationToken))
         {
             return Result<VeillePackMarketplaceDto>.Fail(VeilleErrors.VeillePackCodeAlreadyUsed);
         }
 
-        // 2. Résolution des subscriptionIds en FeedSourceIds, restreinte aux abonnements de l'utilisateur.
+        // 3. Résolution des subscriptionIds en FeedSourceIds, restreinte aux abonnements de l'utilisateur.
         IReadOnlyList<VeilleSubscription> userSubscriptions =
             await subscriptionRepository.GetByUserAsync(userId, cancellationToken);
 
@@ -43,19 +59,6 @@ internal sealed class CreateUserVeillePackHandler(
                 VeilleErrors.InvalidVeillePack("au moins une source requise (résolue depuis vos abonnements)."));
         }
 
-        Result<VeillePack> created = VeillePack.CreateUserPack(
-            userId,
-            normalizedCode,
-            request.Name,
-            request.Description ?? string.Empty,
-            clock.UtcNow);
-
-        if (created.IsFailure)
-        {
-            return Result<VeillePackMarketplaceDto>.Fail(created.Error!);
-        }
-
-        VeillePack pack = created.Value!;
         pack.SetSources(sourceIds);
 
         await packRepository.AddAsync(pack, cancellationToken);

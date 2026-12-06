@@ -18,7 +18,7 @@ public sealed class VeillePackVisibilityTests
 
     private static VeillePack SystemPack() => VeillePack.Create("cabinet-pi", "Cabinet PI", "desc", Now).Value!;
 
-    private static VeillePack Draft() => VeillePack.CreateUserPack(Author, "ma-veille", "Ma veille", "desc", Now).Value!;
+    private static VeillePack Draft() => VeillePack.CreateUserPack(Author, "u-ma-veille", "Ma veille", "desc", Now).Value!;
 
     private static VeillePack Published()
     {

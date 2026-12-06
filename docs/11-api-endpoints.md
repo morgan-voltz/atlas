@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404).
 
 ---
 
@@ -201,7 +201,7 @@ Cf. [`AccountEndpoints.cs`](../src/Atlas.Api/Endpoints/AccountEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/account/export` | 🔐 | Export RGPD (art. 20) — JSON structuré, **sans** hash de mot de passe ni credentials INPI. |
-| `DELETE` | `/account` | 🔐 | Suppression du compte (art. 17). **Cascade FK** sur tout : refresh tokens, INPI credentials, codes 2FA, historique, favoris, snapshots, devices, mentions, événements. **Révoque les sessions** : l'access token encore valide est ensuite refusé en `401` sur tous les endpoints 🔐. |
+| `DELETE` | `/account` | 🔐 | Suppression du compte (art. 17). **Cascade FK** sur tout : refresh tokens, INPI credentials, codes 2FA, historique, favoris, snapshots, devices, mentions, événements, veille (abonnements, inscriptions, règles, packs créés, likes). Dans la **même transaction**, le `likesCount` des packs que le compte aimait est décrémenté (la cascade ne maintient pas ce compteur dénormalisé) ; des suppressions simultanées du même compte (double clic, rejeu client), authentifiées avant l'effacement, sont sérialisées : toutes répondent `204`, une seule décrémente (une requête arrivée après l'effacement reçoit `401` : session révoquée). **Révoque les sessions** : l'access token encore valide est ensuite refusé en `401` sur tous les endpoints 🔐. |
 
 ---
 
@@ -282,6 +282,10 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 | `DELETE` | `/feed/subscriptions/{id}` | 🔐 | Désabonnement. |
 | `GET` | `/feed/timeline?…` | 🔐 | Timeline mixte personnalisée (RSS + RNE + BODACC). Voir paramètres ci-dessous. |
 | `PATCH` | `/feed/items/{id}/state` | 🔐 | Marque un item lu/favori/archivé. Body `{ isRead?, isFavorite?, isArchived? }`. |
+| `POST` | `/feed/rules` | 🔐 | F-046 — crée une règle de surveillance. Body `{ name, keywordPattern?, sourceId?, mentionedSiren?, notifyEmail, notifyPush }` (au moins un critère et un canal). `201` + `FeedRuleDto`. |
+| `GET` | `/feed/rules` | 🔐 | Mes règles de surveillance (`FeedRuleDto[]`). |
+| `PATCH` | `/feed/rules/{id}` | 🔐 | Met à jour **ma** règle (body complet + `isActive`). La règle d'un autre utilisateur est traitée comme inexistante : `404 veille.feed_rule_not_found`, comme un id inconnu. |
+| `DELETE` | `/feed/rules/{id}` | 🔐 | Supprime **ma** règle (`204`). Règle d'un autre utilisateur : `404`, comme un id inconnu. |
 
 ### Paramètres de `GET /feed/timeline`
 
@@ -330,12 +334,14 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 | `veille.source_blocked` | 403 | URL refusée par la policy (anti-SSRF / blocklist) |
 | `veille.fetch_failed` | 502 | RSS injoignable |
 | `veille.feed_unreachable` / `veille.invalid_feed_source` | 400 | URL invalide |
+| `veille.feed_rule_not_found` | 404 | Règle inconnue **ou appartenant à un autre utilisateur** — réponse identique (même code, même message), pour ne pas confirmer qu'un id de règle existe. Remplace le `403 veille.feed_rule_forbidden`, supprimé le 6 décembre 2026. |
+| `veille.invalid_feed_rule` | 400 | Règle sans critère ou sans canal de notification, source inconnue |
 
 ---
 
 ## Packs de veille — `/veille/packs` (F-042, F-049)
 
-Cf. [`VeillePackEndpoints.cs`](../src/Atlas.Api/Endpoints/VeillePackEndpoints.cs). Deux familles de packs partagent le même espace de codes (`code` unique, normalisé en minuscules) :
+Cf. [`VeillePackEndpoints.cs`](../src/Atlas.Api/Endpoints/VeillePackEndpoints.cs). Deux familles de packs partagent la même table et le même index unique de codes (`code` normalisé : `Trim` + minuscules), dans deux **espaces de noms disjoints** (cf. « Codes de pack » ci-dessous) :
 
 - les **packs système** (F-042) — curés par l'équipe (`visibility = System`, sans auteur) ;
 - les **packs utilisateurs** (F-049) — créés en **brouillon** (`Private`) à partir des abonnements de leur auteur, puis publiables au catalogue communautaire (`Public`).
@@ -353,7 +359,16 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 | `publish` / `unpublish` | Réservés à l'auteur. Pack **visible** d'autrui (système, publié par un autre) → `403 veille.veille_pack_forbidden` ; pack invisible → `404 veille.veille_pack_not_found`. |
 | L'auteur repasse son pack en brouillon (`unpublish`) | Pour les **adhérents tiers** : le pack disparaît de `/community` et de leur `/mine` ; `apply`, `sync`, `like`, `report` → 404. **Rien n'est supprimé chez eux** : leurs abonnements (`GET /feed/subscriptions`) restent les leurs, leur inscription est conservée (dormante) et redevient visible si le pack est republié, et ils peuvent toujours retirer **leur** like (`DELETE …/like` → 204). |
 
-> **Limite connue** : l'espace de codes est global. `POST /veille/packs/user` répond `409 veille.veille_pack_code_already_used` si **n'importe quel** pack — brouillon d'autrui compris — porte déjà ce code : cela révèle qu'un code est pris (ni le contenu, ni l'auteur). C'est le compromis habituel d'un identifiant choisi par l'utilisateur.
+> **Limite connue** : l'espace des codes utilisateurs (`u-…`) est commun à tous les comptes. `POST /veille/packs/user` répond `409 veille.veille_pack_code_already_used` si **n'importe quel** pack — brouillon d'autrui compris — porte déjà ce code : cela révèle qu'un code est pris (ni le contenu, ni l'auteur). C'est le compromis habituel d'un identifiant choisi par l'utilisateur.
+
+### Codes de pack
+
+| Règle | Détail |
+|---|---|
+| **Format** | Après normalisation (`Trim` + minuscules, la même que celle des handlers qui retrouvent un pack par code) : 1 à 64 caractères, segments `[a-z0-9]` séparés par un tiret simple — ni espace, ni `/`, ni accent, ni tiret en tête, en fin ou doublé. Le code s'insère ainsi tel quel dans `/veille/packs/{code}/…`. Règle du domaine (`VeillePack.IsWellFormedCode`), vérifiée aussi par le validateur de `POST /veille/packs/user` (`400 validation.failed`, erreur sur `Code`). |
+| **Espace de noms** | Le code d'un pack **utilisateur** commence par `u-` (`VeillePack.UserCodePrefix`) ; celui d'un pack **système** jamais. Un utilisateur ne peut donc pas prendre le code d'un pack du catalogue, ni actuel ni futur : `POST /veille/packs/user` avec `cabinet-pi` → `400 validation.failed`. |
+| **Pourquoi un espace de noms plutôt qu'une liste de codes réservés** | Réserver les codes du catalogue ne protège que ceux connus au déploiement : un pack ajouté au catalogue dans une version ultérieure resterait réservable par n'importe quel compte d'ici là. Le préfixe rend les deux ensembles disjoints par construction, sans dépendre du catalogue (défini dans `Atlas.Api`). |
+| **Packs hérités** | Les packs utilisateurs créés avant le 6 décembre 2026 gardent leur code (pas de migration) : hors de l'espace `u-`, voire mal formé (un code contenant `/` n'a jamais été adressable par les routes). Si l'un occupe le code d'un pack du catalogue, l'amorçage (`VeillePackSeeder`) **ne le modifie jamais** : il journalise une erreur et passe au pack suivant (le pack système n'est pas créé tant que son code n'est pas changé dans `VeilleCatalog`). |
 
 ### F-042 — catalogue système et inscriptions
 
@@ -375,7 +390,7 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 | Méthode | Path | Auth | Succès | Description |
 |---|---|---|---|---|
 | `GET` | `/veille/packs/community?page=&pageSize=` | 🔐 | 200 | Packs **publiés** actifs, triés `likesCount` desc puis `createdAt` desc. `PagedResult<VeillePackMarketplaceDto>` = `{ items, page, pageSize, totalCount }`. `page` < 1 → 1 ; `pageSize` ≤ 0 → 20, > 100 → 100. |
-| `POST` | `/veille/packs/user` | 🔐 | 201 | Crée un pack utilisateur en **brouillon** (`Private`) à partir de **mes** abonnements. Body `{ code, name, description?, subscriptionIds }` — les `subscriptionIds` qui ne m'appartiennent pas sont ignorés. En-tête `Location: /veille/packs/user/{code}` (aucun `GET` n'est exposé sur ce chemin à ce jour). |
+| `POST` | `/veille/packs/user` | 🔐 | 201 | Crée un pack utilisateur en **brouillon** (`Private`) à partir de **mes** abonnements. Body `{ code, name, description?, subscriptionIds }` — `code` au format des codes de pack et préfixé `u-` (cf. « Codes de pack ») ; les `subscriptionIds` qui ne m'appartiennent pas sont ignorés. Corps : le `VeillePackMarketplaceDto` créé. En-tête `Location: /veille/packs/mine/authored` — la collection de mes packs, qui le liste : aucune ressource individuelle n'est exposée pour un pack (pas de `GET /veille/packs/user/{code}`), l'ancien `Location` pointait donc vers une URL en 404. |
 | `GET` | `/veille/packs/mine/authored` | 🔐 | 200 | Mes packs (brouillons et publiés, désactivés compris), du plus récent au plus ancien : `[VeillePackMarketplaceDto]`. |
 | `PATCH` | `/veille/packs/user/{code}/publish` | 🔐 | 200 | Publie mon pack (`Private` → `Public`). Idempotent. Renvoie le `VeillePackMarketplaceDto`. |
 | `PATCH` | `/veille/packs/user/{code}/unpublish` | 🔐 | 200 | Repasse mon pack en brouillon (`Public` → `Private`) — effet sur les adhérents : cf. règles ci-dessus. Idempotent. |
@@ -387,7 +402,7 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 
 | Code | HTTP | Endpoints | Sens |
 |---|---|---|---|
-| `validation.failed` | 400 | `POST /user` | `code` vide ou > 64 caractères, `name` vide ou > 200, `description` > 1000, `subscriptionIds` vide |
+| `validation.failed` | 400 | `POST /user` | `code` vide, > 64 caractères, mal formé ou hors de l'espace `u-` (cf. « Codes de pack »), `name` vide ou > 200, `description` > 1000, `subscriptionIds` vide |
 | `veille.invalid_veille_pack` | 400 | `POST /user` | Aucun des `subscriptionIds` n'est un de mes abonnements, ou invariant du domaine non respecté |
 | `veille.veille_pack_code_already_used` | 409 | `POST /user` | Code déjà pris par un pack (système ou utilisateur, quelle que soit sa visibilité) |
 | `veille.veille_pack_not_found` | 404 | `publish`, `unpublish`, `like`, `unlike`, `report` | Code inconnu **ou pack non visible** — réponse identique (pour `unlike` : sauf si j'ai un like sur ce pack) |

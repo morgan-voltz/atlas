@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Downloads;
 using Atlas.Domain.Favorites;
@@ -11,6 +12,7 @@ using Atlas.Infrastructure.Persistence;
 using Atlas.Infrastructure.Persistence.Repositories;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Atlas.Infrastructure.Persistence.IntegrationTests;
 
@@ -105,5 +107,204 @@ public sealed class UserCascadeDeleteTests(PostgresFixture fixture)
             (await context.PatentFavorites.CountAsync(f => f.UserId == user.Id)).Should().Be(0);
             (await context.BulkDownloadJobs.CountAsync(j => j.UserId == user.Id)).Should().Be(0);
         }
+    }
+
+    [Fact]
+    public async Task Deleting_user_decrements_likes_count_of_the_packs_they_liked()
+    {
+        // F-049 : la cascade FK efface les likes du compte (veille_pack_like) ; le compteur dénormalisé
+        // veille_pack.likes_count des packs qu'il aimait doit suivre, sinon il reste gonflé à jamais.
+        User author = NewUser("auteur");
+        User leaver = NewUser("partant");
+        User stayer = NewUser("restant");
+        VeillePack likedByBoth = PublishedPack(author, "u-aime-par-deux");
+        VeillePack likedByLeaverOnly = PublishedPack(author, "u-aime-par-un");
+        VeillePack authoredByLeaver = PublishedPack(leaver, "u-pack-du-partant");
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            await context.Users.AddRangeAsync(author, leaver, stayer);
+            await context.VeillePacks.AddRangeAsync(likedByBoth, likedByLeaverOnly, authoredByLeaver);
+            await context.SaveChangesAsync();
+            await LikeAsync(context, likedByBoth, leaver, stayer);
+            await LikeAsync(context, likedByLeaverOnly, leaver);
+            await LikeAsync(context, authoredByLeaver, stayer);
+        }
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            await new UserRepository(context).DeleteAsync(leaver.Id, CancellationToken.None);
+        }
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            (await LikesCountAsync(context, likedByBoth)).Should().Be(1, "seul le like du compte restant subsiste");
+            (await context.VeillePackLikes.CountAsync(like => like.VeillePackId == likedByBoth.Id)).Should().Be(1);
+            (await LikesCountAsync(context, likedByLeaverOnly)).Should().Be(0);
+            (await context.VeillePackLikes.CountAsync(like => like.UserId == leaver.Id)).Should().Be(0);
+            (await context.VeillePacks.CountAsync(pack => pack.Id == authoredByLeaver.Id))
+                .Should().Be(0, "les packs du compte supprimé partent avec lui (cascade)");
+        }
+    }
+
+    [Fact]
+    public async Task Likes_decrement_is_rolled_back_when_the_user_deletion_fails()
+    {
+        // Atomicité : le décrément et l'effacement sont dans la même transaction. On fait échouer l'effacement
+        // APRÈS le décrément (trigger de test refusant la suppression des comptes « refus-suppression-* ») :
+        // le compteur ne doit pas avoir bougé.
+        User author = NewUser("auteur");
+        User leaver = NewUser("refus-suppression");
+        VeillePack pack = PublishedPack(author, "u-rollback");
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            await context.Users.AddRangeAsync(author, leaver);
+            await context.VeillePacks.AddAsync(pack);
+            await context.SaveChangesAsync();
+            await LikeAsync(context, pack, leaver);
+        }
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            await context.Database.ExecuteSqlRawAsync(
+                "CREATE FUNCTION test_refuse_suppression_compte() RETURNS trigger LANGUAGE plpgsql "
+                + "AS $$ BEGIN RAISE EXCEPTION 'suppression de compte refusée (test)'; END $$;");
+            await context.Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER test_refuse_suppression_compte BEFORE DELETE ON users FOR EACH ROW "
+                + "WHEN (OLD.email LIKE 'refus-suppression-%') EXECUTE FUNCTION test_refuse_suppression_compte();");
+        }
+
+        try
+        {
+            await using (AtlasDbContext context = fixture.CreateContext())
+            {
+                Func<Task> deletion = () => new UserRepository(context).DeleteAsync(leaver.Id, CancellationToken.None);
+                await deletion.Should().ThrowAsync<DbException>();
+            }
+
+            await using (AtlasDbContext context = fixture.CreateContext())
+            {
+                (await LikesCountAsync(context, pack)).Should().Be(1, "le décrément est annulé avec l'effacement échoué");
+                (await context.Users.CountAsync(user => user.Id == leaver.Id)).Should().Be(1);
+                (await context.VeillePackLikes.CountAsync(like => like.UserId == leaver.Id)).Should().Be(1);
+            }
+        }
+        finally
+        {
+            await using AtlasDbContext context = fixture.CreateContext();
+            await context.Database.ExecuteSqlRawAsync(
+                "DROP TRIGGER IF EXISTS test_refuse_suppression_compte ON users; "
+                + "DROP FUNCTION IF EXISTS test_refuse_suppression_compte();");
+        }
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(5)]
+    public async Task Concurrent_deletions_of_the_same_account_decrement_likes_count_only_once(int concurrentDeletions)
+    {
+        // Double clic, rejeu client après un délai dépassé : plusieurs suppressions du même compte, validées avant
+        // l'effacement, s'exécutent en même temps. Une seule doit décrémenter : chaque décrément en trop retirerait
+        // du compteur le like d'un AUTRE utilisateur (classement du catalogue communautaire faussé).
+        User author = NewUser("auteur");
+        User leaver = NewUser("partant");
+        User[] stayers = [NewUser("restant"), NewUser("restant"), NewUser("restant")];
+        VeillePack pack = PublishedPack(author, "u-concurrence");
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            await context.Users.AddRangeAsync([author, leaver, .. stayers]);
+            await context.VeillePacks.AddAsync(pack);
+            await context.SaveChangesAsync();
+            await LikeAsync(context, pack, [leaver, .. stayers]);
+        }
+
+        // Une transaction tierce tient la ligne du pack (comme un like concurrent d'un autre compte) : toutes les
+        // suppressions démarrent avant que l'une d'elles ne valide. Sans verrou sur la ligne du compte, chaque UPDATE
+        // bloqué sur le pack réévaluait ensuite la ligne avec son propre instantané (READ COMMITTED), où le like du
+        // compte existe encore : un décrément par suppression.
+        await using AtlasDbContext lockHolder = fixture.CreateContext();
+        await using IDbContextTransaction packLock = await lockHolder.Database.BeginTransactionAsync();
+        await lockHolder.VeillePacks
+            .Where(candidate => candidate.Id == pack.Id)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(held => held.LikesCount, held => held.LikesCount));
+
+        Task[] deletions = Enumerable.Range(0, concurrentDeletions)
+            .Select(_ => Task.Run(async () =>
+            {
+                await using AtlasDbContext context = fixture.CreateContext();
+                await new UserRepository(context).DeleteAsync(leaver.Id, CancellationToken.None);
+            }))
+            .ToArray();
+
+        (await WaitForLockWaitersAsync(concurrentDeletions))
+            .Should().BeTrue("toutes les suppressions doivent attendre un verrou avant la libération du pack");
+        await packLock.CommitAsync();
+        await Task.WhenAll(deletions);
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            (await context.Users.CountAsync(user => user.Id == leaver.Id)).Should().Be(0);
+            int remainingLikes = await context.VeillePackLikes.CountAsync(like => like.VeillePackId == pack.Id);
+            remainingLikes.Should().Be(stayers.Length);
+            (await LikesCountAsync(context, pack))
+                .Should().Be(remainingLikes, "un compte supprimé plusieurs fois ne retire que son propre like");
+        }
+    }
+
+    private static User NewUser(string label)
+    {
+        EmailAddress email = EmailAddress.Create($"{label}-{Guid.NewGuid():N}@example.com").Value!;
+        var user = User.Register(UserId.New(), email, PasswordHash.FromHash("stored"), "tok", Now, TimeSpan.FromHours(24));
+        user.ConfirmEmail("tok", Now);
+        return user;
+    }
+
+    private static VeillePack PublishedPack(User author, string codePrefix)
+    {
+        VeillePack pack = VeillePack.CreateUserPack(
+            author.Id, $"{codePrefix}-{Guid.NewGuid():N}", "Pack publié", "desc", Now).Value!;
+        pack.Publish();
+        return pack;
+    }
+
+    /// <summary>Like comme le handler : ligne de like persistée, puis incrément atomique du compteur.</summary>
+    private static async Task LikeAsync(AtlasDbContext context, VeillePack pack, params User[] likers)
+    {
+        foreach (User liker in likers)
+        {
+            await context.VeillePackLikes.AddAsync(VeillePackLike.Create(pack.Id, liker.Id, Now));
+            await context.SaveChangesAsync();
+            await new VeillePackRepository(context).IncrementLikesAsync(pack.Id);
+        }
+    }
+
+    private static Task<int> LikesCountAsync(AtlasDbContext context, VeillePack pack) =>
+        context.VeillePacks.Where(candidate => candidate.Id == pack.Id).Select(candidate => candidate.LikesCount).SingleAsync();
+
+    /// <summary>
+    /// Attend (10 s au plus) qu'au moins <paramref name="expected"/> sessions de la base de test soient bloquées sur un
+    /// verrou.
+    /// </summary>
+    private async Task<bool> WaitForLockWaitersAsync(int expected)
+    {
+        await using AtlasDbContext probe = fixture.CreateContext();
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            int waiting = await probe.Database
+                .SqlQueryRaw<int>(
+                    "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity "
+                    + "WHERE wait_event_type = 'Lock' AND datname = current_database()")
+                .SingleAsync();
+            if (waiting >= expected)
+            {
+                return true;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return false;
     }
 }

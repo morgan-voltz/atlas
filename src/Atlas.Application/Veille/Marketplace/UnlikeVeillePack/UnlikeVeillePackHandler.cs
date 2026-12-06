@@ -15,7 +15,7 @@ internal sealed class UnlikeVeillePackHandler(
     public async Task<Result> Handle(UnlikeVeillePackCommand request, CancellationToken cancellationToken)
     {
         var userId = new UserId(request.UserId);
-        string normalizedCode = (request.Code ?? string.Empty).Trim().ToLowerInvariant();
+        string normalizedCode = VeillePack.NormalizeCode(request.Code);
 
         VeillePack? pack = await packRepository.GetByCodeAsync(normalizedCode, cancellationToken);
         if (pack is null)

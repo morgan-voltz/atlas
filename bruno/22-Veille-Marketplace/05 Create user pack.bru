@@ -29,17 +29,18 @@ body:json {
 
 script:pre-request {
   // Code unique par run (aucun endpoint ne supprime un pack : seule la suppression du compte auteur
-  // l'efface, en cascade).
-  bru.setVar("userPackCode", "bruno-pack-" + Date.now() + "-" + Math.floor(Math.random() * 1000000));
+  // l'efface, en cascade), dans l'espace de noms des packs utilisateurs : préfixe « u- » obligatoire,
+  // puis minuscules, chiffres et tirets simples (≤ 64 caractères).
+  bru.setVar("userPackCode", "u-bruno-pack-" + Date.now() + "-" + Math.floor(Math.random() * 1000000));
 }
 
 tests {
   test("statut 201", function () {
     expect(res.getStatus()).to.equal(201);
   });
-  test("Location pointe sur le nouveau pack utilisateur", function () {
+  test("Location pointe sur la collection de mes packs (ressource existante)", function () {
     const location = res.getHeaders()["location"] || res.getHeaders()["Location"];
-    expect(location).to.equal("/veille/packs/user/" + bru.getVar("userPackCode"));
+    expect(location).to.equal("/veille/packs/mine/authored");
   });
   test("brouillon Private de l'auteur, une source", function () {
     const body = res.getBody();
@@ -56,6 +57,10 @@ docs {
   F-049 — Crée un pack utilisateur en **brouillon** (`visibility: Private`) à partir des abonnements
   de l'auteur. Body : `{ code, name, description?, subscriptionIds }` (au moins un abonnement de
   l'appelant ; sinon 400 `validation.failed`, ou 400 `veille.invalid_veille_pack` si aucun ne lui
-  appartient). 201 + Location `/veille/packs/user/{code}` + `VeillePackMarketplaceDto`.
-  409 `veille.veille_pack_code_already_used` si le code est pris (cf. 06).
+  appartient). `code` : préfixe `u-` obligatoire (espace de noms des packs utilisateurs, les autres
+  codes sont réservés au catalogue système), puis minuscules, chiffres et tirets simples, ≤ 64
+  caractères — sinon 400 `validation.failed` (erreur sur `Code`). 201 + `VeillePackMarketplaceDto` +
+  Location `/veille/packs/mine/authored` (collection de mes packs, qui liste le pack créé : aucun
+  `GET` n'est exposé pour un pack seul). 409 `veille.veille_pack_code_already_used` si le code est
+  pris (cf. 06).
 }

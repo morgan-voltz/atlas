@@ -18,6 +18,9 @@ namespace Atlas.Api.Endpoints;
 
 internal static class VeillePackEndpoints
 {
+    /// <summary>Collection des packs de l'utilisateur courant (brouillons compris), cible du <c>Location</c> de création.</summary>
+    private const string AuthoredPacksPath = "/veille/packs/mine/authored";
+
     public static IEndpointRouteBuilder MapVeillePackEndpoints(this IEndpointRouteBuilder routes)
     {
         RouteGroupBuilder group = routes.MapGroup("/veille/packs").WithTags("Veille").RequireAuthorization();
@@ -94,8 +97,11 @@ internal static class VeillePackEndpoints
                 request.SubscriptionIds ?? []),
             ct);
 
+        // Location : aucune ressource individuelle n'est exposée pour un pack (pas de GET /veille/packs/user/{code}) ;
+        // on pointe vers la ressource existante qui le liste — la collection des packs de l'auteur, brouillons
+        // compris. La représentation complète du pack créé est dans le corps de la réponse.
         return result.IsSuccess
-            ? Results.Created($"/veille/packs/user/{result.Value!.Code}", result.Value)
+            ? Results.Created(AuthoredPacksPath, result.Value)
             : result.Error!.ToProblem();
     }
 

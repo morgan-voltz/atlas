@@ -19,7 +19,7 @@ internal sealed class ApplyVeillePackHandler(
         CancellationToken cancellationToken)
     {
         var userId = new UserId(request.UserId);
-        string code = (request.PackCode ?? string.Empty).Trim().ToLowerInvariant();
+        string code = VeillePack.NormalizeCode(request.PackCode);
 
         // Applicable : pack système, pack publié, ou brouillon dont l'appelant est l'auteur (F-049). Le brouillon
         // d'un autre utilisateur ou un pack désactivé reçoit la même réponse qu'un code inconnu.

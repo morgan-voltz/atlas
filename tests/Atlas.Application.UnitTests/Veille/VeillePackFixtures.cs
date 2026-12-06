@@ -32,16 +32,21 @@ internal static class VeillePackFixtures
 {
     public static readonly DateTimeOffset Now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
 
-    /// <summary>Construit le pack correspondant à <paramref name="accessCase"/> tel que vu par <paramref name="caller"/>.</summary>
+    /// <summary>
+    /// Construit le pack correspondant à <paramref name="accessCase"/> tel que vu par <paramref name="caller"/>. Un pack
+    /// utilisateur reçoit le code <c>u-{code}</c> (espace de noms imposé par le domaine) ; les tests l'adressent par
+    /// <paramref name="code"/> via le substitut du repository.
+    /// </summary>
     public static VeillePack Build(PackAccessCase accessCase, UserId caller, string code = "pack", int sourceCount = 2)
     {
+        string userCode = VeillePack.UserCodePrefix + code;
         VeillePack pack = accessCase switch
         {
             PackAccessCase.System or PackAccessCase.InactiveSystem =>
                 VeillePack.Create(code, "Pack système", "desc", Now).Value!,
             PackAccessCase.OwnPrivate =>
-                VeillePack.CreateUserPack(caller, code, "Mon brouillon", "desc", Now).Value!,
-            _ => VeillePack.CreateUserPack(UserId.New(), code, "Pack d'un autre utilisateur", "desc", Now).Value!,
+                VeillePack.CreateUserPack(caller, userCode, "Mon brouillon", "desc", Now).Value!,
+            _ => VeillePack.CreateUserPack(UserId.New(), userCode, "Pack d'un autre utilisateur", "desc", Now).Value!,
         };
 
         if (accessCase is PackAccessCase.PublicOfOther or PackAccessCase.InactivePublicOfOther)

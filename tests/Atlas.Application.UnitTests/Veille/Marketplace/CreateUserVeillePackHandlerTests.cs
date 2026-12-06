@@ -36,13 +36,13 @@ public sealed class CreateUserVeillePackHandlerTests
         _packs.ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
 
         var command = new CreateUserVeillePackCommand(
-            userId, "ma-veille", "Ma veille", "Mon pack curé",
+            userId, "u-ma-veille", "Ma veille", "Mon pack curé",
             [sub1.Id.Value, sub2.Id.Value]);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(command, CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.Code.Should().Be("ma-veille");
+        result.Value!.Code.Should().Be("u-ma-veille");
         result.Value.Visibility.Should().Be("Private");
         result.Value.AuthorUserId.Should().Be(userId);
         result.Value.SourceCount.Should().Be(2);
@@ -53,10 +53,10 @@ public sealed class CreateUserVeillePackHandlerTests
     [Fact]
     public async Task Handle_returns_code_already_used_when_collision()
     {
-        _packs.ExistsByCodeAsync("colliding", Arg.Any<CancellationToken>()).Returns(true);
+        _packs.ExistsByCodeAsync("u-colliding", Arg.Any<CancellationToken>()).Returns(true);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
-            new CreateUserVeillePackCommand(Guid.NewGuid(), "colliding", "Name", null!, [Guid.NewGuid()]),
+            new CreateUserVeillePackCommand(Guid.NewGuid(), "u-colliding", "Name", null!, [Guid.NewGuid()]),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
@@ -76,7 +76,7 @@ public sealed class CreateUserVeillePackHandlerTests
         // L'attaquant tente d'inclure un sub ID qui ne lui appartient pas → silencieusement ignoré.
         Guid bogusId = Guid.NewGuid();
         var command = new CreateUserVeillePackCommand(
-            userId, "p", "P", string.Empty, [bogusId, mine.Id.Value]);
+            userId, "u-p", "P", string.Empty, [bogusId, mine.Id.Value]);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(command, CancellationToken.None);
 
@@ -91,10 +91,52 @@ public sealed class CreateUserVeillePackHandlerTests
         _subs.GetByUserAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>()).Returns([]);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
-            new CreateUserVeillePackCommand(Guid.NewGuid(), "p", "P", null!, [Guid.NewGuid()]),
+            new CreateUserVeillePackCommand(Guid.NewGuid(), "u-p", "P", null!, [Guid.NewGuid()]),
             CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.invalid_veille_pack");
+    }
+
+    [Fact]
+    public async Task Handle_normalizes_code_before_uniqueness_check_and_creation()
+    {
+        Guid userId = Guid.NewGuid();
+        VeilleSubscription mine = VeilleSubscription.Create(new UserId(userId), FeedSourceId.New(), Now);
+        _subs.GetByUserAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>()).Returns([mine]);
+        _packs.ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
+            new CreateUserVeillePackCommand(userId, "  U-Ma-Veille ", "Ma veille", string.Empty, [mine.Id.Value]),
+            CancellationToken.None);
+
+        // Même normalisation (Trim + minuscules) que les handlers qui retrouvent ensuite le pack par son code.
+        result.Value!.Code.Should().Be("u-ma-veille");
+        await _packs.Received(1).ExistsByCodeAsync("u-ma-veille", Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("cabinet-pi")]
+    [InlineData("nouveau-metier")]
+    [InlineData("u-a/b")]
+    public async Task Handle_refuses_code_outside_user_namespace_or_malformed_even_without_validator(string code)
+    {
+        // Défense en profondeur : le validateur rejette ces codes en amont, l'invariant du domaine aussi — avant
+        // toute lecture du catalogue. Cas réaliste : le code est déjà porté (« cabinet-pi » existe au catalogue) ;
+        // la réponse reste « code invalide », jamais 409 « code déjà pris ».
+        Guid userId = Guid.NewGuid();
+        VeilleSubscription mine = VeilleSubscription.Create(new UserId(userId), FeedSourceId.New(), Now);
+        _subs.GetByUserAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>()).Returns([mine]);
+        _packs.ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
+            new CreateUserVeillePackCommand(userId, code, "Squat", string.Empty, [mine.Id.Value]),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("veille.invalid_veille_pack");
+        await _packs.DidNotReceive().ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _packs.DidNotReceive().AddAsync(Arg.Any<VeillePack>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 }

@@ -21,7 +21,7 @@ public sealed class VeillePackLikesTests(PostgresFixture fixture)
     {
         User author = NewUser();
         VeillePack pack = VeillePack.CreateUserPack(
-            author.Id, "p" + Guid.NewGuid().ToString("N")[..8], "Pack", "desc", Now).Value!;
+            author.Id, "u-p" + Guid.NewGuid().ToString("N")[..8], "Pack", "desc", Now).Value!;
 
         await using (AtlasDbContext context = fixture.CreateContext())
         {

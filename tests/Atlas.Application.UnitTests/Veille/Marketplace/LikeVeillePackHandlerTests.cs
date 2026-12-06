@@ -23,7 +23,7 @@ public sealed class LikeVeillePackHandlerTests
 
     private static VeillePack PublishedPack(UserId author)
     {
-        VeillePack pack = VeillePack.CreateUserPack(author, "p", "P", string.Empty, Now).Value!;
+        VeillePack pack = VeillePack.CreateUserPack(author, "u-p", "P", string.Empty, Now).Value!;
         pack.Publish();
         return pack;
     }

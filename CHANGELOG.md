@@ -958,6 +958,17 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   authentification HTTP, RFC 9110 §15.5.2), et un 401 serait lu comme une session expirée par les
   clients (refresh, rejeu, code métier perdu). Tests `EmailLinkTokenErrorTests` (verrous de
   non-régression : le comportement était déjà 400). Détail : `docs/17` §11.3.
+- ⚠️ **Rupture de contrat — packs utilisateurs et règles de surveillance (F-049, F-046 — 6 décembre 2026)**,
+  pour les clients de l'API :
+  - `POST /veille/packs/user` : le `code` doit commencer par `u-` et être bien formé (`[a-z0-9]` et tirets
+    simples, ≤ 64 caractères après normalisation `Trim` + minuscules), sinon `400 validation.failed` (erreur
+    sur `Code`) — y compris pour un code de pack système, qui répondait jusqu'ici `409`. L'en-tête `Location`
+    vaut `/veille/packs/mine/authored` (ancien `/veille/packs/user/{code}`, chemin sans `GET`).
+  - `PATCH` / `DELETE /feed/rules/{id}` sur la règle d'un autre compte : `404 veille.feed_rule_not_found` au
+    lieu de `403 veille.feed_rule_forbidden` (code supprimé).
+  Aucun client du dépôt (`Atlas.App`, `Atlas.Web.Client`) n'appelle ces endpoints ; la collection Bruno
+  autonome est alignée (`22-Veille-Marketplace/05` et `06`, `21-Feed-Rules/04` et `05`). Détail : section
+  « Sécurité » (intégrité de la veille), `docs/11`.
 
 ### Corrigé
 
@@ -1100,6 +1111,24 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   nulle part, doublon de `Jwt:AccessTokenMinutes`) et verrou de régression `ConfigurationDurationsTests`
   sur la configuration réelle de l'API, avec une garde contre toute durée « h:mm:ss » d'au moins 24 h.
   Les liens déjà émis gardent leur échéance. Détail : `docs/17` §11.2.
+- **Intégrité de la veille (packs F-049, règles F-046 — 6 décembre 2026)** :
+  - **Squat de code système** : l'amorçage du catalogue (`VeillePackSeeder`) appliquait `BumpVersion` /
+    `SetSources` au pack trouvé par code, même créé par un utilisateur ; il ne modifie plus jamais un pack non
+    système (erreur journalisée, pack suivant). En amont, le code d'un pack utilisateur doit commencer par `u-`
+    et celui d'un pack système jamais (invariant `VeillePack`) : les codes du catalogue, actuels et futurs, ne
+    sont plus réservables par un utilisateur.
+  - **Format des codes** : `POST /veille/packs/user` exige un code sûr (`[a-z0-9]` et tirets simples, ≤ 64,
+    vérifié sur la valeur normalisée) — un `/` ou une espace rendait le pack inadressable.
+  - **`Location`** de `POST /veille/packs/user` : `/veille/packs/mine/authored` (l'ancien chemin
+    `/veille/packs/user/{code}` n'avait pas de `GET`).
+  - **Compteur de likes** : la suppression d'un compte décrémente le `likesCount` des packs qu'il aimait, dans
+    la même transaction que l'effacement (la cascade FK ne maintenait pas ce compteur dénormalisé), une seule
+    fois même si plusieurs suppressions du compte arrivent en même temps (double clic, rejeu) : la ligne du
+    compte est verrouillée avant le décrément.
+  - **Règles de surveillance** : `PATCH` / `DELETE /feed/rules/{id}` sur la règle d'un autre utilisateur
+    répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
+    supprimé.
+  Détail : `docs/17` §13, `docs/11` (« Codes de pack », `/feed/rules`).
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

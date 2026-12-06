@@ -16,7 +16,7 @@ internal sealed class LikeVeillePackHandler(
     public async Task<Result> Handle(LikeVeillePackCommand request, CancellationToken cancellationToken)
     {
         var userId = new UserId(request.UserId);
-        string normalizedCode = (request.Code ?? string.Empty).Trim().ToLowerInvariant();
+        string normalizedCode = VeillePack.NormalizeCode(request.Code);
 
         // Visibilité d'abord (F-049) : le brouillon d'un autre utilisateur doit être indiscernable d'un code
         // inconnu — répondre « not_public » révélerait son existence.

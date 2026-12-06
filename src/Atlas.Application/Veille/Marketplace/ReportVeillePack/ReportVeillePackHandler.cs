@@ -16,7 +16,7 @@ internal sealed class ReportVeillePackHandler(
     public async Task<Result> Handle(ReportVeillePackCommand request, CancellationToken cancellationToken)
     {
         var userId = new UserId(request.UserId);
-        string normalizedCode = (request.Code ?? string.Empty).Trim().ToLowerInvariant();
+        string normalizedCode = VeillePack.NormalizeCode(request.Code);
 
         // Visibilité d'abord (F-049) : le brouillon d'un autre utilisateur ou un pack désactivé reçoit la même
         // réponse qu'un code inconnu — « not_public » révélerait l'existence du brouillon.
