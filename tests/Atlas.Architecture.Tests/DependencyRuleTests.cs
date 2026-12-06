@@ -211,6 +211,40 @@ public class DependencyRuleTests
             "les autres types doivent l'injecter au lieu d'ITotpProvider");
     }
 
+    /// <summary>
+    /// Codes de secours à usage unique (docs/17 §15) : un code de secours ne s'accepte qu'en le consommant
+    /// (<c>ITwoFactorRecoveryCodeRepository.TryConsumeAsync</c>, compare-and-set atomique), et seul
+    /// <c>RecoveryCodeVerifier</c>, point d'acceptation unique, appelle cette consommation : il hache le code saisi et
+    /// trace le refus d'un code déjà consommé. Un handler ou un endpoint qui consommerait un code lui-même ouvrirait un
+    /// point d'acceptation hors de l'inventaire (docs/17 §15), sans cette trace. Règle au niveau de la méthode (corps
+    /// IL), pas du type : les handlers d'activation (génération des codes) et de désactivation (suppression)
+    /// dépendent légitimement du même port. Appels portés par un type généré (machine à états d'une méthode
+    /// <c>async</c>, closure) rattachés au type qui le déclare.
+    /// </summary>
+    [Fact]
+    public void Only_the_recovery_code_verifier_consumes_recovery_codes()
+    {
+        const string verifier = "Atlas.Application.Users.TwoFactor.RecoveryCodeVerifier";
+
+        // Un renommage ne doit pas vider la règle en silence.
+        ApplicationAssembly.GetType(verifier, false).Should().NotBeNull();
+
+        MethodInfo consume = typeof(ITwoFactorRecoveryCodeRepository)
+            .GetMethod(nameof(ITwoFactorRecoveryCodeRepository.TryConsumeAsync))!;
+
+        List<string> consumers = MethodReferences
+            .MethodsReferencing(consume, ApplicationAssembly, ApplicationPremiumAssembly, ApiAssembly)
+            .Select(method => OutermostDeclaringType(method.DeclaringType!).FullName!)
+            .Distinct()
+            .ToList();
+
+        // Témoin : la lecture de l'IL voit bien l'appel du point unique (porté par sa machine à états async).
+        consumers.Should().Contain(verifier);
+        consumers.Except([verifier]).Should().BeEmpty(
+            "seul RecoveryCodeVerifier consomme un code de secours (il trace les rejeux) ; " +
+            "les autres types doivent l'injecter au lieu d'appeler ITwoFactorRecoveryCodeRepository.TryConsumeAsync");
+    }
+
     private static Type OutermostDeclaringType(Type type)
     {
         while (type.DeclaringType is not null)
