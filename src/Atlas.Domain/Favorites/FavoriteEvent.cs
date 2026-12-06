@@ -71,17 +71,8 @@ public sealed class FavoriteEvent : Entity<FavoriteEventId>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
 
-        string normalizedTitle = title.Trim();
-        if (normalizedTitle.Length > MaxTitleLength)
-        {
-            normalizedTitle = normalizedTitle[..MaxTitleLength];
-        }
-
-        string? normalizedSummary = summary?.Trim();
-        if (!string.IsNullOrEmpty(normalizedSummary) && normalizedSummary.Length > MaxSummaryLength)
-        {
-            normalizedSummary = normalizedSummary[..MaxSummaryLength];
-        }
+        string normalizedTitle = NormalizeTitle(title);
+        string? normalizedSummary = NormalizeSummary(summary);
 
         string? normalizedExternalId = externalId?.Trim();
         if (!string.IsNullOrEmpty(normalizedExternalId) && normalizedExternalId.Length > MaxExternalIdLength)
@@ -98,5 +89,45 @@ public sealed class FavoriteEvent : Entity<FavoriteEventId>
             normalizedSummary,
             now,
             normalizedExternalId);
+    }
+
+    /// <summary>
+    /// Neutralisation (doc 04 §12.5) : remplace le titre et le résumé d'un événement déjà enregistré par des libellés
+    /// sans identité, quand l'entreprise est en diffusion restreinte. Les libellés neutres sont rédigés par
+    /// l'Application ; le type, la date et l'identifiant externe (déduplication BODACC) sont conservés. Idempotent.
+    /// </summary>
+    /// <returns><c>true</c> si le titre ou le résumé a changé.</returns>
+    public bool Neutralize(string neutralTitle, string? neutralSummary)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(neutralTitle);
+
+        string title = NormalizeTitle(neutralTitle);
+        string? summary = NormalizeSummary(neutralSummary);
+        if (string.Equals(Title, title, StringComparison.Ordinal)
+            && string.Equals(Summary, summary, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        Title = title;
+        Summary = summary;
+        return true;
+    }
+
+    private static string NormalizeTitle(string title)
+    {
+        string normalized = title.Trim();
+        return normalized.Length > MaxTitleLength ? normalized[..MaxTitleLength] : normalized;
+    }
+
+    private static string? NormalizeSummary(string? summary)
+    {
+        string? normalized = summary?.Trim();
+        if (string.IsNullOrEmpty(normalized))
+        {
+            return null;
+        }
+
+        return normalized.Length > MaxSummaryLength ? normalized[..MaxSummaryLength] : normalized;
     }
 }
