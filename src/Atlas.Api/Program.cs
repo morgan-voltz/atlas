@@ -198,6 +198,10 @@ app.UseAuthorization();
 // Rate limiter après authentification pour partitionner par sub quand le user est connu.
 app.UseRateLimiter();
 
+// Filet de la révocation de session : un compte supprimé PENDANT une requête authentifiée (course, cache d'une
+// autre instance) fait échouer l'écriture sur une clé étrangère → 401 au lieu de 500 (docs/17 §10).
+app.UseRevokedSessionGuard();
+
 app.MapGet("/", () => Results.Ok(new { name = "Atlas API", status = "ok" }))
     .WithName("Root");
 

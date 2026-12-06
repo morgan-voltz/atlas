@@ -2,10 +2,14 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Atlas.Application.Favorites.AddCompanyFavorite;
 using Atlas.Domain.Users;
 using Atlas.Infrastructure.Persistence;
+using Atlas.Shared.Result;
 using FluentAssertions;
+using MediatR;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -174,10 +178,58 @@ public sealed class RevokedSessionTests(AtlasApiFactory factory)
         (await session.Client.PostAsync("/auth/refresh", content: null)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    private async Task<Session> RegisterAndLoginAsync()
+    [Fact]
+    public async Task Account_deleted_outside_this_instance_never_yields_500()
+    {
+        Session session = await RegisterAndLoginAsync();
+
+        // L'état « actif » du compte est désormais retenu par le cache de cette instance…
+        (await session.Client.GetAsync("/favorites/companies")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // … puis le compte est supprimé sans passer par cette instance (autre instance de l'API, script
+        // d'administration) : aucune invalidation n'a lieu ici.
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+            var userId = new UserId(session.UserId);
+            await db.Users.Where(user => user.Id == userId).ExecuteDeleteAsync();
+        }
+
+        // L'écriture viole la clé étrangère vers users : le filet la convertit en 401 (et non 500)…
+        HttpResponseMessage write = await session.Client.PostAsJsonAsync(
+            "/favorites/companies", new { siren = "552032534", name = "Renault" });
+        write.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        write.Headers.WwwAuthenticate.Should().ContainSingle(header =>
+            header.Scheme == "Bearer" && header.Parameter != null && header.Parameter.Contains("invalid_token"));
+
+        // … et assainit le cache de l'instance : les requêtes suivantes sont refusées dès la validation du jeton.
+        (await session.Client.GetAsync("/favorites/companies")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Account_deleted_while_a_request_is_in_flight_yields_401_not_500()
+    {
+        // Course : la suppression survient APRÈS la validation du jeton et AVANT l'écriture (effacement lancé
+        // depuis un autre appareil pendant une requête). Reste possible même sans cache (mode strict).
+        await using WebApplicationFactory<Program> racingHost = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+                services.AddTransient<IPipelineBehavior<AddCompanyFavoriteCommand, Result>,
+                    DeleteAccountBeforeHandlingBehavior>()));
+        Session session = await RegisterAndLoginAsync(racingHost);
+
+        HttpResponseMessage response = await session.Client.PostAsJsonAsync(
+            "/favorites/companies", new { siren = "552032534", name = "Renault" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await session.Client.GetAsync("/favorites/companies")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private Task<Session> RegisterAndLoginAsync() => RegisterAndLoginAsync(factory);
+
+    private async Task<Session> RegisterAndLoginAsync(WebApplicationFactory<Program> host)
     {
         // Client https : le cookie de refresh est Secure, il n'est rejoué que sur https.
-        HttpClient client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        HttpClient client = host.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://localhost"),
         });
@@ -202,4 +254,27 @@ public sealed class RevokedSessionTests(AtlasApiFactory factory)
     }
 
     private sealed record Session(HttpClient Client, Guid UserId, string Email);
+
+    /// <summary>
+    /// Double de test : supprime le compte (comme une requête concurrente, dans sa propre portée) juste avant le
+    /// handler d'ajout de favori, c'est-à-dire après la validation du jeton de la requête en cours.
+    /// </summary>
+    private sealed class DeleteAccountBeforeHandlingBehavior(IServiceScopeFactory scopes)
+        : IPipelineBehavior<AddCompanyFavoriteCommand, Result>
+    {
+        public async Task<Result> Handle(
+            AddCompanyFavoriteCommand request,
+            RequestHandlerDelegate<Result> next,
+            CancellationToken cancellationToken)
+        {
+            await using (AsyncServiceScope scope = scopes.CreateAsyncScope())
+            {
+                AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+                var userId = new UserId(request.UserId);
+                await db.Users.Where(user => user.Id == userId).ExecuteDeleteAsync(cancellationToken);
+            }
+
+            return await next(cancellationToken);
+        }
+    }
 }
