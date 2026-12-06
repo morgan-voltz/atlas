@@ -66,7 +66,8 @@ Le script de collection [`collection.bru`](collection.bru) s'exécute avant celu
 | `atlas.prepareCleanup()` | Pré-script des nettoyages du compte principal : jeton courant, sinon `cleanupToken` ; sautée si le compte n'a jamais été connecté. |
 | `atlas.skip(message)` | Saute la requête : `bru.runner.skipRequest()` dans le Runner et le CLI, erreur qui annule l'envoi pour un « Send » isolé de l'app. |
 | `atlas.verifyAccount(email)` / `atlas.login(email, tokenVar)` | Vérifie / connecte un compte existant (nettoyage d'un compte laissé non vérifié). |
-| `atlas.totp(secret)` | Code TOTP courant (RFC 6238, SHA1 / 6 chiffres / 30 s) via `crypto-js`. |
+| `atlas.freshTotp(secret, stepVar)` | Code TOTP **inédit** pour l'étape 2FA en cours (`enable`, `verify`, `disable`) : l'API n'accepte chaque pas de 30 s qu'une fois par compte (anti-rejeu, RFC 6238 §5.2) et dans une fenêtre de ±1 pas. `stepVar` retient le dernier pas présenté (vidé par l'étape de setup) : vide, le pas courant ; sinon le pas suivant, après attente du changement de pas si besoin (≤ 30 s). |
+| `atlas.totp(secret, step)` / `atlas.totpStep()` | Code TOTP d'un pas donné, le pas courant par défaut (RFC 6238, SHA1 / 6 chiffres / 30 s, via `crypto-js`) / numéro du pas courant. |
 | `atlas.uniqueEmail(prefix)` | Email jetable unique. |
 
 ## Commandes (CLI)
@@ -77,7 +78,8 @@ en 4.4.0 (comme le nightly) : `--exclude-tags` et l'héritage des tags de dossie
 ```bash
 cd bruno
 
-# Commande sûre par défaut : toute la collection, sans INPI réel ni PI (~40 s, ~170 requêtes)
+# Commande sûre par défaut : toute la collection, sans INPI réel ni PI (~170 requêtes, ~40 s
+# plus l'attente d'un pas TOTP neuf, jusqu'à 30 s, dans chacun des dossiers 02-2FA et 10-2FA-Flow)
 npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
 
 # Un dossier seul, ou plusieurs dans un même run (joués dans l'ordre donné)
@@ -162,7 +164,7 @@ Compléments, valables pour toutes les gardes :
 validation avant toute résolution INPI) ; ils portent quand même `inpi-pi` par politique, que le
 filet par URL applique aussi : **aucun appel aux endpoints PI d'Atlas sans opt-in explicite.**
 
-**Tests de non-régression des gardes** (sans API ni INPI, ~1 min 30) : depuis la racine du dépôt,
+**Tests de non-régression des gardes** (sans API ni INPI, ~2 min 30) : depuis la racine du dépôt,
 `tools/bruno-guards/check.sh`. Il joue la collection avec le CLI 4.4.0 contre un faux serveur local
 (`mock_api.py`, aucun appel sortant), sur une copie de `bruno/` faite **sans** `bruno/.env`, et
 vérifie 12 scénarios : Connect refusé sans compte orphelin, run racine sans opt-in ni
@@ -190,7 +192,7 @@ par `99 Nettoyage - compte jetable` (ou une suppression de compte équivalente).
 | Dossier | Feature | Contenu | Mode |
 |---|---|---|---|
 | `01-Auth` | F-001 | Register (email unique, 200 exigé) → Dev fetch verification token → Verify Email → Login → Refresh → Logout → nettoyage | défaut |
-| `02-2FA` | F-002 | Setup → Enable → Login (défi 2FA) → Verify Challenge → Disable ; TOTP via `atlas.totp` | défaut |
+| `02-2FA` | F-002 | Setup → Enable → Login (défi 2FA) → Verify Challenge → Disable ; un code TOTP inédit par étape (`atlas.freshTotp`), d'où une attente du pas suivant (≤ 30 s) avant Disable | défaut |
 | `03-INPI` | F-003 | Status non connecté → Connect → Status connecté → Disconnect (idempotent) → Status | défaut + `inpi-rne` |
 | `04-Companies` | F-004 / F-005 | Connect → Search → Detail → Disconnect | `inpi-rne` |
 | `05-Trademarks` | F-006 / F-007 | Connect → Search → Detail → Image → Disconnect | `inpi-pi` |
@@ -198,7 +200,7 @@ par `99 Nettoyage - compte jetable` (ou une suppression de compte équivalente).
 | `07-Account` | F-012 (RGPD) | Export (bon compte, aucune donnée sensible) → Delete (sert de nettoyage) | défaut |
 | `08-Scenarios` | sécurité / validation | mot de passe faible, email invalide, login non vérifié (403), mauvais mot de passe (401), JWT absent / trafiqué (401), SIREN invalide (400), INPI non connecté (`connected:false`, 409), compte non vérifié supprimé en fin ; sous-dossier `Lockout` (5 échecs → 423, compte supprimé avec le jeton obtenu avant le verrou) | défaut (+ `13` en `inpi-pi`) |
 | `09-Flows` | E2E inscription → RGPD | register → vérif → login → export → logout → refresh refusé (le refresh token révoqué est rejoué explicitement) → suppression → login refusé → jeton du compte supprimé refusé en écriture et en lecture | défaut |
-| `10-2FA-Flow` | E2E 2FA | register → vérif → login → setup → enable → défi → verify → disable → suppression | défaut |
+| `10-2FA-Flow` | E2E 2FA | register → vérif → login → setup → enable → défi → verify → disable → suppression ; codes TOTP inédits comme `02-2FA` (attente ≤ 30 s avant disable) | défaut |
 | `11-Favorites` | F-017 | Add (204) → List → Remove (204) → List vide | défaut |
 | `12-Devices` | F-020 | Register (jeton push unique) → List (sans `token`) → Unregister | défaut |
 | `13-Veille` | F-041 / F-043 / F-044 | Recent items → Add source (201) → Subscriptions → Timeline (items `RssItem` de la source abonnée) → Unsubscribe → Timeline vide → Set item state inconnu (404) → Set item state | défaut |
@@ -233,6 +235,8 @@ n'a aucun document confidentiel).
 | `email` / `accountEmail` | Emails jetables (runtime) : `01-Auth` / les autres dossiers |
 | `userId` / `verificationToken` | Capturés par `01-Auth/02 Dev fetch verification token` |
 | `challengeToken` / `totpCode` | Parcours 2FA (runtime, calculés) |
+| `totpSecret` / `tfaSecret` | Secret TOTP du compte jetable de `02-2FA` / `10-2FA-Flow` (runtime, capturé au setup) |
+| `totpLastStep` / `tfaLastStep` | Dernier pas TOTP présenté par `02-2FA` / `10-2FA-Flow` (runtime, `atlas.freshTotp`) : l'API refuse tout code d'un pas égal ou antérieur, le pas suivant part de là |
 | `flowRefreshCookie` | Refresh token de `09-Flows`, capturé dans le cookie jar par `06 Logout` et rejoué par `07` (runtime) |
 | `siren` / `companyName` | SIREN et nom de test (défaut RENAULT, 552032534) |
 | `siren404` | SIREN valide (Luhn) et jamais attribué (défaut `000000000`, le RNE répond 404) pour `20/04`. Ne pas prendre un SIREN Luhn-valide « au hasard » : il peut appartenir à une personne réelle (entrepreneur individuel, parfois non diffusible) |
@@ -268,7 +272,11 @@ les requêtes `inpi-rne` se sautent : la seule présence du `.env` n'appelle jam
 
 1. Ouvrir le dossier `bruno/` dans Bruno (*Open Collection*), environnement **Local**.
 2. Lancer un dossier entier avec le *Runner* : il crée son compte, joue ses requêtes et le supprime.
-   Pour jouer une requête isolée, jouer d'abord `01 Compte jetable` du même dossier.
+   Pour jouer une requête isolée, jouer d'abord `01 Compte jetable` du même dossier. Dans les
+   dossiers 2FA, chaque « Send » d'`enable`, `verify` ou `disable` présente un code neuf (pas
+   courant au premier code après le setup, puis le pas qui suit le dernier présenté) : il peut
+   attendre jusqu'à 30 s le changement de pas, et un code recopié d'une étape précédente est
+   refusé (401 `users.invalid_two_factor_code`).
 3. Les tags `inpi-pi` / `inpi-rne` se filtrent aussi dans le Runner ; les gardes du script de
    collection s'y appliquent (requête sautée).
 4. **« Send » d'une requête isolée** : l'app ignore `bru.runner.skipRequest()` hors du Runner. Les

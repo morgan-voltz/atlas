@@ -10,7 +10,7 @@ namespace Atlas.Application.Users.TwoFactor;
 internal sealed class EnableTwoFactorHandler(
     IUserRepository userRepository,
     ITwoFactorRecoveryCodeRepository recoveryCodeRepository,
-    ITotpProvider totpProvider,
+    TotpCodeVerifier totpCodeVerifier,
     ICryptoService cryptoService,
     ITokenGenerator tokenGenerator,
     IDateTimeProvider clock,
@@ -35,8 +35,9 @@ internal sealed class EnableTwoFactorHandler(
             return Result<TwoFactorEnabledDto>.Fail(UserErrors.TwoFactorSetupNotStarted);
         }
 
+        // Le pas du code d'activation est consommé : ce même code ne pourra pas resservir au défi de connexion.
         string secret = cryptoService.Decrypt(user.PendingTwoFactorSecret);
-        if (!totpProvider.VerifyCode(secret, request.Code))
+        if (!await totpCodeVerifier.VerifyAsync(user.Id, secret, request.Code, cancellationToken))
         {
             return Result<TwoFactorEnabledDto>.Fail(UserErrors.InvalidTwoFactorCode);
         }

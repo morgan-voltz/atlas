@@ -18,10 +18,16 @@ API REST d'Atlas. Toutes les réponses sont en JSON. Les erreurs suivent le form
 | POST | `/auth/login` | `{ email, password }` | `200` jetons **ou** défi 2FA · `401` identifiants · `403` email non vérifié · `423` verrouillé |
 | POST | `/auth/refresh` | — *(cookie)* | `200` nouveaux jetons · `401` |
 | POST | `/auth/logout` | — *(cookie)* | `204` |
-| POST | `/auth/2fa/verify` | `{ challengeToken, code }` | `200` jetons · `401` code/défi invalide |
+| POST | `/auth/2fa/verify` | `{ challengeToken, code }` | `200` jetons · `401` code/défi invalide ou code déjà utilisé |
 | POST 🔒 | `/auth/2fa/setup` | — | `200 { secret, provisioningUri }` |
-| POST 🔒 | `/auth/2fa/enable` | `{ code }` | `200 { recoveryCodes: [...] }` |
-| POST 🔒 | `/auth/2fa/disable` | `{ code }` | `204` |
+| POST 🔒 | `/auth/2fa/enable` | `{ code }` | `200 { recoveryCodes: [...] }` · `401` code invalide ou déjà utilisé |
+| POST 🔒 | `/auth/2fa/disable` | `{ code }` | `204` · `401` code invalide ou déjà utilisé |
+
+!!! warning "Codes TOTP à usage unique"
+    Un code TOTP accepté par `enable`, `verify` ou `disable` ne l'est plus ensuite (anti-rejeu,
+    RFC 6238 §5.2), pas plus qu'un code d'une période de 30 s antérieure : réponse `401`
+    `users.invalid_two_factor_code`, comme pour un code faux. Pour se connecter juste après avoir
+    activé le 2FA, attendre le code suivant de l'application d'authentification.
 
 **`POST /auth/login`** — réponse sans 2FA :
 
