@@ -51,3 +51,16 @@ Atlas adopte une doctrine **descriptive, bornée et conditionnée à une DPIA** 
   - Fixer la **profondeur** (1 ou 2 sauts) et le caractère **éphémère ou persistant** du graphe.
   - Prévoir l'**équivalent tabulaire/textuel** accessible (ADR-008).
   - Garder **F-034 en V3+ conditionnel** jusqu'à DPIA réalisée.
+
+---
+
+### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
+
+- La licence applicable aux données du RNE est la **licence RNE de l'INPI** (homologuée, CRPA L. 323-2), **pas** la
+  Licence Ouverte Etalab : lire « licence RNE de l'INPI » au point 2 ci-dessus (art. 3 données personnelles, art. 2.5
+  critères de recherche de l'art. A. 123-69 C. com.).
+- Le statut de diffusion n'est plus seulement `diffusionINSEE = N` : seul « O » est diffusible ; « P », « N », une
+  valeur inconnue ou un champ absent valent **diffusion restreinte** (fail-closed). Les dirigeants d'une entité
+  restreinte ne sont ni affichés ni conservés en mode minimal (personne physique) ou strict, ni intégrés au graphe.
+- L'opposition à la prospection est lue du champ `diffusionCommerciale` (`false`) et exposée comme
+  `OppositionProspection` ; toute finalité de prospection exclut ces entités (inconnu = opposition présumée).

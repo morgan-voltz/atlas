@@ -25,3 +25,10 @@
 **Découpage** : (1) port + use case `CheckNamePresence` agrégeant F-005/F-006 (sans domaines) ; (2) mode UI « Vérifier un nom » (doc 12 §7) + rapport sourcé + noms proches (réutilise F-026) ; (3) adapter WHOIS/DNS (`Atlas.Infrastructure.Whois`) ; (4) premium gating éventuel.
 
 **À l'intégration** : référencer la source WHOIS dans `docs/03-catalogue-apis-publiques.md` ; à la création d'`Atlas.Infrastructure.Whois`, ajouter sa règle de dépendance (CLAUDE.md) et ses tests d'archi.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Oracle nom ↔ SIREN : la vérification de présence d'une dénomination au RNE **exclut les EI en diffusion restreinte**
+  (comme F-005) et ne révèle ni leur existence ni leur nombre.

@@ -22,3 +22,12 @@
 
 > **Décision stratégique structurante** (cf. ADR-009) : la veille devient une **feature majeure et différenciante** du produit, exploitant le trou de marché identifié (aucun concurrent ne combine données entreprises et veille agrégée).
 > Le cluster F-041 à F-050 forme un bloc cohérent à livrer ensemble en MVP 2 pour offrir une expérience complète dès le lancement de la veille.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Rapport construit depuis la vue de la politique : hors fiche complète, champs masqués, encadré de mention du statut
+  (sans en affirmer la cause), « Adresse précise non diffusée », « Dirigeants non diffusés », pièces aux libellés
+  neutres ; en mode strict, `403 companies.diffusion_restreinte` pour une entreprise restreinte. Nom de fichier
+  `atlas-{siren}.pdf` (jamais la dénomination).

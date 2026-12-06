@@ -83,3 +83,13 @@ Un 200 au corps **illisible** — vide, page HTML d'un WAF, JSON tronqué, jeu d
 
 - lecture du corps hors du délai du pipeline, commune à tous les appels RNE (vérifié le 06/12/2026 avec un budget de 4 s : un corps qui cale après les en-têtes n'a été interrompu que par l'annulation de l'appelant, à 10 s ; sans annulation, l'appel — donc le job F-014 — attendrait indéfiniment) — passer à `ResponseHeadersRead` avec un vrai streaming, ou poser un délai global de secours adapté aux gros PDF ;
 - cache court de la liste par (compte INPI, SIREN) pour économiser l'appel de liste du téléchargement unitaire.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- **Fiche lue d'abord** (politique de diffusion) : liste refusée en mode strict pour une entreprise restreinte
+  (`403 companies.diffusion_restreinte`) ; en mode minimal, liste servie avec des **libellés neutres** (« Acte »,
+  « Comptes annuels », « Document ») et `isDownloadable: false` ; téléchargement refusé hors **fiche complète**, avant
+  tout appel de liste ou de pièce (un PDF déposé ne se caviarde pas). SIREN inconnu → `404` dès la liste.
+- Coût : liste = 2 appels INPI (rate limiting `expensive` étendu à la liste), téléchargement = 3 appels.

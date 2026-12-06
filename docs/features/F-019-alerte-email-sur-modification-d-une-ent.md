@@ -21,3 +21,16 @@
 - Mécanisme de diff entre snapshots de fiches.
 - Persistance des snapshots historiques (utile aussi pour de futures features de timeline).
 - Gestion fine des erreurs (un user dont le compte INPI a expiré ne bloque pas les autres).
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Le job `favorite-refresh` lit chaque fiche par le lecteur unique (`DiffusableCompanyReader`) et réconcilie les
+  données conservées (`FavoriteDiffusionReconciler`) : cliché **sans identité** (`identity_withheld`) pour une entreprise
+  restreinte, quel que soit le mode — forme juridique et NAF restent suivis ; alertes d'une entreprise restreinte **sans
+  valeurs** (« modifié (valeurs non affichées — diffusion restreinte) ») ; aucune alerte quand seule la disponibilité de
+  l'identité change (champ retenu jamais comparé) ; événements neutralisés.
+- Entreprise non réévaluable (compte INPI absent ou refusé, SIREN introuvable, INPI indisponible plus de 7 jours —
+  `evaluated_at`) : nom retiré, identité du cliché retenue, sans alerte ni destruction.
+- Email et push : titre au nom validé ou, à défaut, au SIREN. Compteurs du job : `FavoritesWithheld`, `MentionsPurged`.

@@ -13,3 +13,11 @@
 **APIs externes** : Firebase Cloud Messaging (Android), APNs (iOS).
 
 **Dépendances** : F-009, F-019.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Payload push d'un changement de favori : titre au **nom validé** ou au SIREN, changements sans valeurs pour une
+  entreprise restreinte ; l'adaptateur de repli (`LoggingNotificationDispatcher`) ne journalise que le type et le SIREN
+  (jamais titre ni corps).

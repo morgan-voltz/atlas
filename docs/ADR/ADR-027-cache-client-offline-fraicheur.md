@@ -69,3 +69,12 @@ SectionState ResolveOffline(bool isOnline, bool inCache) =>
   - **doc 14 (web)** : acter que le **offline web est hors v1** — l'app est en **WASM pur** (zéro état serveur, mais l'API reste nécessaire aux données) ; un cache navigateur (IndexedDB / service worker) est un **mécanisme distinct** → **avenant futur**, comme le desktop **Avalonia** (stockage propre).
   - **Écriture hors-ligne** = incrément ultérieur (réutiliserait le merge par-clé de F-062, étendu au métier — non trivial).
   - **Références croisées** : **F-029 / F-075** ; **F-062** (précédent sync préférences, merge par clé), **F-017 / F-056** (contenu caché : favoris / dossier), **F-009** (MAUI mobile) ; **ADR-002** (client pur), **ADR-013** (snapshot / « à jour »), **ADR-015** (`SectionState`), **ADR-022** (`Unobserved`, état frère), **ADR-012** (état système ≠ verdict) ; **doc 06 / 12 / 14**.
+
+---
+
+### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
+
+Le cache ne mémorise que **la vue masquée** servie par l'API (jamais une donnée que l'API n'a pas envoyée). Exception à
+« on ne masque pas une donnée trop vieille » : quand le statut de diffusion d'une entité devient restreint, l'entrée
+cachée doit être **purgée** (ou remplacée par la vue masquée) au prochain contact réseau — « le statut le plus récent »
+(INSEE) prime sur la fraîcheur affichée. Un favori conservé hors-ligne n'a de nom que si l'API l'a validé.

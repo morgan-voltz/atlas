@@ -3,8 +3,8 @@
 > Glossaire de référence définissant le **vocabulaire ubiquitaire** du projet (au sens du Domain-Driven Design d'Eric Evans).
 > Ce document est **prescriptif** : tout code, toute documentation, toute interface utilisateur doit utiliser exclusivement les termes définis ici. Aucun synonyme ou variante ne doit être introduit sans avoir été ajouté ici en amont.
 
-**Version** : 1.0
-**Date de dernière mise à jour** : 26 mai 2026
+**Version** : 1.1
+**Date de dernière mise à jour** : 7 décembre 2026 (politique de diffusion : §5.12-5.15, §12.14, §13.9, §14.3 — ADR-030)
 **Nom de code projet** : Atlas (provisoire, sera remplacé)
 
 ---
@@ -390,6 +390,46 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Date de cessation | `CessationDate` | EN | Date de radiation / cessation |
 | Capital social | `ShareCapital` | EN | Montant en euros |
 | Nombre de salariés | `EmployeeCount` ou `Workforce` | EN | Souvent en tranche (TEFEN) |
+
+### 5.12 StatutDiffusion
+
+| | |
+|---|---|
+| Nom canonique | `StatutDiffusion` (enum `Inconnu`, `Diffusible`, `Partielle`) |
+| Type | Enum du domaine |
+| Langue | FR |
+| Définition | Statut de diffusion d'une unité légale au répertoire Sirene (INSEE), relayé par le RNE dans `diffusionINSEE`. « O » = `Diffusible` ; « P » (diffusion partielle, art. R. 123-232-1 C. com.) et « N » (ancien code) = `Partielle` ; champ absent, vide ou inconnu = `Inconnu`. |
+| Pièges | **Lecture fail-closed** : `Inconnu` est traité comme restreint, jamais comme diffusible ; entre plusieurs chemins JSON, la valeur la plus restrictive l'emporte. Ne pas confondre avec la confidentialité d'une pièce (§13.9). Il n'y a plus de booléen `IsDiffusible` dans le domaine. Voir doc 04 §12.5, ADR-030. |
+
+### 5.13 TypePersonne
+
+| | |
+|---|---|
+| Nom canonique | `TypePersonne` (enum `Inconnu`, `Physique`, `Morale`) |
+| Type | Enum du domaine |
+| Langue | FR |
+| Définition | Nature de la personne immatriculée : champ RNE `typePersonne`, blocs `personnePhysique` / `personneMorale`, forme juridique de catégorie 1 (entrepreneur individuel). |
+| Pièges | Fail-closed : un seul indice de personne physique suffit ; `Inconnu` est traité comme une personne physique (identité masquée). |
+
+### 5.14 OppositionProspection
+
+| | |
+|---|---|
+| Nom canonique | `OppositionProspection` (`bool?`) |
+| Type | Propriété de `UniteLegale` |
+| Langue | FR |
+| Définition | Opposition de la personne à la prospection commerciale (art. 21 §2 RGPD, art. R. 123-320 C. com.) : champ RNE `diffusionCommerciale` à `false`. `null` = non communiqué. |
+| Pièges | Affichée, **jamais exploitée** à des fins de prospection ; toute finalité de prospection exclut aussi les entités au statut inconnu (opposition présumée). Distincte de la diffusion partielle (§13.9). |
+
+### 5.15 UniteLegaleDiffusable (vue de diffusion)
+
+| | |
+|---|---|
+| Nom canonique | `UniteLegaleDiffusable` (+ `NiveauDiffusion`, `MaskedFields`, `UniteLegaleConservable`, `CompanySummaryDiffusable`) |
+| Type | Read-model de l'Application (internal) |
+| Langue | FR |
+| Définition | Seule vue d'une `UniteLegale` qu'Atlas peut afficher, exporter, notifier ou conserver, produite par `DiffusionPolicy` **par liste blanche**. `NiveauDiffusion` : `FicheComplete`, `AdresseMasquee` (personne morale restreinte, mode minimal), `IdentiteMasquee` (personne physique ou type inconnu restreint, mode minimal), `SirenSeul` (toute entité restreinte, mode strict). `MaskedFields` distingue un champ masqué d'un champ absent. `UniteLegaleConservable` = part qu'une donnée dérivée peut garder, **indépendante du mode** (identité seulement si diffusible). `CompanySummaryDiffusable` = résultat de recherche autorisé. |
+| Pièges | Ne jamais exposer `UniteLegale` ni `CompanySummary` directement : seuls `DiffusionPolicy` et `DiffusableCompanyReader` les voient (test d'architecture). |
 
 ---
 
@@ -969,6 +1009,23 @@ Deux usages génératifs bâtis sur ADR-016 : **règles en langage naturel** (F-
 
 **Garde-fou** : l'orchestration **ne conclut jamais** (cohérent ADR-012) ; **human-in-the-loop lecture-d'abord** ; aucune écriture/activation silencieuse ; les noms de types C# précis restent à arrêter à l'implémentation.
 
+### 12.14 Politique de diffusion (ADR-030)
+
+| Terme | Définition | Côté |
+|---|---|---|
+| **`DiffusionPolicy`** | Politique **unique** de diffusion des données RNE : niveau (`NiveauFor`), vue par liste blanche (`Apply`), résultats de recherche (`ApplyToSummary`), alertes sans valeurs (`ForAlert`), libellés de pièces neutres (`AttachmentLabel`). | Application |
+| **`DiffusionMode`** | `Minimale` (défaut, lecture de l'art. R. 123-232-1) ou `Stricte` (lecture littérale de la doc INPI : SIREN seul). Configuration `Diffusion:Mode` ; toute autre valeur bloque le démarrage. | Application / Api |
+| **`DiffusionSettings`** | Réglages validés de la politique : mode et liste d'opposition locale. | Application |
+| **Liste d'opposition locale** (`SirensRestreints`) | SIREN forcés en diffusion partielle (personne physique) quel que soit le JSON du RNE ; `Diffusion:SirensRestreints`, jamais commitée. | Configuration |
+| **`DiffusableCompanyReader`** | **Lecteur unique** du RNE dans l'Application : ne renvoie que des vues de la politique et applique leurs capacités (pièces, téléchargement). | Application |
+| **Nom validé** | `CompanyFavorite.NameSnapshot` non nul : dénomination d'une entité diffusible à sa dernière évaluation par le serveur ; jamais un nom fourni par le client. | Domaine / Application |
+| **Identité retenue** (`IdentityWithheld`) | Cliché F-019 sans dénomination, ligne d'adresse ni dirigeants (entité restreinte ou non réévaluable) ; ces champs ne sont jamais comparés. | Domaine |
+| **`CompanyFavoriteSnapshotValues`** | Valeurs qu'un cliché peut conserver (`Complete` ou `WithIdentityWithheld`), préparées par la politique. | Domaine |
+| **Neutralisation** (`FavoriteEvent.Neutralize`) | Remplacement du titre et du résumé d'un événement par des libellés neutres (SIREN, type d'annonce, extrait retiré) ; rédigés par `FavoriteEventTexts`. | Domaine / Application |
+| **`FavoriteDiffusionReconciler`** | Réévaluation nocturne des données conservées d'un favori (nom, cliché, événements, mentions) ; retrait sans destruction quand l'entreprise n'est pas réévaluable. | Application |
+| **Non réévaluable** | Statut de diffusion d'un favori impossible à relire : compte INPI absent ou refusé, SIREN introuvable, INPI indisponible au-delà de 7 jours. Traité comme restreint. | Application |
+| **`companies.diffusion_restreinte`** | Code d'erreur (HTTP 403) : contenu refusé pour une entité en diffusion restreinte (pièces, rapport en mode strict, téléchargement hors fiche complète). | Domaine / Api |
+
 ---
 
 ## 13. Faux-amis et pièges fréquents
@@ -1028,6 +1085,15 @@ Cette section liste les **erreurs sémantiques courantes** à éviter.
 - `Alert` : déclenchée par une `WatchRule` ou une détection de changement
 - Toute `Alert` est une `Notification`, mais pas l'inverse
 
+### 13.9 Diffusion partielle vs confidentialité vs opposition à la prospection vs habilitation
+
+| Terme | Ce que c'est | Ne pas confondre avec |
+|---|---|---|
+| **Diffusion partielle** (`StatutDiffusion.Partielle`) | Statut Sirene d'une **unité légale** : identité (EI) ou adresse (PM) non diffusables | la confidentialité d'une pièce |
+| **Pièce confidentielle** (`CompanyAttachment.IsConfidential`) | Un **document** (acte, comptes) non déclaré public à l'INPI (F-013) | la diffusion partielle de l'entreprise |
+| **Opposition à la prospection** (`OppositionProspection`) | Refus d'être démarché (R. 123-320) ; n'empêche pas l'affichage | la diffusion partielle |
+| **Habilitation INPI** (R. 123-318) | Droit d'un compte à recevoir des informations confidentielles du registre | un statut de l'entreprise |
+
 ---
 
 ## 14. Maintenance du vocabulaire
@@ -1051,6 +1117,11 @@ Cette section liste les **erreurs sémantiques courantes** à éviter.
 - Les **labels affichés à l'utilisateur** peuvent différer du nom canonique (raisons UX / accessibilité)
 - Exemple : `UniteLegale` en code, "Entreprise" dans l'UI
 - Maintenir une **table de mapping** dans les fichiers de localisation (i18n)
+- Politique de diffusion (ADR-030) : `StatutDiffusion.Partielle` → « Diffusion partielle » ; `Inconnu` → « Statut de
+  diffusion inconnu » ; `NiveauDiffusion.SirenSeul` → « Diffusion restreinte » ; dénomination masquée → « Identité non
+  diffusée » ; nom de favori `null` → « Nom non affiché » ; `OppositionProspection` → « Opposition à la
+  prospection ». Les textes ne disent jamais **pourquoi** l'entreprise est restreinte (opposition ou sécurité du
+  siège : Atlas ne le sait pas).
 
 ### 14.4 Cohérence avec les commits
 
@@ -1080,8 +1151,14 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `BeneficiaireEffectif` | §5.10 |
 | `BopiPublication` | §6.6 |
 | `Company` | §5.1 |
+| `CompanyFavoriteSnapshotValues` | §12.14 |
+| `CompanySummaryDiffusable` | §5.15 |
 | `CompanyStatus` | §5.9 |
 | `Curation` | §12.8 |
+| `DiffusableCompanyReader` | §12.14 |
+| `DiffusionMode` | §12.14 |
+| `DiffusionPolicy` | §12.14 |
+| `DiffusionSettings` | §12.14 |
 | `Design` | §6.4 |
 | `Dirigeant` | §5.5 |
 | `Document` | §7.1 |
@@ -1091,12 +1168,14 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `ExternalContentSource` (port) | §9.1, §11.2 |
 | `ExtractedFactCandidate` | §12.11 |
 | `Favorite` | §8.3 |
+| `FavoriteDiffusionReconciler` | §12.14 |
 | `FeedItem` | §9.3 |
 | `FeedItemSectorMatch` | §12.8 |
 | `FeedSource` | §9.2 |
 | `FinancialStatement` | §7.3 |
 | `FormeJuridique` | §5.4 |
 | `GraphEdge` | §12.12 |
+| `IdentityWithheld` (identité retenue) | §12.14 |
 | `IDocumentFactExtractor` (port) | §12.11 |
 | `InpiCredentials` | §4.4 |
 | `Integrity` | §12.9 |
@@ -1106,11 +1185,14 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `LegalAct` | §7.2 |
 | `Mandataire` | §5.6 |
 | `MappingScope` | §12.8 |
+| `MaskedFields` | §5.15 |
 | `MatchCandidate` | §12.5 |
 | `Naf` | §3.4 |
 | `NafDivision` | §12.8 |
 | `NiceClassification` | §3.9 |
+| `NiveauDiffusion` | §5.15 |
 | `Notification` | §10.1 |
+| `OppositionProspection` | §5.14 |
 | `Patent` | §6.3 |
 | `PatentFascicle` | §7.4 |
 | `PerUserSaver` | §12.2 |
@@ -1121,12 +1203,16 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Siren` | §3.1 |
 | `Siret` | §3.2 |
 | `SourceScheme` | §12.8 |
+| `StatutDiffusion` | §5.12 |
 | `TimeAxis` | §12.10 |
 | `Timeline` | §9.6 |
 | `TraversalPolicy` | §12.12 |
 | `Trademark` | §6.2 |
 | `TvaNumber` | §3.6 |
+| `TypePersonne` | §5.13 |
 | `UniteLegale` | §5.2 |
+| `UniteLegaleConservable` | §5.15 |
+| `UniteLegaleDiffusable` | §5.15 |
 | `User` | §4.1 |
 | `VeillePack` | §9.4 |
 | `WatchRule` | §9.8 |

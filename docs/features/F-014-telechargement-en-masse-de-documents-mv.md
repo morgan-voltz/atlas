@@ -32,3 +32,12 @@
 - Compteurs par job exposés à l'utilisateur (pièces archivées / confidentielles / en échec) : aujourd'hui seulement dans les journaux serveur ; un job `Ready` partiel ne dit pas ce qui manque (schéma `BulkDownloadJob` à étendre, ou rapport dans l'archive).
 - Lecture du corps des pièces non bornée par le délai du pipeline de résilience (cf. F-013 « Reste à traiter ») : un INPI qui cale après les en-têtes bloque le job jusqu'à son annulation.
 - **Volume vs quotas INPI** : maintenant que les téléchargements aboutissent, une grande entreprise compte ~200 pièces (RENAULT : 212) ; un job de 50 SIREN peut dépasser le quota quotidien du compte INPI de l'utilisateur (10 000 appels ou 10 000 Mo par jour, HTTP 429), et chaque 429 est rejoué par le pipeline de résilience avant d'être ignoré. Prévoir un filtre (ex. statuts à jour + N derniers bilans), un plafond de pièces par job et un arrêt propre du job sur 429. Le licencié s'engage aussi, par la licence INPI, à prévenir le téléchargement en masse non autorisé.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Chaque SIREN est d'abord lu en fiche : un SIREN hors fiche complète (diffusion restreinte, quel que soit le mode) ou
+  introuvable est **exclu** de l'archive et signalé dans `LISEZMOI.txt` (SIREN seul, jamais un nom).
+- Archives expirées **supprimées** par le job `bulk-archive-purge` (toutes les heures) ; `410` vérifié avant la présence
+  de l'archive ; la migration du 7 décembre 2026 expire les archives existantes.

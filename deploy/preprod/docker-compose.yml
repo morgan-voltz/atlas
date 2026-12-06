@@ -53,6 +53,11 @@ services:
       # Liens d'email pointant vers les pages web du parcours.
       Email__VerificationBaseUrl: "https://${ATLAS_DOMAIN}/verifier-email"
       Email__PasswordResetBaseUrl: "https://${ATLAS_DOMAIN}/reinitialiser-mot-de-passe"
+      # Politique de diffusion RNE (doc 04 §12.5, ADR-030) : « Minimale » (défaut) ou « Stricte » ; toute autre valeur
+      # bloque le démarrage. Liste d'opposition locale : SIREN séparés par des virgules (données personnelles, à
+      # renseigner dans .env uniquement — jamais commitée).
+      Diffusion__Mode: "${ATLAS_DIFFUSION_MODE:-Minimale}"
+      Diffusion__SirensRestreints: "${ATLAS_DIFFUSION_SIRENS_RESTREINTS:-}"
     secrets:
       - jwt_private_key
       - crypto_key

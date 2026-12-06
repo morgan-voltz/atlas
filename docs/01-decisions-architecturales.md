@@ -13,7 +13,7 @@
 ## Sommaire
 
 - [Vision du projet](#vision-du-projet)
-- [Décisions (ADR-001 → ADR-029)](#décisions-adr-001--adr-029)
+- [Décisions (ADR-001 → ADR-030)](#décisions-adr-001--adr-030)
 - [Décisions à prendre ultérieurement](#décisions-à-prendre-ultérieurement)
 - [Roadmap macro](#roadmap-macro)
 - [Glossaire](#glossaire)
@@ -41,7 +41,7 @@ Le projet propose une **alternative open source** qui :
 
 ---
 
-## Décisions (ADR-001 → ADR-029)
+## Décisions (ADR-001 → ADR-030)
 
 > Synthèses ; le détail (contexte, rationale, conséquences) est dans chaque fichier de [`docs/ADR/`](ADR/).
 
@@ -75,8 +75,10 @@ Le projet propose une **alternative open source** qui :
 
 ### Doctrine descriptive, substrat & matching
 
-- **[ADR-012 — Réutilisation des données de dirigeants & graphe relationnel](ADR/ADR-012-reutilisation-donnees-dirigeants.md)** ✅
+- **[ADR-012 — Réutilisation des données de dirigeants & graphe relationnel](ADR/ADR-012-reutilisation-donnees-dirigeants.md)** ✅ *(amendé par ADR-030)*
   **Descriptif, jamais de verdict** ; DPIA obligatoire en prérequis (F-034).
+- **[ADR-030 — Politique de diffusion des données RNE (diffusion partielle)](ADR/ADR-030-politique-de-diffusion-rne.md)** ✅ *(amende ADR-012, 013, 022, 023, 024, 027)*
+  Statut de diffusion lu **fail-closed** (seul « O » diffusible, inconnu = restreint, type inconnu = personne physique, valeur la plus restrictive entre chemins) ; **politique unique** (`DiffusionPolicy`) produisant la seule vue exposable, par liste blanche, et un **lecteur unique** du RNE verrouillé par NetArchTest ; mode **Minimale** (défaut, R. 123-232-1) ou **Stricte** (lecture littérale INPI), configuration invalide = démarrage refusé ; données conservées **sans identité d'entité restreinte quel que soit le mode** (nom de favori validé côté serveur, clichés, événements, mentions), remise à zéro par migration ; liste d'opposition locale ; journaux sans identité. Détail : `docs/04` §12.5.
 - **[ADR-013 — Substrat de surveillance des entités](ADR/ADR-013-substrat-surveillance.md)** ✅
   Deux stratégies (`IStateMonitor<TState>` retraits / `IItemStreamMonitor<TItem>` flux append-only) + runner mutualisé (extraction à la 3ᵉ instance, F-057).
 - **[ADR-014 — Matching conservateur unifié](ADR/ADR-014-matching-conservateur-unifie.md)** ✅

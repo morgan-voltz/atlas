@@ -20,3 +20,13 @@
 - Polling des favoris en parallèle des sources RSS
 - Détection automatique : un item RSS mentionne le nom d'une entreprise favorite → tagging automatique
 - Timeline mixte triée chronologiquement
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Seuls les favoris **suivis au nom validé** (entreprise diffusible) sont matchés ; les mentions existantes d'un favori
+  sans nom validé sont purgées à chaque passage (et la migration du 7 décembre 2026 les a toutes supprimées : celles
+  des 30 derniers jours — fenêtre du matching — sont recalculées après la revalidation nocturne des noms, les plus
+  anciennes ne reviennent pas). Gardes de lecture sur l'Accueil, les puces `mentionedFavorites` et
+  `mentionsFavoritesOnly`.

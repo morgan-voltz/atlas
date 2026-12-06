@@ -25,8 +25,19 @@ tests {
     expect(body).to.have.property("items");
     expect(body).to.have.property("totalCount");
   });
+  // Canari de la politique de diffusion (ADR-030, doc 04 §12.5.5) : le statut doit être lu dans les résultats de
+  // recherche aussi. Aucun résultat « Diffusible », ou des résultats « Inconnu », signalent un JSON de recherche dont
+  // le statut a changé de place : les personnes morales seraient toutes marquées inconnues et les EI toutes exclues.
+  test("canari diffusion : au moins un résultat diffusible, aucun statut inconnu", function () {
+    const items = res.getBody().items;
+    expect(items, "items").to.be.an("array").that.is.not.empty;
+    const statuts = items.map(function (item) { return item.statutDiffusion; });
+    expect(statuts).to.include("Diffusible");
+    expect(statuts).to.not.include("Inconnu");
+  });
 }
 
 docs {
   Lot 10 — Étape 8/14 (F-005). Recherche d'entreprise par dénomination (« Renault »).
+  Canari diffusion (ADR-030) : statut lu dans les résultats (au moins un « Diffusible », aucun « Inconnu »).
 }

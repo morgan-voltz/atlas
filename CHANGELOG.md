@@ -1129,6 +1129,34 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
     supprimé.
   Détail : `docs/17` §13, `docs/11` (« Codes de pack », `/feed/rules`).
+- **Diffusion partielle des entreprises (7 décembre 2026, ADR-030)** : la fiche d'un entrepreneur
+  individuel en diffusion partielle était servie nominativement (fiche, rapport PDF) — l'adaptateur
+  ne restreignait que `diffusionINSEE == "N"` sur le premier chemin JSON (or l'INSEE a converti « N »
+  en « P », et un statut absent passait pour diffusible), et aucune autre sortie ne consultait le
+  statut. Correctif :
+  - **Lecture fail-closed** (`RneCompanyMapper`) : seul « O » est diffusible ; « P »/« N » = diffusion
+    partielle ; absent ou inconnu = restreint ; plusieurs chemins lus, le plus restrictif l'emporte ;
+    type de personne (inconnu = personne physique) et opposition à la prospection
+    (`diffusionCommerciale`) lus aussi.
+  - **Politique unique** (`DiffusionPolicy`, liste blanche) et **lecteur unique** du RNE
+    (`DiffusableCompanyReader`, verrouillé par tests d'architecture) appliqués à la fiche, à la
+    recherche (EI restreints jamais listés), aux pièces (libellés neutres, téléchargement refusé hors
+    fiche complète), au rapport PDF, au téléchargement en masse (`LISEZMOI.txt`), aux favoris (nom
+    relu côté serveur, le nom envoyé par le client est ignoré), aux alertes F-019 (sans valeurs), au
+    BODACC (extrait non conservé), aux mentions de veille et à la timeline (neutralisées), aux emails,
+    push et journaux. Mode `Diffusion:Mode` = `Minimale` (défaut) | `Stricte`, toute autre valeur bloque
+    le démarrage ; liste d'opposition locale `Diffusion:SirensRestreints`.
+  - **Données stockées** remises à zéro par la migration `ApplyDiffusionPolicyToStoredData` (noms de
+    favoris hérités retirés, identité des clichés retenue, mentions et orphelins supprimés, archives
+    F-014 expirées) ; données conservées sans identité d'entité restreinte quel que soit le mode ;
+    purge horaire des archives F-014 expirées (`bulk-archive-purge`).
+  - **Contrat HTTP** : bloc `diffusion`, `denomination` nullable, `isDiffusible` déprécié,
+    `statutDiffusion` des résultats, `isDownloadable` des pièces, code `companies.diffusion_restreinte`
+    (403), `Cache-Control: no-store`. Clients Uno et Blazor : fiche masquée avec mention du statut,
+    note de couverture de la recherche, favoris « Nom non affiché ».
+  - Licence applicable corrigée : **licence RNE de l'INPI** (homologuée), pas la Licence Ouverte
+    Etalab. Avis juridique requis (doc 04 §12.6) ; vérification du JSON réel de l'INPI avant fusion.
+  Détail : `docs/04` §1.3 et §12.5, ADR-030, `docs/11`.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

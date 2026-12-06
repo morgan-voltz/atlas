@@ -28,10 +28,22 @@ tests {
   test("dénomination présente", function () {
     expect(res.getBody()).to.have.property("denomination");
   });
+  // Canari de la politique de diffusion (ADR-030, doc 04 §12.5.5) : RENAULT est une personne morale diffusible. Un
+  // statut « Inconnu » ou un type « Physique »/« Inconnu » signale un JSON INPI qui a changé de forme (champ déplacé ou
+  // absent) : la lecture fail-closed masquerait alors toutes les fiches — à corriger dans RneCompanyMapper.
+  test("canari diffusion : RENAULT diffusible, personne morale, fiche complète", function () {
+    const diffusion = res.getBody().diffusion;
+    expect(diffusion, "bloc diffusion").to.be.an("object");
+    expect(diffusion.statut).to.equal("Diffusible");
+    expect(diffusion.typePersonne).to.equal("Morale");
+    expect(diffusion.niveau).to.equal("FicheComplete");
+    expect(diffusion.maskedFields).to.be.an("array").that.is.empty;
+  });
 }
 
 docs {
   Lot 10 — Étape 7/14 (F-004). Récupère la fiche entreprise RENAULT (SIREN 552032534)
   depuis l'API RNE INPI réelle. Valide le mapping `RneCompanyMapper` et la chaîne
   d'auth Bearer + retry 401 du `RneCompanyProvider`.
+  Canari diffusion (ADR-030) : statut « Diffusible », type « Morale », fiche complète.
 }

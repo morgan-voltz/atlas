@@ -69,3 +69,13 @@ public enum SectionState { Available, Stale, Unavailable, NotApplicable, Restric
   - **Backfill source** (actes RNE, archive BODACC, bilans passés) : périmètre et limites à cadrer en F-067 — ne jamais combler un trou par de la supposition.
   - **Synergie F-066** : l'export auditable gagne un paramètre `asOf` (dossier scellé *à une date*).
   - **Références croisées** : **F-067 / F-068** ; **ADR-013** (substrat, source des changements), **ADR-015 / F-056** (dossier paramétrable), **F-065 / F-066** (provenance / audit), **F-057** (journal sanctions), **F-054** (bilans), **ADR-012** ; **doc 08 / 11 / 12**.
+
+---
+
+### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
+
+Le journal bi-temporel n'historise **que la vue filtrée** par la politique de diffusion (jamais `UniteLegale` brute) :
+pour une entité en diffusion restreinte, aucune identité n'y entre. Le journal, append-only par principe, doit rester
+**rédigeable** : quand une entité devient restreinte (ou sur opposition adressée à Atlas), les entrées antérieures qui
+portent son identité sont neutralisées (même principe que `FavoriteEvent.Neutralize`), la trajectoire des champs non
+identifiants étant conservée. « Le statut le plus récent » (INSEE) s'applique aussi à la reconstruction d'un état passé.

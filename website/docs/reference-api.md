@@ -53,8 +53,18 @@ Si le 2FA est activé, la connexion renvoie un défi à confirmer via `/auth/2fa
 
 | Méthode | Chemin | Réponse |
 |---|---|---|
-| GET | `/companies?name=&page=&pageSize=` | `200` page de résumés `{ siren, denomination, ville, nafCode }` |
+| GET | `/companies?name=&page=&pageSize=` | `200` page de résumés `{ siren, denomination, ville, nafCode, statutDiffusion }` |
 | GET | `/companies/{siren}` | `200` fiche · `400` SIREN invalide · `404` introuvable · `409` compte INPI non connecté |
+
+!!! warning "Statut de diffusion (diffusion partielle)"
+    Atlas respecte le **statut de diffusion** des entreprises (art. R. 123-232-1 du code de commerce) :
+    seul le statut « O » du registre est diffusible ; une diffusion partielle (« P ») ou un statut non
+    communiqué est traité comme restreint. La fiche d'une entreprise restreinte est **masquée par le
+    serveur** (identité, adresse précise et dirigeants d'un entrepreneur individuel ; adresse précise
+    d'une personne morale), un entrepreneur individuel restreint n'apparaît **jamais** dans la
+    recherche par nom, et ses documents ne sont pas téléchargeables (`403`
+    `companies.diffusion_restreinte`). Un champ masqué vaut `null` et figure dans
+    `diffusion.maskedFields`. Les réponses portent `Cache-Control: no-store`.
 
 **`GET /companies/{siren}`** :
 
@@ -68,9 +78,23 @@ Si le 2FA est activé, la connexion renvoie un défi à confirmer via `/auth/2fa
   "adresse": { "line": "122 AV du General Leclerc", "postalCode": "92100", "city": "Boulogne-Billancourt", "country": "France" },
   "dateCreation": "1990-01-15",
   "isDiffusible": true,
-  "dirigeants": [ { "nom": "Dupont", "qualite": "Président" } ]
+  "dirigeants": [ { "nom": "Dupont", "qualite": "Président" } ],
+  "diffusion": {
+    "statut": "Diffusible",
+    "niveau": "FicheComplete",
+    "typePersonne": "Morale",
+    "maskedFields": [],
+    "documentsListable": true,
+    "documentsDownloadable": true,
+    "reportAvailable": true,
+    "oppositionProspection": null
+  }
 }
 ```
+
+`isDiffusible` est **déprécié** (retrait à la version suivante) : lire `diffusion.statut`
+(`Diffusible`, `Partielle` ou `Inconnu`) et `diffusion.niveau` (`FicheComplete`, `AdresseMasquee`,
+`IdentiteMasquee` ou `SirenSeul`). `denomination` peut être `null`.
 
 ## Marques 🔒
 

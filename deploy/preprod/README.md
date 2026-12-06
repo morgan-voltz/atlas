@@ -85,6 +85,19 @@ docker compose pull && docker compose up -d --build   # mise à jour (rebuild de
 docker compose down                 # arrêt (conserve les volumes/données)
 ```
 
+## Politique de diffusion (diffusion partielle — doc 04 §12.5, ADR-030)
+
+- **Mode** : `ATLAS_DIFFUSION_MODE` = `Minimale` (défaut) ou `Stricte`. Une valeur invalide empêche l'API de
+  démarrer (`docker compose logs api` : « Configuration « Diffusion » invalide ») ; le mode appliqué est journalisé au
+  démarrage. Basculer = modifier `.env` puis `docker compose up -d api` : aucune donnée à purger.
+- **Liste d'opposition locale** : `ATLAS_DIFFUSION_SIRENS_RESTREINTS` (SIREN séparés par des virgules), dans `.env`
+  seulement. À utiliser quand le registre tarde à refléter une diffusion partielle connue, ou sur demande d'opposition
+  adressée à Atlas.
+- **Premier déploiement du correctif** : la migration `ApplyDiffusionPolicyToStoredData` (appliquée au démarrage)
+  retire les noms de favoris hérités, l'identité des clichés F-019, les mentions de veille et expire les archives
+  F-014. Facultatif ensuite : déclencher `favorite-refresh` dans le tableau de bord Hangfire pour revalider les noms
+  sans attendre 03:00. Avant la mise en ligne : vérifier le JSON réel de l'INPI (procédure doc 04 §12.5.5).
+
 ## Essai local (sans domaine public)
 
 Pour tester la composition sans VPS ni Let's Encrypt : dans `Caddyfile`, remplacer le bloc

@@ -60,3 +60,11 @@ public sealed record TraversalPolicy(int MaxHops, int HubDegreeThreshold);
   - **Déposants PI individuels** = report **sous le régime F-034** (DPIA) — décision ultérieure.
   - **Adresse partagée** = arête future, special-cased (hub).
   - **Références croisées** : **F-071 / F-072** ; **F-034** (substrat + cadre légal personnes), **F-032** (DECP, SIRET→SIREN), **F-016 / F-006** (PI, déposant nominatif), **F-056** (dossier « Structure »), **F-055** (risque) ; **ADR-012 / 014 / 008** ; **doc 08**.
+
+---
+
+### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
+
+Une entité en diffusion restreinte n'entre dans le graphe que par son **SIREN** : ni dénomination d'entrepreneur
+individuel, ni adresse, ni dirigeants (mode minimal, personne physique) — et rien au-delà du SIREN en mode strict. Les
+arêtes calculées depuis l'identité d'une entité restreinte (homonymie, adresse partagée) sont interdites.

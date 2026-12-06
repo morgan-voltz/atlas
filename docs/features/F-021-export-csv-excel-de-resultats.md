@@ -13,3 +13,12 @@
 **Dépendances** : F-005.
 
 **Détails techniques** : bibliothèque ClosedXML ou EPPlus pour Excel.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Export des favoris entreprise : colonne `Dénomination` = nom validé (vide pour une entreprise restreinte ou non
+  évaluée) ; `Cache-Control: no-store`. Tout **nouvel export** (F-066, exports de recherche) passe par la vue de la
+  politique de diffusion et **exclut les entités en opposition à la prospection** pour toute finalité de prospection
+  (inconnu = opposition présumée).

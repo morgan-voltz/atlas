@@ -52,6 +52,14 @@ L'API démarre en environnement `Development` :
   `accessToken`, le nettoyage supprime quand même le compte avec son dernier jeton valide
   (`cleanupToken`, tenu à jour par le post-script de collection). Les gardes INPI ne bloquent
   jamais le nettoyage local (`DELETE /account`, `DELETE /inpi/connection`).
+- **Jamais le SIREN réel d'un entrepreneur individuel** (ni son nom) dans un `.bru`, un environnement ou une
+  documentation commitée : c'est une donnée personnelle, et un EI peut être en diffusion partielle (doc 04 §12.5,
+  ADR-030). Les requêtes RNE réelles visent des personnes morales diffusibles (RENAULT, 552032534) ; un cas de
+  diffusion partielle se teste par fixtures (tests d'intégration WireMock, SIREN fictifs `000000018`…), et un SIREN
+  à vérifier en réel se passe en `--env-var` le temps d'un run local, jamais commité.
+- **Canaris de diffusion** (`90-INPI-E2E-CI/07` et `08`, nightly) : RENAULT doit rester « Diffusible », « Morale »,
+  fiche complète, et la recherche doit lire le statut (au moins un « Diffusible », aucun « Inconnu »). Rouges = JSON
+  INPI qui a changé de forme ; la lecture fail-closed masquerait alors les fiches — corriger `RneCompanyMapper`.
 - **Gardes INPI**, appliquées par le script de collection (cf. « Tags INPI et gardes ») : sans
   opt-in explicite (`ATLAS_BRUNO_ALLOW_RNE=1`, `ATLAS_BRUNO_ALLOW_PI=1`), aucun run n'appelle
   l'INPI, même sans `--exclude-tags` et même avec un `bruno/.env` renseigné.
