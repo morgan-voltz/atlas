@@ -20,11 +20,17 @@ namespace Atlas.Application.Common.Services;
 internal sealed class PerUserSaver(IUnitOfWork unitOfWork, IUserRepository users, ILogger<PerUserSaver> logger)
 {
     /// <summary>Enregistre les écritures en attente, qui doivent toutes concerner <paramref name="userId"/>.</summary>
+    /// <param name="userId">Compte dont les écritures sont en attente.</param>
+    /// <param name="operation">
+    /// Étape de job qui enregistre (<c>favorite-refresh</c>, <c>bodacc-polling</c>, <c>favorite-matching</c>,
+    /// <c>feed-rules</c>) : nommée dans la ligne de journal d'un compte ignoré, la catégorie de journal étant commune.
+    /// </param>
+    /// <param name="cancellationToken">Annulation du job.</param>
     /// <returns>
     /// <c>true</c> si elles sont enregistrées ; <c>false</c> si le compte a disparu entre-temps (écritures
-    /// abandonnées).
+    /// abandonnées) : à compter comme compte ignoré dans le résumé du job.
     /// </returns>
-    public async Task<bool> TrySaveAsync(UserId userId, CancellationToken cancellationToken)
+    public async Task<bool> TrySaveAsync(UserId userId, string operation, CancellationToken cancellationToken)
     {
         try
         {
@@ -44,8 +50,9 @@ internal sealed class PerUserSaver(IUnitOfWork unitOfWork, IUserRepository users
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(
-                    "Job de fond : utilisateur {UserId} supprimé pendant son traitement, "
+                    "Job de fond {Operation} : utilisateur {UserId} supprimé pendant son traitement, "
                     + "ses écritures sont abandonnées ({ExceptionType}).",
+                    operation,
                     userId.Value,
                     exception.GetType().Name);
             }

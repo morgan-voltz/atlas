@@ -30,6 +30,9 @@ internal sealed class RefreshFavoritesHandler(
     // breaker (Lot 2) tout en accélérant le refresh d'un user à nombreux favoris.
     private const int MaxInpiConcurrency = 4;
 
+    /// <summary>Étape nommée dans la journalisation d'un compte ignoré (<see cref="PerUserSaver"/>).</summary>
+    private const string Operation = "favorite-refresh";
+
     public async Task<Result<FavoriteRefreshSummary>> Handle(
         RefreshFavoritesCommand request,
         CancellationToken cancellationToken)
@@ -38,6 +41,7 @@ internal sealed class RefreshFavoritesHandler(
         int favoritesProcessed = 0;
         int favoritesWithChanges = 0;
         int favoritesFailed = 0;
+        int usersSkipped = 0;
 
         IReadOnlyList<UserId> userIds = await snapshots.GetUserIdsWithFavoritesAsync(cancellationToken);
 
@@ -134,13 +138,17 @@ internal sealed class RefreshFavoritesHandler(
 
             // Un compte supprimé pendant son traitement (INPI interrogé entre-temps) est ignoré sans interrompre le
             // job : ses snapshots ne sont pas enregistrés, les comptes suivants sont traités.
-            await userSaver.TrySaveAsync(userId, cancellationToken);
+            if (!await userSaver.TrySaveAsync(userId, Operation, cancellationToken))
+            {
+                usersSkipped++;
+            }
         }
 
         return Result<FavoriteRefreshSummary>.Ok(new FavoriteRefreshSummary(
             usersProcessed,
             favoritesProcessed,
             favoritesWithChanges,
-            favoritesFailed));
+            favoritesFailed,
+            usersSkipped));
     }
 }

@@ -19,6 +19,9 @@ internal sealed class PollBodaccForFavoritesHandler(
     ILogger<PollBodaccForFavoritesHandler> logger)
     : IRequestHandler<PollBodaccForFavoritesCommand, Result<BodaccPollSummary>>
 {
+    /// <summary>Étape nommée dans la journalisation d'un compte ignoré (<see cref="PerUserSaver"/>).</summary>
+    private const string Operation = "bodacc-polling";
+
     public async Task<Result<BodaccPollSummary>> Handle(
         PollBodaccForFavoritesCommand request,
         CancellationToken cancellationToken)
@@ -35,6 +38,7 @@ internal sealed class PollBodaccForFavoritesHandler(
         int sirensQueried = 0;
         int sirensFailed = 0;
         int eventsCreated = 0;
+        int usersSkipped = 0;
 
         // Événements à créer, regroupés par utilisateur : chaque compte est enregistré séparément, pour qu'un compte
         // supprimé pendant le polling (appels BODACC entre-temps) n'empêche pas d'enregistrer ceux des autres.
@@ -133,12 +137,17 @@ internal sealed class PollBodaccForFavoritesHandler(
             }
 
             // Compte supprimé entre-temps : ses événements sont abandonnés, ceux des autres comptes enregistrés.
-            if (await userSaver.TrySaveAsync(userId, cancellationToken))
+            if (await userSaver.TrySaveAsync(userId, Operation, cancellationToken))
             {
                 eventsCreated += userEvents.Count;
             }
+            else
+            {
+                usersSkipped++;
+            }
         }
 
-        return Result<BodaccPollSummary>.Ok(new BodaccPollSummary(sirensQueried, sirensFailed, eventsCreated));
+        return Result<BodaccPollSummary>.Ok(
+            new BodaccPollSummary(sirensQueried, sirensFailed, eventsCreated, usersSkipped));
     }
 }

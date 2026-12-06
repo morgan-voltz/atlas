@@ -123,6 +123,7 @@ public class RefreshFavoritesHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.FavoritesWithChanges.Should().Be(1);
+        result.Value.UsersSkipped.Should().Be(0);
         await _snapshots.Received(1).RemoveAsync(previousSnap, Arg.Any<CancellationToken>());
         await _snapshots.Received(1).AddAsync(Arg.Is<CompanyFavoriteSnapshot>(s => s.Denomination == "Renault SAS"), Arg.Any<CancellationToken>());
         await _publisher.Received(1).Publish(
@@ -222,6 +223,8 @@ public class RefreshFavoritesHandlerTests
             .Handle(new RefreshFavoritesCommand(), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
+        result.Value!.UsersProcessed.Should().Be(2);
+        result.Value.UsersSkipped.Should().Be(1);
         _unitOfWork.Received(1).DiscardPendingChanges();
         await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
         await _snapshots.Received(1).AddAsync(

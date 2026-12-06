@@ -80,6 +80,7 @@ public sealed class EvaluateFeedRulesHandlerTests
         result.Value!.RulesProcessed.Should().Be(1);
         result.Value!.RulesTriggered.Should().Be(1);
         result.Value!.MatchesTotal.Should().Be(1);
+        result.Value!.UsersSkipped.Should().Be(0);
         rule.TimesTriggered.Should().Be(1);
         rule.LastTriggeredAt.Should().Be(Now);
         rule.LastEvaluatedAt.Should().Be(Now);
@@ -173,6 +174,8 @@ public sealed class EvaluateFeedRulesHandlerTests
             new EvaluateFeedRulesCommand(), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
+        result.Value!.UsersSkipped.Should().Be(1);
+        result.Value!.RulesTriggered.Should().Be(2, "l'alerte du compte effacé est déjà publiée (docs/17 §11)");
         _unitOfWork.Received(1).DiscardPendingChanges();
         await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
         otherRule.LastEvaluatedAt.Should().Be(Now);

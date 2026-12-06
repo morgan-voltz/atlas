@@ -65,6 +65,7 @@ public class PollBodaccForFavoritesHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.SirensQueried.Should().Be(1); // dédup cross-user : 1 appel API pour 2 users.
         result.Value!.EventsCreated.Should().Be(4); // 2 users × 2 annonces.
+        result.Value!.UsersSkipped.Should().Be(0);
         await _events.Received(4).AddAsync(Arg.Any<FavoriteEvent>(), Arg.Any<CancellationToken>());
         // Un enregistrement par utilisateur (un compte supprimé en cours de route n'emporte pas les autres).
         await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
@@ -108,6 +109,7 @@ public class PollBodaccForFavoritesHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.EventsCreated.Should().Be(2); // seuls ceux du compte restant sont enregistrés.
+        result.Value!.UsersSkipped.Should().Be(1);
         _unitOfWork.Received(1).DiscardPendingChanges();
         await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
     }

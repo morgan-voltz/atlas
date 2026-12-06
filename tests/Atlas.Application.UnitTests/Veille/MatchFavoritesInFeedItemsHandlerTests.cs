@@ -56,6 +56,7 @@ public class MatchFavoritesInFeedItemsHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.MatchesCreated.Should().Be(1);
+        result.Value.UsersSkipped.Should().Be(0);
         await _matches.Received(1).AddRangeAsync(
             Arg.Is<IEnumerable<FeedItemFavoriteMatch>>(list => list.Any(m => m.MatchedName == "Renault")),
             Arg.Any<CancellationToken>());
@@ -188,6 +189,7 @@ public class MatchFavoritesInFeedItemsHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.MatchesCreated.Should().Be(1); // seule la mention du compte restant est enregistrée.
+        result.Value.UsersSkipped.Should().Be(1);
         _unitOfWork.Received(1).DiscardPendingChanges();
         await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
     }

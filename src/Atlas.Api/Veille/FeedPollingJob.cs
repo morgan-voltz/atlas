@@ -62,10 +62,12 @@ public sealed class FeedPollingJob(ISender sender, ILogger<FeedPollingJob> logge
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(
-                    "Veille : matching favoris — {Users} user(s) scanné(s), {Items} item(s) examiné(s), {Matches} mention(s) créée(s).",
+                    "Veille : matching favoris — {Users} user(s) scanné(s), {Items} item(s) examiné(s), "
+                    + "{Matches} mention(s) créée(s), {Skipped} user(s) ignoré(s) (supprimé(s) en cours de route).",
                     summary.UsersScanned,
                     summary.ItemsScanned,
-                    summary.MatchesCreated);
+                    summary.MatchesCreated,
+                    summary.UsersSkipped);
             }
         }
         else if (logger.IsEnabled(LogLevel.Warning))
@@ -82,10 +84,12 @@ public sealed class FeedPollingJob(ISender sender, ILogger<FeedPollingJob> logge
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(
-                    "Veille : règles évaluées — {Rules} règle(s) traitée(s), {Triggered} déclenchée(s), {Matches} match(s) au total.",
+                    "Veille : règles évaluées — {Rules} règle(s) traitée(s), {Triggered} déclenchée(s), "
+                    + "{Matches} match(s) au total, {Skipped} user(s) ignoré(s) (supprimé(s) en cours de route).",
                     summary.RulesProcessed,
                     summary.RulesTriggered,
-                    summary.MatchesTotal);
+                    summary.MatchesTotal,
+                    summary.UsersSkipped);
             }
         }
         else if (logger.IsEnabled(LogLevel.Warning))
