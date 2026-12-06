@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Atlas.Domain.Inpi;
 using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Shared.Result;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Polly;
@@ -15,14 +16,19 @@ namespace Atlas.Infrastructure.Inpi.Authentication;
 /// Chaque authentification est réellement jouée (jamais servie depuis le cache) ; un succès alimente
 /// <see cref="InpiTokenCache"/>, que le client RNE réutilise (un seul <c>sso/login</c> pour la liaison
 /// d'un compte puis ses premières requêtes). Une défaillance de transport, y compris un rejet du pipeline de
-/// résilience (délai dépassé, circuit ouvert), donne <see cref="InpiErrors.Unavailable"/>.
+/// résilience (délai dépassé, circuit ouvert), donne <see cref="InpiErrors.Unavailable"/> ; une réponse 2xx
+/// inexploitable aussi (corps illisible — vide, HTML, JSON tronqué — ou sans jeton), journalisée sans son contenu
+/// (<see cref="InpiResponseReader"/>) : le jeton n'apparaît jamais dans les logs.
 /// </summary>
 internal sealed class InpiAuthenticationProvider(
     HttpClient httpClient,
     IOptions<InpiOptions> options,
-    InpiTokenCache tokenCache)
+    InpiTokenCache tokenCache,
+    ILogger<InpiAuthenticationProvider> logger)
     : IInpiAuthenticationProvider
 {
+    private const string LoginOperation = "POST sso/login";
+
     public async Task<Result<InpiSession>> AuthenticateAsync(
         string username,
         string password,
@@ -47,33 +53,43 @@ internal sealed class InpiAuthenticationProvider(
             return Result<InpiSession>.Fail(InpiErrors.Unavailable);
         }
 
-        // 401/400 : identifiants rejetés. 403 : compte authentifié mais non habilité à l'API
-        // (INPI renvoie connection_type_not_allowed) — cas distinct, message dédié.
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest)
+        using (response)
         {
-            return Result<InpiSession>.Fail(InpiErrors.InvalidCredentials);
-        }
+            // 401/400 : identifiants rejetés. 403 : compte authentifié mais non habilité à l'API
+            // (INPI renvoie connection_type_not_allowed) — cas distinct, message dédié.
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.BadRequest)
+            {
+                return Result<InpiSession>.Fail(InpiErrors.InvalidCredentials);
+            }
 
-        if (response.StatusCode is HttpStatusCode.Forbidden)
-        {
-            return Result<InpiSession>.Fail(InpiErrors.ApiAccessNotAllowed);
-        }
+            if (response.StatusCode is HttpStatusCode.Forbidden)
+            {
+                return Result<InpiSession>.Fail(InpiErrors.ApiAccessNotAllowed);
+            }
 
-        if (!response.IsSuccessStatusCode)
-        {
-            return Result<InpiSession>.Fail(InpiErrors.Unavailable);
-        }
+            if (!response.IsSuccessStatusCode)
+            {
+                return Result<InpiSession>.Fail(InpiErrors.Unavailable);
+            }
 
-        LoginResponse? body = await response.Content.ReadFromJsonAsync<LoginResponse>(ct);
-        if (body is null || string.IsNullOrWhiteSpace(body.Token))
-        {
-            return Result<InpiSession>.Fail(InpiErrors.Unavailable);
-        }
+            (bool readable, LoginResponse? body) =
+                await InpiResponseReader.TryReadJsonAsync<LoginResponse>(response, logger, LoginOperation, ct);
+            if (!readable)
+            {
+                return Result<InpiSession>.Fail(InpiErrors.Unavailable);
+            }
 
-        DateTimeOffset expiresAt = ReadExpiry(body.Token, options.Value.TokenLifetimeFallback);
-        var session = new InpiSession(body.Token, expiresAt);
-        tokenCache.Store(username, session);
-        return Result<InpiSession>.Ok(session);
+            if (body is null || string.IsNullOrWhiteSpace(body.Token))
+            {
+                InpiResponseReader.LogUnexpectedBody(logger, LoginOperation, response, "un objet { token } non vide");
+                return Result<InpiSession>.Fail(InpiErrors.Unavailable);
+            }
+
+            DateTimeOffset expiresAt = ReadExpiry(body.Token, options.Value.TokenLifetimeFallback);
+            var session = new InpiSession(body.Token, expiresAt);
+            tokenCache.Store(username, session);
+            return Result<InpiSession>.Ok(session);
+        }
     }
 
     private static DateTimeOffset ReadExpiry(string jwt, TimeSpan fallback)
