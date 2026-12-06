@@ -47,7 +47,7 @@ docs {
   `bruno/.env` (`INPI_USERNAME` / `INPI_PASSWORD`). L'API ne fait qu'un `sso/login` **RNE** puis
   chiffre les credentials au repos (AES-256-GCM) ; aucun appel PI.
 
-  Tag `inpi-rne` : sautée sans `bruno/.env` (garde de collection.bru) et exclue de la commande
-  locale par défaut. 400 = identifiants refusés, 403 = compte non habilité à l'API, 502 = INPI
-  indisponible.
+  Tag `inpi-rne` : sautée sans l'opt-in `ATLAS_BRUNO_ALLOW_RNE=1` ou sans identifiants (garde de
+  collection.bru), et exclue de la commande locale par défaut. 400 = identifiants refusés,
+  403 = compte non habilité à l'API, 502 = INPI indisponible.
 }

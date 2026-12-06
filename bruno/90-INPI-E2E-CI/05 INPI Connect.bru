@@ -47,6 +47,7 @@ docs {
   POST /inpi/connection. L'API teste le `/sso/login` INPI puis stocke les
   credentials chiffrés (AES-256-GCM).
 
-  Préreq : `INPI_USERNAME` et `INPI_PASSWORD` doivent être dans `bruno/.env`
-  (en CI : injectés depuis les secrets GitHub `INPI_USERNAME` / `INPI_PASSWORD`).
+  Préreq : `INPI_USERNAME` et `INPI_PASSWORD` dans `bruno/.env` (en CI : injectés depuis les
+  secrets GitHub `INPI_USERNAME` / `INPI_PASSWORD`) et l'opt-in `ATLAS_BRUNO_ALLOW_RNE=1` (posé par
+  le workflow nightly).
 }

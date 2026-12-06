@@ -21,6 +21,7 @@ script:pre-request {
 
 script:post-response {
   bru.setVar("accessToken", "");
+  bru.setVar("cleanupToken", "");
 }
 
 assert {

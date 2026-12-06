@@ -22,8 +22,9 @@ body:json {
 }
 
 script:pre-request {
-  // Début de dossier : rien n'est hérité d'un dossier précédent (jetons, tokens de vérification).
-  bru.setVar("accessToken", "");
+  // Début de dossier : rien n'est hérité d'un dossier précédent (jetons, cookie de refresh,
+  // tokens de vérification).
+  await atlas.resetSession();
   bru.setVar("userId", "");
   bru.setVar("verificationToken", "");
   // Email unique à chaque run : le dossier est rejouable sans état préalable.

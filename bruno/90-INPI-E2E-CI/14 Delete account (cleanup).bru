@@ -14,13 +14,14 @@ auth:bearer {
 }
 
 script:pre-request {
-  if (!bru.getVar("accessToken")) {
-    bru.runner.skipRequest();
-  }
+  // Jeton courant du compte, sinon son dernier jeton valide si une étape intermédiaire ratée l'a
+  // vidé (atlas.prepareCleanup, cf. collection.bru) ; sautée si le compte n'a jamais pu se connecter.
+  atlas.prepareCleanup();
 }
 
 script:post-response {
   bru.setVar("accessToken", "");
+  bru.setVar("cleanupToken", "");
 }
 
 tests {

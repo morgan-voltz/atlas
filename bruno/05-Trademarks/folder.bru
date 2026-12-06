@@ -12,5 +12,7 @@ docs {
 
   ⚠️ Tant que le mot de passe de la passerelle PI n'est pas réinitialisé (cf. docs/03, F-006),
   chaque requête PI d'un compte connecté fait un login refusé sur le compte INPI réel (risque de
-  verrouillage). Opt-in obligatoire : `ATLAS_BRUNO_ALLOW_PI=1` (garde de collection.bru).
+  verrouillage). Opt-in obligatoire : `ATLAS_BRUNO_ALLOW_PI=1`, plus `ATLAS_BRUNO_ALLOW_RNE=1` pour
+  la session INPI (garde de collection.bru). Coupe-circuit : après un premier refus PI
+  (`inpi.invalid_credentials`), les requêtes PI suivantes du run sont sautées.
 }

@@ -6,15 +6,16 @@ script:pre-request {
   // Fail-closed hors de l'environnement CI : sans `ciEmail` (défini uniquement par
   // environments/CI.bru), AUCUNE requête du dossier n'est envoyée. Un run récursif à la racine sous
   // `--env Local` ne peut donc jamais enchaîner le POST /inpi/connection avec les identifiants
-  // réels de bruno/.env, ni les étapes PI.
+  // réels de bruno/.env, ni les étapes PI. `atlas.skip` (collection.bru) saute la requête dans le
+  // Runner et le CLI, et lève une erreur pour un « Send » isolé de l'app (qui ignore skipRequest).
   if (!bru.hasEnvVar("ciEmail")) {
-    console.log(`[90-INPI-E2E-CI] « ${req.getName()} » sautée : dossier réservé à l'environnement CI (--env CI).`);
-    bru.runner.skipRequest();
+    atlas.skip(`[90-INPI-E2E-CI] « ${req.getName()} » : dossier réservé à l'environnement CI (--env CI)`);
   }
 }
 
 docs {
   Scénario E2E contre l'INPI RÉEL, joué chaque nuit par `.github/workflows/bruno-inpi-e2e.yml`
-  (`--env CI --exclude-tags inpi-pi`). Hors environnement CI, toutes ses requêtes sont sautées.
-  Étapes RNE (05-08, 12-13) tagées `inpi-rne`, étapes PI (09-11) tagées `inpi-pi`.
+  (`--env CI --exclude-tags inpi-pi`, avec `ATLAS_BRUNO_ALLOW_RNE=1`). Hors environnement CI,
+  toutes ses requêtes sont sautées. Étapes RNE (05-08, 12-13) tagées `inpi-rne` (opt-in
+  `ATLAS_BRUNO_ALLOW_RNE=1`), étapes PI (09-11) tagées `inpi-pi` (opt-in `ATLAS_BRUNO_ALLOW_PI=1`).
 }

@@ -21,8 +21,9 @@ body:json {
 }
 
 script:pre-request {
-  // Début de dossier : aucun jeton ni token de vérification hérité d'un dossier précédent.
-  bru.setVar("accessToken", "");
+  // Début de dossier : aucun jeton, cookie de refresh ni token de vérification hérité d'un dossier
+  // précédent.
+  await atlas.resetSession();
   bru.setVar("userId", "");
   bru.setVar("verificationToken", "");
   // ciEmail (CI.bru) = e2e-{{process.env.GITHUB_RUN_ID}}@atlas-ci.test, unique par run GitHub.
