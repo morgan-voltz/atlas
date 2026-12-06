@@ -10,9 +10,21 @@ name: bruno-inpi-e2e
 #   - INPI_PASSWORD    : mot de passe associé (quotes simples si caractères spéciaux)
 #
 # Lot 10 — Atlas backend E2E avec accès INPI réel.
+#
+# PI (marques / brevets) exclue par défaut (décembre 2026) : les requêtes PI portent le tag Bruno
+# `inpi-pi` et sont filtrées par `--exclude-tags inpi-pi`. Depuis le redéploiement de la passerelle
+# api-gateway.inpi.fr (29/06/2026), son login refuse le mot de passe du compte (cf. docs/03, F-006) ;
+# chaque requête PI y fait une tentative de login ratée (la session PI n'est mise en cache qu'en cas
+# de succès), d'où un risque de verrouillage du compte réel. Une fois le mot de passe de la passerelle
+# réinitialisé : lancer le workflow à la main avec `include_pi` coché, puis retirer l'exclusion.
 
 on:
   workflow_dispatch:
+    inputs:
+      include_pi:
+        description: "Inclure les étapes PI (marques/brevets) — seulement si le login de la passerelle PI fonctionne"
+        type: boolean
+        default: false
   schedule:
     # Tous les jours à 02:00 UTC (~04:00 Paris d'été, ~03:00 Paris d'hiver).
     # Avant le job de polling veille (`feed-polling */30 * * * *`) et le job de
@@ -69,8 +81,10 @@ jobs:
         with:
           node-version: '20'
 
+      # Version épinglée : --exclude-tags et le filtrage par tags de requête dépendent du CLI
+      # (validé avec 4.4.0 le 06/12/2026).
       - name: Install Bruno CLI
-        run: npm install -g @usebruno/cli
+        run: npm install -g @usebruno/cli@4.4.0
 
       - name: Restore + build Atlas.Api (Release)
         run: dotnet build src/Atlas.Api/Atlas.Api.csproj -c Release --nologo
@@ -120,12 +134,21 @@ jobs:
 
       - name: Run Bruno E2E orchestrated (90-INPI-E2E-CI)
         working-directory: bruno
+        env:
+          # Vide sur le cron : la PI reste exclue. Booléen typé (pas d'injection possible).
+          INCLUDE_PI: ${{ inputs.include_pi }}
         run: |
+          EXCLUDE_PI=(--exclude-tags inpi-pi)
+          if [ "$INCLUDE_PI" = "true" ]; then
+            EXCLUDE_PI=()
+            echo "::warning::Étapes PI incluses (include_pi=true) : appels réels à la passerelle api-gateway.inpi.fr."
+          fi
           bru run "90-INPI-E2E-CI" \
             --env CI \
+            "${EXCLUDE_PI[@]}" \
             --reporter-junit ../bruno-results.xml \
             --reporter-json ../bruno-results.json \
-            --output ../bruno-results.html
+            --reporter-html ../bruno-results.html
 
       - name: Upload API logs (on failure)
         if: failure()

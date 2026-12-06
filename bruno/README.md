@@ -81,12 +81,19 @@ le workflow `.github/workflows/bruno-inpi-e2e.yml` se déclenche manuellement
 email unique par run (`e2e-{{GITHUB_RUN_ID}}@atlas-ci.test`), credentials INPI
 injectés via `bruno/.env` créé à la volée depuis les secrets GitHub.
 
-**Lancement local équivalent** (Bruno CLI installé via `npm install -g @usebruno/cli`,
-API démarrée sur `localhost:5023`, `bruno/.env` rempli) :
+**Étapes PI exclues par défaut** (décembre 2026) : les requêtes qui appellent la PI de l'INPI
+(`05-Trademarks`, `17-Patents` et les étapes 09-11 de ce dossier) portent le tag `inpi-pi`. Le
+workflow les filtre avec `--exclude-tags inpi-pi` tant que le login de la passerelle
+`api-gateway.inpi.fr` refuse le mot de passe du compte (cf. `docs/03`) : chaque requête PI y fait une
+tentative de login ratée, avec un risque de verrouillage du compte réel. Pour les rejouer après
+réinitialisation du mot de passe : « Run workflow » avec `include_pi` coché.
+
+**Lancement local équivalent** (Bruno CLI installé via `npm install -g @usebruno/cli@4.4.0`,
+API démarrée sur `localhost:5023`, `bruno/.env` rempli). `GITHUB_RUN_ID` rend l'email unique :
 
 ```bash
 cd bruno
-bru run "90-INPI-E2E-CI" --env CI
+GITHUB_RUN_ID=local-$(date +%s) bru run "90-INPI-E2E-CI" --env CI --exclude-tags inpi-pi
 ```
 
 ### Étape manuelle : vérification de l'email
