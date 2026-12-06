@@ -108,36 +108,43 @@ npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne
   `run 22-Veille-Marketplace 08-Scenarios -r --env Local`) : chaque dossier crée et supprime ses
   propres comptes jetables, rien ne dépend d'un autre dossier ni d'un run précédent.
 - **`-r`** descend dans les sous-dossiers (`08-Scenarios/Lockout`). `run` sans chemin joue toute la
-  collection récursivement, même sans `-r` : c'est **sûr**, les gardes du script de collection
-  s'appliquant même sans `--exclude-tags` (cf. « Politique INPI »).
+  collection récursivement, même sans `-r`.
+- **Garder `--exclude-tags inpi-pi,inpi-rne`** : c'est le premier verrou. Le second est l'opt-in
+  exigé par les gardes du script de collection (cf. « Politique INPI ») : tant que
+  `ATLAS_BRUNO_ALLOW_RNE=1` / `ATLAS_BRUNO_ALLOW_PI=1` ne sont pas exportés, même un run sans
+  `--exclude-tags`, dans un checkout qui a un `bruno/.env` renseigné, n'envoie aucun
+  `POST /inpi/connection` ni aucune requête PI.
 - Lancer depuis `bruno/`, sinon : `You can run only at the root of a collection`.
 - Le bac à sable de script Bruno (mode sûr par défaut) **n'a pas** `require('crypto')` mais **a
   `crypto-js`** : les codes TOTP sont calculés par l'aide partagée `atlas.totp` (`bruno/collection.bru`).
 
 ### Run avec l'INPI RNE réel
 
-Avec les identifiants techniques dans `bruno/.env` (cf. « Configuration INPI ») :
+Avec les identifiants techniques dans `bruno/.env` (cf. « Configuration INPI ») **et** l'opt-in
+explicite `ATLAS_BRUNO_ALLOW_RNE=1`, exporté pour ce seul run (pas écrit dans le `.env`) :
 
 ```bash
-npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi
+ATLAS_BRUNO_ALLOW_RNE=1 npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi
 ```
 
 Ajoute les requêtes taguées `inpi-rne` (`03-INPI` Connect / Status connecté, `04-Companies`,
 `16-Company-Attachments`, `20-Company-Report`). Chaque dossier ouvre sa propre session INPI sur son
 compte jetable, puis `INPI Disconnect` et suppression du compte. Coût : ~4 logins SSO RNE et une
 dizaine d'appels RNE par run, aucun appel PI. Si un `INPI Connect` est refusé, les requêtes
-`inpi-rne` suivantes du run sont sautées (coupe-circuit : un seul login refusé par run).
+`inpi-rne` suivantes du run sont sautées (coupe-circuit : un seul login refusé par run) ; le
+nettoyage local (`INPI Disconnect`, suppression du compte) est toujours joué.
 
 ### Équivalent local du nightly
 
 ```bash
-npx --yes @usebruno/cli@4.4.0 run 90-INPI-E2E-CI --env CI --exclude-tags inpi-pi
+ATLAS_BRUNO_ALLOW_RNE=1 npx --yes @usebruno/cli@4.4.0 run 90-INPI-E2E-CI --env CI --exclude-tags inpi-pi
 ```
 
-Même commande que `.github/workflows/bruno-inpi-e2e.yml`. Sans `bruno/.env`, seules les étapes
-01-04 et 14 sont jouées ; avec, l'enchaînement RNE réel. En local, l'email est généré
-(`e2e-local-<horodatage>@atlas-ci.test`) si `GITHUB_RUN_ID` est absent. Différences avec le nightly :
-build Release, `BackgroundJobs__Enabled=false`, PostgreSQL 16.
+Même commande que `.github/workflows/bruno-inpi-e2e.yml` (qui exporte aussi
+`ATLAS_BRUNO_ALLOW_RNE=1`). Sans l'opt-in ou sans `bruno/.env`, seules les étapes 01-04, 13
+(`INPI Disconnect`, nettoyage local) et 14 sont jouées ; avec les deux, l'enchaînement RNE réel. En
+local, l'email est généré (`e2e-local-<horodatage>@atlas-ci.test`) si `GITHUB_RUN_ID` est absent.
+Différences avec le nightly : build Release, `BackgroundJobs__Enabled=false`, PostgreSQL 16.
 
 ---
 
@@ -169,17 +176,27 @@ L'intégration INPI utilise un **compte réel**. Points à connaître :
   - tag `inpi-pi` sur toute requête vers un endpoint PI d'Atlas (`05-Trademarks`, `17-Patents`,
     `08-Scenarios/13`, `90-INPI-E2E-CI` 09-11) ; la garde de `bruno/collection.bru` les **saute**
     tant que `ATLAS_BRUNO_ALLOW_PI=1` n'est pas exporté, quels que soient l'environnement et les
-    `--exclude-tags` ;
-  - tag `inpi-rne` sur toute requête exigeant une vraie session RNE ; sautée sans `bruno/.env`
-    (jamais de placeholder envoyé à l'INPI) et après un `INPI Connect` refusé ;
+    `--exclude-tags`. Coupe-circuit : après une première réponse `inpi.invalid_credentials` d'un
+    endpoint PI, les requêtes PI suivantes du run sont sautées ;
+  - tag `inpi-rne` sur toute requête exigeant une vraie session RNE ; sautée sans l'opt-in
+    `ATLAS_BRUNO_ALLOW_RNE=1` **ou** sans `INPI_USERNAME` / `INPI_PASSWORD` (`bruno/.env` ou
+    environnement ; jamais de placeholder envoyé à l'INPI), et après un `INPI Connect` refusé. La
+    seule présence de `bruno/.env` n'appelle donc jamais l'INPI ;
+  - filet par URL, indépendant des tags : tout `/trademarks` ou `/patents` (hors `/favorites`) est
+    traité comme `inpi-pi`, tout `POST /inpi/connection` comme `inpi-rne` ;
+  - le nettoyage local (`DELETE /account`, `DELETE /inpi/connection`) échappe aux gardes : un dossier
+    coupé par une garde ou un coupe-circuit supprime quand même son compte jetable ;
+  - dans le Runner de l'app et le CLI, une requête gardée est sautée ; pour un « Send » isolé dans
+    l'app, qui ignore `skipRequest`, la garde lève une erreur qui annule l'envoi ;
   - `90-INPI-E2E-CI` entièrement sauté hors `--env CI` : un run récursif sous `--env Local` ne peut
     plus enchaîner un vrai `POST /inpi/connection` avec le jeton d'un autre dossier ;
-  - aucun jeton n'est transmis d'un dossier à l'autre (vidé en début de dossier, capturé seulement
-    sur succès, vidé sinon).
-- Le nightly exclut la PI (`--exclude-tags inpi-pi`) ; « Run workflow » avec `include_pi` la rejoue
-  (et exporte `ATLAS_BRUNO_ALLOW_PI=1`). Ne le faire, comme un run local
-  `ATLAS_BRUNO_ALLOW_PI=1 npx --yes @usebruno/cli@4.4.0 run -r --env Local`, **qu'après
-  réinitialisation du mot de passe de la passerelle PI**.
+  - aucun jeton ni cookie de refresh n'est transmis d'un dossier à l'autre (jeton vidé et cookie
+    `atlas_refresh` retiré en début de dossier, jeton capturé seulement sur succès, vidé sinon).
+- Le nightly exporte `ATLAS_BRUNO_ALLOW_RNE=1` et exclut la PI (`--exclude-tags inpi-pi`) ;
+  « Run workflow » avec `include_pi` la rejoue (et exporte `ATLAS_BRUNO_ALLOW_PI=1`). Ne le faire,
+  comme un run local
+  `ATLAS_BRUNO_ALLOW_PI=1 ATLAS_BRUNO_ALLOW_RNE=1 npx --yes @usebruno/cli@4.4.0 run -r --env Local`,
+  **qu'après réinitialisation du mot de passe de la passerelle PI**.
 
 ---
 
@@ -236,7 +253,8 @@ en production et servent à automatiser Bruno (`src/Atlas.Api/Endpoints/DevEndpo
 | `Token de vérification introuvable … l'API tourne-t-elle en Development ?` (pré-script `01 Compte jetable`) | `GET /dev/verification-token` répond 404 : API hors `Development`, ou redémarrée entre l'inscription et la vérification (store en RAM). |
 | `You can run only at the root of a collection` | Lancer le CLI Bruno depuis `bruno/`, pas depuis la racine du repo. |
 | Sous-dossiers Bruno ignorés | Ajouter `-r` à la commande `run`. |
-| Requêtes « skipped » avec `[garde inpi-rne]` / `[garde inpi-pi]` | Voulu : `bruno/.env` absent, `ATLAS_BRUNO_ALLOW_PI` non exporté, ou `INPI Connect` refusé plus tôt dans le run. |
+| Requêtes « skipped » avec `[garde inpi-rne]` / `[garde inpi-pi]` | Voulu : `ATLAS_BRUNO_ALLOW_RNE` / `ATLAS_BRUNO_ALLOW_PI` non exporté, identifiants INPI absents, ou coupe-circuit (`INPI Connect` refusé, ou refus PI, plus tôt dans le run). |
+| App Bruno : `[garde …] … → envoi bloqué (mode standalone …)` sur un « Send » isolé | Voulu : même garde, mais l'app ignore `skipRequest` hors du Runner ; seule une erreur de pré-script annule l'envoi. Jouer le dossier dans le Runner, ou lancer l'app avec l'opt-in voulu. |
 | `14-Veille-Packs/02 Catalog` : pack système absent | L'API ne seede les packs qu'avec `BackgroundJobs:Enabled=true`. |
 | `404` sur `/health` | Cet endpoint n'existe pas ; sonder `GET /` (200). |
 | Migrations qui ne trouvent pas la base | Vérifier que le conteneur est `healthy` et que le port est bien `5433`. |

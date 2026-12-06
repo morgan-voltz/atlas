@@ -935,13 +935,19 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   en 404 / 409 / 403 / 502 par `ErrorHttpMapping` au lieu de retomber en 400
   par défaut.
 - **Collection Bruno autonome (décembre 2026)** : chaque dossier crée ses comptes jetables
-  vérifiés (`GET /dev/verification-token`) et les supprime en fin de dossier ; jetons vidés en
-  début de dossier, capturés seulement sur succès ; plus aucune étape manuelle (vérification
-  d'email, TOTP). Script de collection `bruno/collection.bru` : gardes par tag (`inpi-pi` exige
-  `ATLAS_BRUNO_ALLOW_PI=1`, `inpi-rne` exige `bruno/.env` avec coupe-circuit après un Connect
-  refusé), `90-INPI-E2E-CI` sauté hors `--env CI`. `14-Veille-Packs` et `22-Veille-Marketplace`
-  réalignés sur l'API réelle (`cabinet-pi`, Apply / Sync 200, `authorUserId` / `visibility`,
-  deux comptes). Commande locale par défaut :
+  vérifiés (`GET /dev/verification-token`) et les supprime en fin de dossier, même après une
+  étape intermédiaire ratée (dernier jeton valide `cleanupToken`) ; jetons et cookie de refresh
+  remis à zéro en début de dossier, jetons capturés seulement sur succès ; plus aucune étape
+  manuelle (vérification d'email, TOTP). Script de collection `bruno/collection.bru` : gardes INPI
+  par tag doublées d'un filet par URL (`inpi-pi` exige `ATLAS_BRUNO_ALLOW_PI=1`, `inpi-rne` exige
+  `ATLAS_BRUNO_ALLOW_RNE=1` en plus de `bruno/.env`), coupe-circuits RNE (Connect refusé) et PI
+  (identifiants refusés), nettoyage local jamais bloqué, envoi bloqué par une erreur pour un
+  « Send » isolé de l'app ; `90-INPI-E2E-CI` sauté hors `--env CI` (le nightly exporte
+  `ATLAS_BRUNO_ALLOW_RNE=1`). `09-Flows` rejoue le refresh token révoqué par le logout et vérifie
+  le refus en écriture et en lecture du jeton d'un compte supprimé ; `13-Veille` contrôle la
+  timeline pendant l'abonnement puis vide après désabonnement. `14-Veille-Packs` et
+  `22-Veille-Marketplace` réalignés sur l'API réelle (`cabinet-pi`, Apply / Sync 200,
+  `authorUserId` / `visibility`, deux comptes). Commande locale par défaut :
   `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ;
   `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
 
