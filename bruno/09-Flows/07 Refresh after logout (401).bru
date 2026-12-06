@@ -10,10 +10,25 @@ post {
   auth: none
 }
 
-assert {
-  res.status: eq 401
+headers {
+  Cookie: atlas_refresh={{flowRefreshCookie}}
+}
+
+tests {
+  test("le refresh token révoqué par « 06 Logout » est bien renvoyé", function () {
+    const token = bru.getVar("flowRefreshCookie");
+    expect(token, "aucun refresh token capturé par « 06 Logout »").to.be.a("string").and.not.equal("");
+    expect(String(req.getHeader("Cookie") || "")).to.include(`atlas_refresh=${token}`);
+  });
+  test("statut 401 : refresh token révoqué refusé", function () {
+    expect(res.getStatus()).to.equal(401);
+  });
 }
 
 docs {
-  Après logout, le refresh token est invalidé → tentative de rafraîchissement refusée (401).
+  Après logout, le refresh token de la session est révoqué côté serveur → rafraîchissement refusé
+  (401). Le cookie ayant été effacé côté client par le logout, la requête renvoie EXPLICITEMENT
+  la valeur capturée par « 06 Logout » (`flowRefreshCookie`) : sans elle, le 401 viendrait
+  simplement de l'absence de cookie et ne prouverait rien. Rejouer un jeton révoqué déclenche aussi
+  la détection de réutilisation (révocation de toute la famille de jetons du compte).
 }

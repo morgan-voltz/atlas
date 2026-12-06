@@ -20,5 +20,6 @@ assert {
 docs {
   Droit à l'effacement : supprime le compte (jetable) et efface en cascade les données liées.
   Le logout n'a révoqué que le refresh token : l'accessToken (JWT, 15 min) sert encore ici.
-  « 10 Old token after delete (401) » vérifie qu'il n'est plus honoré une fois le compte supprimé.
+  « 10 » (écriture) et « 11 » (lecture) vérifient qu'il n'est plus honoré une fois le compte
+  supprimé.
 }

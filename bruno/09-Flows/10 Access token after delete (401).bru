@@ -1,0 +1,46 @@
+meta {
+  name: 10 Access token after delete (401)
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/favorites/companies
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "siren": "{{siren}}",
+    "name": "{{companyName}}"
+  }
+}
+
+script:pre-request {
+  if (!bru.getVar("accessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+assert {
+  res.status: eq 401
+}
+
+docs {
+  Révocation des sessions à l'effacement, cas ÉCRITURE : l'access token du compte supprimé (JWT
+  encore valide jusqu'à 15 min) doit être refusé en 401 (`WWW-Authenticate: Bearer
+  error="invalid_token"`), au lieu d'un 500 (violation de `FK_company_favorites_users_user_id`, aucune
+  donnée écrite). Même requête que celle du chantier `fix/auth-jeton-compte-supprime` (même
+  fichier) : à la fusion, garder cette version. Le cas lecture est « 11 ».
+
+  ⚠️ Échoue (500) tant que ce correctif auth n'est pas mergé.
+}
