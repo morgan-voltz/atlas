@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.IO.Compression;
+using System.Text;
 using Atlas.Application.Inpi;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -60,6 +62,8 @@ internal sealed class RunBulkDownloadHandler(
             await using var zipStream = new FileStream(
                 tempPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None,
                 bufferSize: 81920, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+            // Tampon d'une pièce (docs/17 §17) : chaque pièce y est lue en entier avant d'entrer dans l'archive.
+            await using FileStream spool = CreateTemporaryFile($"atlas-bulk-{job.Id.Value:N}.part");
             var tally = new BulkDownloadTally();
             using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
             {
@@ -71,8 +75,8 @@ internal sealed class RunBulkDownloadHandler(
                     {
                         continue;
                     }
-                    BulkDownloadTally sirenTally =
-                        await AppendCompanyDocumentsAsync(archive, parsed.Value, access.Value!, cancellationToken);
+                    BulkDownloadTally sirenTally = await AppendCompanyDocumentsAsync(
+                        archive, spool, parsed.Value, access.Value!, cancellationToken);
                     tally.Add(sirenTally);
                 }
             }
@@ -127,11 +131,13 @@ internal sealed class RunBulkDownloadHandler(
 
     /// <summary>
     /// Archive les pièces publiques d'un SIREN, en best-effort : un échec — erreur métier ou exception inattendue
-    /// du provider (hors annulation du job) — n'écarte que la pièce ou le SIREN concerné, journalisé en Warning.
-    /// Une erreur d'écriture de l'archive, elle, fait échouer le job (archive inutilisable).
+    /// du provider (hors annulation du job), lecture de la pièce interrompue — n'écarte que la pièce ou le SIREN
+    /// concerné, journalisé en Warning. Une erreur d'écriture (tampon ou archive), elle, fait échouer le job (archive
+    /// inutilisable).
     /// </summary>
     private async Task<BulkDownloadTally> AppendCompanyDocumentsAsync(
         ZipArchive archive,
+        FileStream spool,
         Siren siren,
         InpiAccessCredentials credentials,
         CancellationToken ct)
@@ -209,11 +215,30 @@ internal sealed class RunBulkDownloadHandler(
                 continue;
             }
 
-            await using Stream source = contentResult.Value!.Stream;
-            string safeName = SanitizeFileName(contentResult.Value!.FileName);
+            // La pièce arrive en flux, borné par le provider (taille, délais) : sa lecture peut échouer en cours
+            // de route. Elle est donc lue en entier dans le tampon avant d'entrer dans l'archive — une entrée ZIP ne
+            // se retire pas : sans cela, une pièce tronquée y figurerait sous un nom valide.
+            AttachmentContent content = contentResult.Value!;
+            bool complete;
+            await using (content.Stream)
+            {
+                complete = await TrySpoolAsync(content.Stream, spool, siren, attachment, ct);
+            }
+
+            if (!complete)
+            {
+                tally.RecordFailure(error: null);
+                continue;
+            }
+
+            string safeName = SanitizeFileName(content.FileName);
             ZipArchiveEntry entry = archive.CreateEntry($"{siren.Value}/{safeName}", CompressionLevel.Optimal);
-            await using Stream entryStream = entry.Open();
-            await source.CopyToAsync(entryStream, ct);
+            await using (Stream entryStream = entry.Open())
+            {
+                spool.Position = 0;
+                await spool.CopyToAsync(entryStream, ct);
+            }
+
             tally.RecordArchived();
         }
 
@@ -238,17 +263,108 @@ internal sealed class RunBulkDownloadHandler(
         return tally.FirstError is { } error ? $"{summary} {error.Message}" : summary;
     }
 
-    private static string SanitizeFileName(string name)
+    /// <summary>
+    /// Recopie la pièce dans le tampon du job (vidé au préalable). Faux si la lecture de la source a échoué —
+    /// coupure, délai ou plafond du provider —, journalisé : la pièce est écartée. Une erreur d'écriture du tampon
+    /// (disque plein) remonte, et fait échouer le job comme une erreur d'écriture de l'archive.
+    /// </summary>
+    private async Task<bool> TrySpoolAsync(
+        Stream source,
+        FileStream spool,
+        Siren siren,
+        CompanyAttachment attachment,
+        CancellationToken ct)
     {
-        char[] invalid = Path.GetInvalidFileNameChars();
-        var builder = new System.Text.StringBuilder(name.Length);
+        spool.SetLength(0);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(SpoolBufferSize);
+        try
+        {
+            while (true)
+            {
+                int read;
+                try
+                {
+                    read = await source.ReadAsync(buffer.AsMemory(), ct);
+                }
+                catch (Exception ex) when (IsNotJobCancellation(ex, ct))
+                {
+                    if (logger.IsEnabled(LogLevel.Warning))
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Bulk download : pièce {AttachmentId} ({AttachmentType}) du SIREN {Siren} ignorée "
+                            + "(lecture interrompue après {BytesRead} octets).",
+                            attachment.Id, attachment.Type, siren.Value, spool.Length);
+                    }
+
+                    return false;
+                }
+
+                if (read == 0)
+                {
+                    return true;
+                }
+
+                await spool.WriteAsync(buffer.AsMemory(0, read), ct);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private const int SpoolBufferSize = 81920;
+
+    /// <summary>Longueur maximale d'un nom d'entrée (hors dossier SIREN) : chemins d'extraction courts.</summary>
+    internal const int MaxEntryNameLength = 100;
+
+    private const string FallbackEntryName = "document.pdf";
+
+    /// <summary>
+    /// Nom d'entrée ZIP sûr sur toute plateforme d'extraction, par <b>liste blanche</b> : lettres et chiffres ASCII,
+    /// <c>-</c>, <c>_</c> et <c>.</c> ; tout autre caractère devient <c>_</c>.
+    /// <see cref="Path.GetInvalidFileNameChars"/> dépend de l'OS qui construit l'archive (sous Linux : seulement
+    /// <c>\0</c> et <c>/</c>) : un antislash ou un <c>:</c> passait, séparateur ou lecteur pour un extracteur Windows.
+    /// Les points de tête et de queue sont retirés (ni <c>.</c>, ni <c>..</c>, ni fichier caché, ni point final que
+    /// Windows supprime) ; un nom vide ou blanc devient <c>document.pdf</c> ; un nom trop long est tronqué en gardant
+    /// son extension.
+    /// </summary>
+    internal static string SanitizeFileName(string name)
+    {
+        name = name.Trim();
+        var builder = new StringBuilder(name.Length);
         foreach (char c in name)
         {
-            builder.Append(Array.IndexOf(invalid, c) >= 0 ? '_' : c);
+            builder.Append(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '_');
         }
-        string clean = builder.ToString().Trim();
-        return clean.Length == 0 ? "document.pdf" : clean;
+
+        string clean = builder.ToString().Trim('.');
+        if (clean.Length == 0)
+        {
+            return FallbackEntryName;
+        }
+
+        if (clean.Length > MaxEntryNameLength)
+        {
+            // Extension courte (« .pdf ») conservée ; la liste blanche rend Path.GetExtension indépendant de l'OS.
+            string extension = Path.GetExtension(clean);
+            extension = extension.Length is > 1 and <= 10 ? extension : string.Empty;
+            clean = clean[..(MaxEntryNameLength - extension.Length)].TrimEnd('.') + extension;
+        }
+
+        return clean;
     }
+
+    /// <summary>Fichier temporaire asynchrone, supprimé à sa fermeture (succès comme échec du job).</summary>
+    private static FileStream CreateTemporaryFile(string fileName) =>
+        new(
+            Path.Combine(Path.GetTempPath(), fileName),
+            FileMode.Create,
+            FileAccess.ReadWrite,
+            FileShare.None,
+            bufferSize: SpoolBufferSize,
+            FileOptions.Asynchronous | FileOptions.DeleteOnClose);
 
     /// <summary>Bilan d'exécution (par SIREN, puis cumulé) : pièces archivées, écartées, en échec.</summary>
     private sealed class BulkDownloadTally
