@@ -454,6 +454,24 @@ public sealed class RevokedSessionTests(AtlasApiFactory factory)
     {
         public async Task<int> SaveChangesAsync(CancellationToken ct = default)
         {
+            await DeleteArmedAccountAsync(ct);
+            return await context.SaveChangesAsync(ct);
+        }
+
+        // Même déclencheur sur l'enregistrement qui traduit les courses d'insertion (docs/17 §16), emprunté par
+        // certains endpoints (POST /devices…).
+        public async Task<UniqueConstraint?> TrySaveChangesAsync(
+            IReadOnlyCollection<UniqueConstraint> expected,
+            CancellationToken ct = default)
+        {
+            await DeleteArmedAccountAsync(ct);
+            return await context.TrySaveChangesAsync(expected, ct);
+        }
+
+        public void DiscardPendingChanges() => context.DiscardPendingChanges();
+
+        private async Task DeleteArmedAccountAsync(CancellationToken ct)
+        {
             if (trigger.TryConsume(out Guid userId))
             {
                 await using AsyncServiceScope scope = scopes.CreateAsyncScope();
@@ -461,11 +479,7 @@ public sealed class RevokedSessionTests(AtlasApiFactory factory)
                     .Send(new DeleteAccountCommand(userId), ct);
                 deleted.IsSuccess.Should().BeTrue();
             }
-
-            return await context.SaveChangesAsync(ct);
         }
-
-        public void DiscardPendingChanges() => context.DiscardPendingChanges();
     }
 
     /// <summary>Double de test : fait échouer l'écriture d'un favori comme le ferait la base.</summary>
