@@ -17,18 +17,19 @@ headers {
 body:json {
   {
     "email": "{{freshEmail}}",
-    "password": "{{freshPassword}}"
+    "password": "{{password}}"
   }
 }
 
 script:pre-request {
-  // Compte frais et unique, laissé NON vérifié pour les deux scénarios suivants.
-  bru.setVar("freshEmail", "fresh-" + Date.now() + "@atlas.test");
-  bru.setVar("freshPassword", "Fresh!Passw0rd-123");
+  // Second compte jetable, laissé NON vérifié pour les deux scénarios suivants ; supprimé par
+  // « 14 Nettoyage - compte non vérifié ».
+  bru.setVar("freshAccessToken", "");
+  bru.setVar("freshEmail", atlas.uniqueEmail("fresh"));
 }
 
 tests {
-  test("register accepté (200) ou déjà pris (409)", function () {
-    expect([200, 409]).to.include(res.getStatus());
+  test("statut 200 (email unique)", function () {
+    expect(res.getStatus()).to.equal(200);
   });
 }

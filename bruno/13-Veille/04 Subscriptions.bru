@@ -1,0 +1,31 @@
+meta {
+  name: 04 Subscriptions
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/feed/subscriptions
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("l'abonnement créé par « 03 Add source » est le seul de la liste", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array").with.lengthOf(1);
+    expect(list[0].subscriptionId).to.equal(bru.getVar("subscriptionId"));
+    expect(list[0].sourceUrl).to.equal(bru.interpolate("{{feedSourceUrl}}"));
+  });
+}
+
+docs {
+  F-043 — Mes abonnements de veille (sources ajoutées librement). Le user voit le titre de la
+  source, son URL, son statut et la date d'abonnement.
+}

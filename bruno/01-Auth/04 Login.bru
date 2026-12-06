@@ -1,0 +1,44 @@
+meta {
+  name: 04 Login
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "{{email}}",
+    "password": "{{password}}"
+  }
+}
+
+script:post-response {
+  // Capture uniquement sur succès, vidé sinon : un login raté ne laisse jamais un jeton étranger.
+  const body = res.getBody();
+  bru.setVar("accessToken", res.getStatus() === 200 && body && body.accessToken ? body.accessToken : "");
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("accessToken direct (compte neuf, sans 2FA)", function () {
+    expect(res.getBody().accessToken).to.be.a("string");
+    expect(res.getBody().twoFactorRequired).to.not.equal(true);
+  });
+}
+
+docs {
+  Dépose le refresh token dans le cookie httpOnly `atlas_refresh` et renvoie l'accessToken
+  (variable runtime `accessToken`). Le compte vient d'être créé : pas de défi 2FA attendu
+  (le parcours 2FA est couvert par `02-2FA` et `10-2FA-Flow`).
+}

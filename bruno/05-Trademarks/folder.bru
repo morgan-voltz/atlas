@@ -1,0 +1,16 @@
+meta {
+  name: 05-Trademarks
+  tags: [
+    inpi-pi
+  ]
+}
+
+docs {
+  Dossier entièrement `inpi-pi` : compte jetable, session INPI (Connect, tagué aussi `inpi-rne`),
+  recherche / notice / image de marque via la passerelle PI `api-gateway.inpi.fr`, déconnexion,
+  suppression du compte.
+
+  ⚠️ Tant que le mot de passe de la passerelle PI n'est pas réinitialisé (cf. docs/03, F-006),
+  chaque requête PI d'un compte connecté fait un login refusé sur le compte INPI réel (risque de
+  verrouillage). Opt-in obligatoire : `ATLAS_BRUNO_ALLOW_PI=1` (garde de collection.bru).
+}

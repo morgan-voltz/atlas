@@ -1,0 +1,44 @@
+meta {
+  name: 04 Login - 2FA challenge
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "{{accountEmail}}",
+    "password": "{{password}}"
+  }
+}
+
+script:post-response {
+  const body = res.getBody();
+  const ok = res.getStatus() === 200 && body && body.twoFactorRequired === true && body.challengeToken;
+  bru.setVar("challengeToken", ok ? body.challengeToken : "");
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le login renvoie un défi 2FA (pas de jeton direct)", function () {
+    expect(res.getBody().twoFactorRequired).to.equal(true);
+    expect(res.getBody().challengeToken).to.be.a("string");
+    expect(res.getBody().accessToken == null).to.equal(true);
+  });
+}
+
+docs {
+  2FA actif : le login du compte jetable renvoie `twoFactorRequired: true` et un `challengeToken`
+  (capturé), sans accessToken.
+}

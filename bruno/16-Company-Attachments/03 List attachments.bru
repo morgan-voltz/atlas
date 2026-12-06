@@ -1,0 +1,45 @@
+meta {
+  name: 03 List attachments
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/companies/{{siren}}/attachments
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  bru.setVar("attachmentId", "");
+}
+
+script:post-response {
+  // Premier acte ou bilan public (téléchargeable) → attachmentId pour « 04 Download attachment ».
+  const list = res.getStatus() === 200 && Array.isArray(res.getBody()) ? res.getBody() : [];
+  const open = list.find(a => a && a.id && a.isConfidential !== true && (a.type === "Acte" || a.type === "Bilan"));
+  bru.setVar("attachmentId", open ? open.id : "");
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("au moins une pièce, chacune avec id, type, name et isConfidential", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array").that.is.not.empty;
+    expect(list[0]).to.include.all.keys("id", "type", "name", "isConfidential");
+  });
+  test("un acte ou bilan public a été capturé pour le téléchargement", function () {
+    expect(bru.getVar("attachmentId")).to.be.a("string").and.not.equal("");
+  });
+}
+
+docs {
+  F-013 — Liste les actes et bilans déposés à l'INPI pour `siren` (RENAULT : plus de 200 pièces).
+  Réponse 200 : tableau de `{ id, type, name, depositedAt?, sizeBytes?, isConfidential }`,
+  `type` ∈ { Acte, Bilan, Other }. 409 `inpi.not_connected` sans session INPI.
+}

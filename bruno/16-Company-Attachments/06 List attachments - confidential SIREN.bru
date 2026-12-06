@@ -1,0 +1,51 @@
+meta {
+  name: 06 List attachments - confidential SIREN
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/companies/{{confidentialSiren}}/attachments
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  bru.setVar("confidentialAttachmentId", "");
+  // Explicite, pas silencieux : sans SIREN à comptes confidentiels, le cas 403 n'est pas couvert.
+  const confidentialSiren = String(bru.interpolate("{{confidentialSiren}}") || "");
+  if (!atlas.skipped && (!confidentialSiren || confidentialSiren.includes("{{"))) {
+    console.log("[16-Company-Attachments] Cas confidentiel (403) NON TESTÉ : renseigner `confidentialSiren` (SIREN d'une société ayant déclaré ses comptes confidentiels, cf. README).");
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  const list = res.getStatus() === 200 && Array.isArray(res.getBody()) ? res.getBody() : [];
+  const confidential = list.find(a => a && a.id && a.isConfidential === true);
+  bru.setVar("confidentialAttachmentId", confidential ? confidential.id : "");
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("au moins une pièce confidentielle détectée", function () {
+    const message = "aucune pièce isConfidential=true pour " + bru.interpolate("{{confidentialSiren}}")
+      + " : SIREN sans comptes confidentiels, ou confidentialité INPI mal lue (F-013) ?";
+    expect(bru.getVar("confidentialAttachmentId"), message).to.be.a("string").and.not.equal("");
+  });
+}
+
+docs {
+  F-013 — Prépare le cas 403 : liste les pièces de `confidentialSiren` (variable d'environnement,
+  vide par défaut) et capture la première pièce `isConfidential: true`.
+
+  `confidentialSiren` vide → requête sautée avec un message « NON TESTÉ » explicite (RENAULT, le
+  SIREN par défaut, n'a aucun document confidentiel). Renseigné mais aucune pièce confidentielle
+  détectée → ÉCHEC explicite : soit le SIREN ne convient pas, soit la confidentialité INPI est mal
+  lue (champ `confidentiality`, corrigé par `fix/F-013-telechargement-rne`).
+}

@@ -1,0 +1,41 @@
+meta {
+  name: 05 Verify Challenge
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/auth/2fa/verify
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "challengeToken": "{{challengeToken}}",
+    "code": "{{totpCode}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("totpCode", atlas.totp(bru.getVar("totpSecret")));
+}
+
+script:post-response {
+  // Nouveau jeton capturé sur succès ; vidé sinon (la suite échoue alors en 401, sans jeton étranger).
+  const body = res.getBody();
+  bru.setVar("accessToken", res.getStatus() === 200 && body && body.accessToken ? body.accessToken : "");
+}
+
+assert {
+  res.status: eq 200
+  res.body.accessToken: isDefined
+}
+
+docs {
+  Seconde étape de connexion : échange `challengeToken` + code TOTP contre un accessToken.
+}

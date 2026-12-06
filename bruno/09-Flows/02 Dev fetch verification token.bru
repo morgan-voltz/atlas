@@ -13,9 +13,12 @@ params:query {
   email: {{flowEmail}}
 }
 
-vars:post-response {
-  flowUserId: res.body.userId
-  flowToken: res.body.token
+script:post-response {
+  // Capture uniquement sur succès ; vidé sinon.
+  const body = res.getBody();
+  const ok = res.getStatus() === 200 && body && body.token && body.userId;
+  bru.setVar("flowUserId", ok ? body.userId : "");
+  bru.setVar("flowToken", ok ? body.token : "");
 }
 
 assert {

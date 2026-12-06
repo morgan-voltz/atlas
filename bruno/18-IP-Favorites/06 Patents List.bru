@@ -1,0 +1,31 @@
+meta {
+  name: 06 Patents List
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/favorites/patents
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("le brevet ajouté est le seul favori, avec publicationNumber + addedAt", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array").with.lengthOf(1);
+    expect(list[0].publicationNumber).to.equal(bru.interpolate("{{publicationNumber}}"));
+    expect(list[0]).to.have.property("addedAt");
+  });
+}
+
+docs {
+  F-018 — Mes favoris brevet. Tri AddedAt desc.
+  DTO : `{ publicationNumber, title?, addedAt }`.
+}

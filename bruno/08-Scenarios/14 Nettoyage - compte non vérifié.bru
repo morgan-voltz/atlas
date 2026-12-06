@@ -1,0 +1,40 @@
+meta {
+  name: 14 Nettoyage - compte non vérifié
+  type: http
+  seq: 14
+}
+
+delete {
+  url: {{baseUrl}}/account
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{freshAccessToken}}
+}
+
+script:pre-request {
+  // Le compte « fresh » n'a jamais été vérifié : on le vérifie (token de dev) et on le connecte
+  // pour pouvoir le supprimer. Rien à faire si « 04 Register fresh » n'a pas abouti.
+  const freshEmail = bru.getVar("freshEmail");
+  if (!freshEmail) {
+    bru.runner.skipRequest();
+  } else {
+    await atlas.verifyAccount(freshEmail);
+    await atlas.login(freshEmail, "freshAccessToken");
+  }
+}
+
+script:post-response {
+  bru.setVar("freshAccessToken", "");
+  bru.setVar("freshEmail", "");
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Supprime le compte non vérifié créé par « 04 Register fresh unverified » (vérification via
+  `GET /dev/verification-token`, connexion, puis `DELETE /account`).
+}

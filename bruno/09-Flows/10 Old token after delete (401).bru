@@ -1,0 +1,38 @@
+meta {
+  name: 10 Old token after delete (401)
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/search-history
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  if (!bru.getVar("accessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  // Fin du dossier : le jeton du compte supprimé ne doit plus circuler.
+  bru.setVar("accessToken", "");
+}
+
+assert {
+  res.status: eq 401
+}
+
+docs {
+  L'accessToken encore signé d'un compte SUPPRIMÉ ne doit plus être honoré (401 sur tout endpoint
+  protégé), sinon un jeton orphelin continue de lire (ici 200 []) ou d'écrire (500 sur une clé
+  étrangère, cf. `POST /favorites/companies`).
+
+  ⚠️ Échoue (200) tant que le correctif auth `fix/auth-jeton-compte-supprime` (révocation des
+  sessions d'un compte supprimé) n'est pas mergé.
+}

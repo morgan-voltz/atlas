@@ -1,0 +1,25 @@
+meta {
+  name: 05 List after remove
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/favorites/companies
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200 et liste vide", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody()).to.be.an("array").that.is.empty;
+  });
+}
+
+docs {
+  F-017 — Après « 04 Remove », le compte jetable n'a plus aucun favori.
+}

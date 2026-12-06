@@ -1,0 +1,53 @@
+meta {
+  name: 03 Add source
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/feed/sources
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "url": "{{feedSourceUrl}}",
+    "name": "Bruno test feed"
+  }
+}
+
+script:pre-request {
+  bru.setVar("subscriptionId", "");
+}
+
+script:post-response {
+  const body = res.getBody();
+  bru.setVar("subscriptionId", res.getStatus() === 201 && body && body.subscriptionId ? body.subscriptionId : "");
+}
+
+tests {
+  test("statut 201 (compte neuf, jamais abonné)", function () {
+    expect(res.getStatus()).to.equal(201);
+  });
+  test("subscriptionId capturé", function () {
+    expect(res.getBody().subscriptionId).to.be.a("string");
+  });
+}
+
+docs {
+  F-043 — Ajout libre d'une source RSS/Atom.
+  201 = créé, 409 (`veille.already_subscribed`) = déjà abonné, 403 (`veille.source_blocked`)
+  = URL refusée par la policy (anti-SSRF : IP privées / loopback / link-local, blocklist d'hôtes).
+  La validation du flux (parsing test) n'a lieu que pour une URL jamais vue : `feedSourceUrl` (.NET
+  Blog) est une source seedée au démarrage (`FeedSourceSeeder`, BackgroundJobs activés), donc
+  aucun appel réseau sortant ici. Un flux injoignable renverrait 400 (`veille.feed_unreachable`).
+}

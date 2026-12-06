@@ -1,0 +1,28 @@
+meta {
+  name: 05 Download not found (404)
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/companies/{{siren}}/attachments/000000000000000000000000/download
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+  test("ProblemDetails avec title companies.attachment_not_found", function () {
+    expect(res.getBody().title).to.equal("companies.attachment_not_found");
+  });
+}
+
+docs {
+  F-013 — Cas négatif : identifiant de pièce bien formé (24 caractères hexadécimaux, comme les ids
+  INPI) mais absent des pièces de `siren` → 404 `companies.attachment_not_found`.
+}

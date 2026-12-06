@@ -1,0 +1,43 @@
+meta {
+  name: 01 Register
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/auth/register
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "email": "{{email}}",
+    "password": "{{password}}"
+  }
+}
+
+script:pre-request {
+  // Début de dossier : rien n'est hérité d'un dossier précédent (jetons, tokens de vérification).
+  bru.setVar("accessToken", "");
+  bru.setVar("userId", "");
+  bru.setVar("verificationToken", "");
+  // Email unique à chaque run : le dossier est rejouable sans état préalable.
+  bru.setVar("email", atlas.uniqueEmail("e2e"));
+}
+
+tests {
+  test("statut 200 (email unique : un 409 signalerait une collision)", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+}
+
+docs {
+  F-001 — Crée un compte jetable `e2e-<horodatage>-<aléa>@atlas.test` (variable runtime `email`).
+  En Development, l'email n'est pas envoyé : le lien de vérification est écrit dans les logs et le
+  token est capturé pour `GET /dev/verification-token` (requête suivante).
+}

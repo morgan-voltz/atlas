@@ -1,0 +1,28 @@
+meta {
+  name: 05 Refresh
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/auth/refresh
+  body: none
+  auth: none
+}
+
+script:post-response {
+  // Nouveau jeton capturé sur succès ; vidé sinon.
+  const body = res.getBody();
+  bru.setVar("accessToken", res.getStatus() === 200 && body && body.accessToken ? body.accessToken : "");
+}
+
+assert {
+  res.status: eq 200
+  res.body.accessToken: isDefined
+}
+
+docs {
+  Utilise le cookie httpOnly `atlas_refresh` posé par « Login » (le client Bruno gère les cookies ;
+  le CLI le transmet aussi sur http://localhost). Renvoie un nouvel accessToken et fait tourner le
+  refresh token.
+}

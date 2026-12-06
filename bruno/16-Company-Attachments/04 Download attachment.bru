@@ -1,0 +1,50 @@
+meta {
+  name: 04 Download attachment
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/companies/{{siren}}/attachments/{{attachmentId}}/download
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  if (!atlas.skipped && !bru.getVar("attachmentId")) {
+    console.log("[16-Company-Attachments] « 04 Download attachment » non jouée : aucune pièce capturée par « 03 List attachments » (en échec).");
+    bru.runner.skipRequest();
+  }
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Content-Type application/pdf", function () {
+    const contentType = res.getHeaders()["content-type"] || "";
+    expect(contentType.toLowerCase()).to.include("application/pdf");
+  });
+  test("signature PDF (%PDF)", function () {
+    const body = res.getBody();
+    const head = typeof body === "string"
+      ? body.slice(0, 4)
+      : Buffer.from(body).slice(0, 4).toString("utf-8");
+    expect(head).to.equal("%PDF");
+  });
+}
+
+docs {
+  F-013 — Téléchargement de la pièce capturée par « 03 List attachments » : l'API relaie le PDF
+  de l'INPI (`application/pdf`, `Content-Disposition: attachment`).
+
+  ⚠️ Échoue tant que le correctif F-013 (`fix/F-013-telechargement-rne` : route de téléchargement
+  INPI par famille acte / bilan, confidentialité lue sur le champ `confidentiality`) n'est pas
+  mergé : l'API appelle aujourd'hui une route que l'INPI ne documente pas.
+
+  Erreurs métier : 403 `companies.attachment_confidential`, 404 `companies.attachment_not_found`,
+  409 `inpi.not_connected`.
+}

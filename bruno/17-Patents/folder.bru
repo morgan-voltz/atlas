@@ -1,0 +1,16 @@
+meta {
+  name: 17-Patents
+  tags: [
+    inpi-pi
+  ]
+}
+
+docs {
+  Dossier entièrement `inpi-pi` : compte jetable, recherche sans critère (400, avant toute
+  résolution INPI), session INPI (Connect, tagué aussi `inpi-rne`), recherche / détail de brevet
+  via la passerelle PI, déconnexion, suppression du compte.
+
+  ⚠️ Opt-in obligatoire (`ATLAS_BRUNO_ALLOW_PI=1`, garde de collection.bru) : tant que le mot de
+  passe de la passerelle PI n'est pas réinitialisé, chaque requête PI d'un compte connecté fait un
+  login refusé sur le compte INPI réel (risque de verrouillage, cf. docs/03 et F-006).
+}

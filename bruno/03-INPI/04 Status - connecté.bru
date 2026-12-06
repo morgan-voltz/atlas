@@ -1,0 +1,26 @@
+meta {
+  name: 04 Status - connecté
+  type: http
+  seq: 4
+  tags: [
+    inpi-rne
+  ]
+}
+
+get {
+  url: {{baseUrl}}/inpi/connection
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.connected: eq true
+}
+
+docs {
+  Après `INPI Connect` : `connected:true`. Tag `inpi-rne` (n'a de sens qu'avec une vraie session).
+}

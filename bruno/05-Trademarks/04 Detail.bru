@@ -1,0 +1,26 @@
+meta {
+  name: 04 Detail
+  type: http
+  seq: 4
+  tags: [
+    inpi-pi
+  ]
+}
+
+get {
+  url: {{baseUrl}}/trademarks/{{depositNumber}}
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Notice d'une marque par numéro de dépôt (variable `depositNumber`). Inclut les
+  classes de Nice et `hasImage`. 404 = introuvable.
+}

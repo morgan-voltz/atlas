@@ -1,0 +1,30 @@
+meta {
+  name: 02 Setup
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/auth/2fa/setup
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:post-response {
+  const body = res.getBody();
+  bru.setVar("totpSecret", res.getStatus() === 200 && body && body.secret ? body.secret : "");
+}
+
+assert {
+  res.status: eq 200
+  res.body.secret: isDefined
+}
+
+docs {
+  F-002 — Démarre la configuration 2FA : renvoie `secret` (Base32) et `provisioningUri`. Le secret
+  est capturé dans `totpSecret` ; les requêtes suivantes en dérivent le code TOTP (`atlas.totp`).
+}

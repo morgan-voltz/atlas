@@ -1,0 +1,23 @@
+meta {
+  name: 06 Status - après Disconnect
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/inpi/connection
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.connected: eq false
+}
+
+docs {
+  Après `INPI Disconnect` : plus aucun credential, `connected:false` (quel que soit le mode).
+}

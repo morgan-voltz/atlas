@@ -22,13 +22,17 @@ body:json {
 }
 
 script:pre-request {
-  bru.setVar("flowEmail", "flow-" + Date.now() + "@atlas.test");
+  // Début de dossier : aucun jeton ni token de vérification hérité d'un dossier précédent.
+  bru.setVar("accessToken", "");
+  bru.setVar("flowUserId", "");
+  bru.setVar("flowToken", "");
+  bru.setVar("flowEmail", atlas.uniqueEmail("flow"));
   bru.setVar("flowPassword", "Flow!Passw0rd-123");
 }
 
 tests {
-  test("register accepté (200) ou déjà pris (409)", function () {
-    expect([200, 409]).to.include(res.getStatus());
+  test("statut 200 (email unique)", function () {
+    expect(res.getStatus()).to.equal(200);
   });
 }
 

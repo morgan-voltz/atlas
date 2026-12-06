@@ -1,0 +1,39 @@
+meta {
+  name: 03 Enable
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/auth/2fa/enable
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "code": "{{totpCode}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("totpCode", atlas.totp(bru.getVar("totpSecret")));
+}
+
+assert {
+  res.status: eq 200
+  res.body.recoveryCodes: isDefined
+}
+
+docs {
+  Active le 2FA avec le code TOTP courant (calculé depuis `totpSecret`, RFC 6238 SHA1 / 6 / 30 s).
+  Renvoie les codes de récupération.
+}

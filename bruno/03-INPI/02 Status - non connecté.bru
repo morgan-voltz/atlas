@@ -1,0 +1,24 @@
+meta {
+  name: 02 Status - non connecté
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/inpi/connection
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.connected: eq false
+}
+
+docs {
+  F-003 — État de la connexion INPI : `connected`, `status`, `lastTestedAt`. Compte neuf :
+  `connected:false`.
+}

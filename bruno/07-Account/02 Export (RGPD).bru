@@ -1,0 +1,32 @@
+meta {
+  name: 02 Export (RGPD)
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/account/export
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.email: eq {{accountEmail}}
+}
+
+tests {
+  test("aucune donnée sensible (ni hash de mot de passe, ni credentials INPI en clair)", function () {
+    const text = JSON.stringify(res.getBody()).toLowerCase();
+    expect(text).to.not.include("passwordhash");
+    expect(text).to.not.include("inpipassword");
+  });
+}
+
+docs {
+  F-012 — Export RGPD des données personnelles du compte jetable (sans données sensibles : ni mot
+  de passe, ni credentials INPI). Inclut profil, état 2FA, connexion INPI et historique.
+}

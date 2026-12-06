@@ -1,0 +1,23 @@
+meta {
+  name: 03 Verify Email
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/auth/verify-email?userId={{userId}}&token={{verificationToken}}
+  auth: none
+}
+
+params:query {
+  userId: {{userId}}
+  token: {{verificationToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Active le compte avec `userId` / `verificationToken` capturés par la requête précédente.
+}

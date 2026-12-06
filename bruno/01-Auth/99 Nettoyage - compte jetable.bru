@@ -1,0 +1,33 @@
+meta {
+  name: 99 Nettoyage - compte jetable
+  type: http
+  seq: 99
+}
+
+delete {
+  url: {{baseUrl}}/account
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  // Rien à supprimer si le compte du dossier n'a pas pu se connecter.
+  if (!bru.getVar("accessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  bru.setVar("accessToken", "");
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Supprime le compte jetable du dossier (cascade RGPD sur toutes ses données), puis vide le jeton.
+}

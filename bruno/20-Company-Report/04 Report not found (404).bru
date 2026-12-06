@@ -1,0 +1,33 @@
+meta {
+  name: 04 Report not found (404)
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/companies/{{siren404}}/report.pdf
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 404", function () {
+    expect(res.getStatus()).to.equal(404);
+  });
+  test("ProblemDetails companies.not_found", function () {
+    expect(res.getBody().title).to.equal("companies.not_found");
+  });
+}
+
+docs {
+  F-022 — Cas négatif : SIREN inconnu, avec une session INPI active (sinon ce serait un 409
+  `inpi.not_connected`, qui n'est pas un 404). L'endpoint enchaîne `GetCompanyBySirenQuery` puis
+  `GetCompanyAttachmentsQuery` (best-effort) : fiche introuvable → pas de PDF, 404 `companies.not_found`.
+
+  `siren404` (Local.bru, défaut `123456782`) : SIREN valide au sens de Luhn mais inexistant au RNE.
+  Non vérifié contre l'INPI réel : si le RNE répond autrement qu'en 404 pour ce SIREN (502, 200
+  vide…), ajuster la valeur.
+}

@@ -13,9 +13,12 @@ params:query {
   email: {{tfaEmail}}
 }
 
-vars:post-response {
-  tfaUserId: res.body.userId
-  tfaToken: res.body.token
+script:post-response {
+  // Capture uniquement sur succès ; vidé sinon.
+  const body = res.getBody();
+  const ok = res.getStatus() === 200 && body && body.token && body.userId;
+  bru.setVar("tfaUserId", ok ? body.userId : "");
+  bru.setVar("tfaToken", ok ? body.token : "");
 }
 
 assert {

@@ -14,8 +14,9 @@ auth:bearer {
   token: {{accessToken}}
 }
 
-vars:post-response {
-  tfaSecret: res.body.secret
+script:post-response {
+  const body = res.getBody();
+  bru.setVar("tfaSecret", res.getStatus() === 200 && body && body.secret ? body.secret : "");
 }
 
 assert {

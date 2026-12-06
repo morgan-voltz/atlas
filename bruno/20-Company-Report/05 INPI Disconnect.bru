@@ -1,0 +1,30 @@
+meta {
+  name: 05 INPI Disconnect
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/inpi/connection
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  if (!bru.getVar("accessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Supprime les credentials INPI chiffrés du compte (aucun appel INPI). Idempotent : 204 même sans
+  connexion. Volontairement sans tag : joué dans tous les modes, c'est le nettoyage garanti de la
+  session INPI du dossier (la suppression du compte la purge aussi, en cascade).
+}

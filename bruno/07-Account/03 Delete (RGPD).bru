@@ -1,0 +1,35 @@
+meta {
+  name: 03 Delete (RGPD)
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/account
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  if (!bru.getVar("accessToken")) {
+    bru.runner.skipRequest();
+  }
+}
+
+script:post-response {
+  bru.setVar("accessToken", "");
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  F-012 — Droit à l'effacement : supprime le compte jetable du dossier et efface en cascade toutes
+  ses données (credentials INPI, refresh tokens, historique, favoris…). Sert aussi de nettoyage du
+  dossier ; le jeton est vidé ensuite. Le comportement après suppression (login 401, ancien jeton)
+  est couvert par `09-Flows`.
+}

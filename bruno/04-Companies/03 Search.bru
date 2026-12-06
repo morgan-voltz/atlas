@@ -1,0 +1,37 @@
+meta {
+  name: 03 Search
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/companies?name={{companyName}}&page=1&pageSize=20
+  auth: bearer
+}
+
+params:query {
+  name: {{companyName}}
+  page: 1
+  pageSize: 20
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("forme PagedResult non vide", function () {
+    const body = res.getBody();
+    expect(body).to.have.property("items").that.is.an("array");
+    expect(body).to.have.property("totalCount");
+    expect(body.items.length).to.be.greaterThan(0);
+  });
+}
+
+docs {
+  F-005 — Recherche d'entreprises par dénomination (RNE réel, session du dossier).
+  Réponse paginée `{ items, page, pageSize, totalCount }`. Sans connexion : 409 `inpi.not_connected`.
+}

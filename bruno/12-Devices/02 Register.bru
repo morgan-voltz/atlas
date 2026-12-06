@@ -1,0 +1,54 @@
+meta {
+  name: 02 Register
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/devices
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "platform": "{{devicePlatform}}",
+    "token": "{{deviceToken}}",
+    "label": "Bruno test device"
+  }
+}
+
+script:pre-request {
+  // Jeton push unique par run (l'enregistrement est un upsert sur le jeton) ; id vidé au préalable.
+  bru.setVar("deviceToken", "fcm-bruno-" + Date.now() + "-" + Math.floor(Math.random() * 1000000));
+  bru.setVar("deviceId", "");
+}
+
+script:post-response {
+  const body = res.getBody();
+  bru.setVar("deviceId", res.getStatus() === 200 && body && body.id ? body.id : "");
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("id capturé", function () {
+    expect(res.getBody().id).to.be.a("string");
+  });
+}
+
+docs {
+  F-020 — Enregistre un device pour les notifications push.
+  Plateformes : `FcmAndroid`, `ApnsIos`, `WindowsWns`, `MacOsApns`.
+  Upsert sur le token : un renvoi du même token rafraîchit `LastSeenAt` sans créer de doublon.
+  Le token n'est jamais renvoyé dans les listes — seul `id` revient ici (capturé dans `deviceId`).
+}

@@ -1,0 +1,20 @@
+meta {
+  name: 06 Logout
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/auth/logout
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Révoque le refresh token courant et efface le cookie. L'accessToken (JWT, 15 min) reste
+  utilisable pour le nettoyage qui suit.
+}

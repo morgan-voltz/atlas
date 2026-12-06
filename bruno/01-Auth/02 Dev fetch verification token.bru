@@ -1,0 +1,37 @@
+meta {
+  name: 02 Dev fetch verification token
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/dev/verification-token?email={{email}}
+  auth: none
+}
+
+params:query {
+  email: {{email}}
+}
+
+script:post-response {
+  // Capture uniquement sur succès ; sinon on vide (jamais de valeur d'un run ou d'un dossier précédent).
+  const body = res.getBody();
+  const ok = res.getStatus() === 200 && body && body.token && body.userId;
+  bru.setVar("userId", ok ? body.userId : "");
+  bru.setVar("verificationToken", ok ? body.token : "");
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("userId et token capturés", function () {
+    expect(bru.getVar("userId")).to.be.a("string").and.not.equal("");
+    expect(bru.getVar("verificationToken")).to.be.a("string").and.not.equal("");
+  });
+}
+
+docs {
+  DEV UNIQUEMENT (`DevEndpoints`, mappé seulement en Development) : restitue `{ userId, token }`
+  de vérification capturés à l'inscription, sans lire les logs de l'API.
+}

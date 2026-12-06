@@ -1,0 +1,31 @@
+meta {
+  name: 03 Trademarks List
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/favorites/trademarks
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("statut 200", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("la marque ajoutée est le seul favori, avec depositNumber + addedAt", function () {
+    const list = res.getBody();
+    expect(list).to.be.an("array").with.lengthOf(1);
+    expect(list[0].depositNumber).to.equal(bru.interpolate("{{depositNumber}}"));
+    expect(list[0]).to.have.property("addedAt");
+  });
+}
+
+docs {
+  F-018 — Mes favoris marque. Tri AddedAt desc.
+  DTO : `{ depositNumber, name?, addedAt }`.
+}
