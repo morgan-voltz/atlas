@@ -17,6 +17,8 @@ auth:bearer {
 script:post-response {
   const body = res.getBody();
   bru.setVar("totpSecret", res.getStatus() === 200 && body && body.secret ? body.secret : "");
+  // Nouveau secret : aucun code encore présenté (cf. atlas.freshTotp).
+  bru.setVar("totpLastStep", "");
 }
 
 assert {
@@ -26,5 +28,6 @@ assert {
 
 docs {
   F-002 — Démarre la configuration 2FA : renvoie `secret` (Base32) et `provisioningUri`. Le secret
-  est capturé dans `totpSecret` ; les requêtes suivantes en dérivent le code TOTP (`atlas.totp`).
+  est capturé dans `totpSecret` ; les requêtes suivantes en dérivent chacune un code TOTP inédit
+  (`atlas.freshTotp`, dernier pas présenté dans `totpLastStep`, vidé ici).
 }

@@ -13,3 +13,5 @@
 **Dépendances** : F-001.
 
 **Détails techniques** : RFC 6238 TOTP, génération QR code, codes de secours (10 codes one-time imprimables).
+
+**Anti-rejeu (6 décembre 2026)** : un code TOTP n'est accepté qu'une fois (RFC 6238 §5.2) — activation, défi de connexion et désactivation passent par un point de vérification unique (`TotpCodeVerifier`). Le dernier pas de temps accepté est mémorisé par compte (colonne `users.two_factor_last_accepted_step`, migration `AddTwoFactorLastAcceptedStep`) : un code dont le pas est inférieur ou égal est refusé (`users.invalid_two_factor_code`), y compris quand deux requêtes présentent le même code au même instant. Détail : `docs/17` §11.

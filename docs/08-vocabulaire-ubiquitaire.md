@@ -264,7 +264,9 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Mot de passe | `Password` (en input), `PasswordHash` (en stockage) | Jamais en clair. Hash Argon2id (ADR-010) |
 | Token JWT | `AccessToken` | Émis en RS256 (ADR-010) |
 | Token de rafraîchissement | `RefreshToken` | Rotatif, révocable, seul le hash est persisté |
-| Code 2FA TOTP | `TotpCode` | Vérifié via `ITotpProvider` (RFC 6238) |
+| Code 2FA TOTP | `TotpCode` | Vérifié via `TotpCodeVerifier` (point unique : activation, défi de connexion, désactivation) : correspondance `ITotpProvider` (RFC 6238, fenêtre ±1 pas) **puis** consommation de son pas — un code n'est accepté qu'une fois |
+| Pas de temps TOTP | `timeStep` | « T » de RFC 6238 : ⌊temps Unix / 30 s⌋ du code reconnu, rendu par `ITotpProvider.TryVerifyCode` et consommé par `IUserRepository.TryAcceptTwoFactorStepAsync` |
+| Dernier pas TOTP accepté | `TwoFactorLastAcceptedStep` | Anti-rejeu (RFC 6238 §5.2) : un code dont le pas est inférieur ou égal est refusé. Par compte (pas par secret), ne recule jamais, écrit seulement par compare-and-set atomique (colonne `users.two_factor_last_accepted_step`, propriété fantôme EF) |
 | Code de récupération 2FA | `RecoveryCode` / `TwoFactorRecoveryCode` | 10 codes à usage unique, seul le hash est persisté |
 | Secret TOTP partagé | `TwoFactorSecret` | Chiffré au repos (AES-256-GCM via `ICryptoService`) |
 | Jeton de défi 2FA | `TwoFactorChallengeToken` | JWT court (audience `atlas-2fa`) émis après mot de passe valide, à échanger contre les jetons d'accès via /auth/2fa/verify |

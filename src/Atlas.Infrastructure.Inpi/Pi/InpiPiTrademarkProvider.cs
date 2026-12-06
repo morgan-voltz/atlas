@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Atlas.Domain.Inpi;
 using Atlas.Domain.IntellectualProperty;
@@ -8,6 +7,7 @@ using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Infrastructure.Inpi.Pi.DTOs;
 using Atlas.Shared.Result;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Atlas.Infrastructure.Inpi.Pi;
@@ -17,12 +17,15 @@ namespace Atlas.Infrastructure.Inpi.Pi;
 /// (login → cookies <c>access_token</c> + <c>XSRF-TOKEN</c>) et les contrats des endpoints
 /// (<c>/marques/search</c>, <c>/marques/notice/{id}</c>, <c>/marques/image/{id}</c>) sont *supposés* et
 /// doivent être validés contre l'API réelle. Les identifiants ne sont jamais loggés. Multi-tenant : les
-/// cookies sont gérés manuellement (handler configuré avec UseCookies=false).
+/// cookies sont gérés manuellement (handler configuré avec UseCookies=false). Une réponse 2xx inexploitable
+/// (corps illisible — vide, HTML, JSON tronqué — ou notice <c>null</c>) donne <see cref="InpiErrors.Unavailable"/>,
+/// jamais une exception, et est journalisée sans son contenu (<see cref="InpiResponseReader"/>).
 /// </summary>
 internal sealed class InpiPiTrademarkProvider(
     HttpClient httpClient,
     IMemoryCache cache,
-    IOptions<InpiOptions> options) : IIntellectualPropertyProvider
+    IOptions<InpiOptions> options,
+    ILogger<InpiPiTrademarkProvider> logger) : IIntellectualPropertyProvider
 {
     private const string SearchPath = "services/apidiffusion/api/marques/search";
     private const string NoticePath = "services/apidiffusion/api/marques/notice/";
@@ -30,6 +33,12 @@ internal sealed class InpiPiTrademarkProvider(
     // F-015 : couverture brevets via le même backend PI (auth XSRF + cookies identique).
     private const string PatentNoticePath = "services/apidiffusion/api/brevets/notice/";
     private const string PatentSearchPath = "services/apidiffusion/api/brevets/search";
+
+    // Opérations journalisées : routes PI sans aucune valeur (ni terme recherché, ni numéro).
+    private const string SearchOperation = "POST " + SearchPath;
+    private const string NoticeOperation = "GET " + NoticePath + "{numeroDepot}";
+    private const string PatentSearchOperation = "POST " + PatentSearchPath;
+    private const string PatentNoticeOperation = "GET " + PatentNoticePath + "{numeroPublication}";
 
     // Collections par défaut conformes à docs/INPI/APIDiffusionV2.json (TrademarkQuery /
     // PatentQuery, champ `collections`). Marques : FR = françaises, EU = Union européenne (EUIPO),
@@ -136,18 +145,18 @@ internal sealed class InpiPiTrademarkProvider(
             }
 
             // Lot 13 — l'INPI peut renvoyer 200 avec un body vide / non-JSON quand le moteur
-            // SolR a un soubresaut. On capture la JsonException et on retourne unavailable
-            // au lieu de leaker une stack trace dans la réponse API.
-            PiTrademarkSearchResponse? body;
-            try
-            {
-                body = await response.Content.ReadFromJsonAsync<PiTrademarkSearchResponse>(ct);
-            }
-            catch (JsonException)
+            // SolR a un soubresaut : corps illisible → unavailable (journalisé), jamais une
+            // exception qui remonterait en 500.
+            (bool readable, PiTrademarkSearchResponse? body) =
+                await InpiResponseReader.TryReadJsonAsync<PiTrademarkSearchResponse>(
+                    response, logger, SearchOperation, ct);
+            if (!readable)
             {
                 return (Result<PagedResult<TrademarkSummary>>.Fail(InpiErrors.Unavailable), false);
             }
-            var items = (body?.Results ?? []).Select(PiTrademarkMapper.Map).ToList();
+
+            // OfType écarte les entrées JSON null (le mapper les déréférencerait).
+            var items = (body?.Results ?? []).OfType<PiTrademark>().Select(PiTrademarkMapper.Map).ToList();
             long total = body?.Total ?? items.Count;
             var page = new PagedResult<TrademarkSummary>(items, query.Page, query.PageSize, total);
             return (Result<PagedResult<TrademarkSummary>>.Ok(page), false);
@@ -179,10 +188,20 @@ internal sealed class InpiPiTrademarkProvider(
                 return (Result<TrademarkDetail>.Fail(InpiErrors.Unavailable), false);
             }
 
-            PiTrademarkNotice? body = await response.Content.ReadFromJsonAsync<PiTrademarkNotice>(ct);
-            return body is null
-                ? (Result<TrademarkDetail>.Fail(InpiErrors.Unavailable), false)
-                : (Result<TrademarkDetail>.Ok(PiTrademarkMapper.MapDetail(body, depositNumber)), false);
+            (bool readable, PiTrademarkNotice? body) =
+                await InpiResponseReader.TryReadJsonAsync<PiTrademarkNotice>(response, logger, NoticeOperation, ct);
+            if (!readable)
+            {
+                return (Result<TrademarkDetail>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            if (body is null)
+            {
+                InpiResponseReader.LogUnexpectedBody(logger, NoticeOperation, response, "un objet JSON (notice)");
+                return (Result<TrademarkDetail>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            return (Result<TrademarkDetail>.Ok(PiTrademarkMapper.MapDetail(body, depositNumber)), false);
         }
     }
 
@@ -256,16 +275,16 @@ internal sealed class InpiPiTrademarkProvider(
             }
 
             // Lot 13 — robustesse face à body vide / non-JSON (cf. trademark search).
-            PiPatentSearchResponse? body;
-            try
-            {
-                body = await response.Content.ReadFromJsonAsync<PiPatentSearchResponse>(ct);
-            }
-            catch (JsonException)
+            (bool readable, PiPatentSearchResponse? body) =
+                await InpiResponseReader.TryReadJsonAsync<PiPatentSearchResponse>(
+                    response, logger, PatentSearchOperation, ct);
+            if (!readable)
             {
                 return (Result<PagedResult<PatentSummary>>.Fail(InpiErrors.Unavailable), false);
             }
-            var items = (body?.Results ?? []).Select(PiPatentMapper.MapSummary).ToList();
+
+            // OfType écarte les entrées JSON null (le mapper les rejetterait par exception).
+            var items = (body?.Results ?? []).OfType<PiPatentSummary>().Select(PiPatentMapper.MapSummary).ToList();
             long total = body?.Total ?? items.Count;
             var page = new PagedResult<PatentSummary>(items, query.Page, query.PageSize, total);
             return (Result<PagedResult<PatentSummary>>.Ok(page), false);
@@ -300,10 +319,20 @@ internal sealed class InpiPiTrademarkProvider(
                 return (Result<PatentDetail>.Fail(InpiErrors.Unavailable), false);
             }
 
-            PiPatentNotice? body = await response.Content.ReadFromJsonAsync<PiPatentNotice>(ct);
-            return body is null
-                ? (Result<PatentDetail>.Fail(InpiErrors.Unavailable), false)
-                : (Result<PatentDetail>.Ok(PiPatentMapper.Map(body, publicationNumber)), false);
+            (bool readable, PiPatentNotice? body) =
+                await InpiResponseReader.TryReadJsonAsync<PiPatentNotice>(response, logger, PatentNoticeOperation, ct);
+            if (!readable)
+            {
+                return (Result<PatentDetail>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            if (body is null)
+            {
+                InpiResponseReader.LogUnexpectedBody(logger, PatentNoticeOperation, response, "un objet JSON (notice)");
+                return (Result<PatentDetail>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            return (Result<PatentDetail>.Ok(PiPatentMapper.Map(body, publicationNumber)), false);
         }
     }
 

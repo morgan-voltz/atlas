@@ -250,7 +250,8 @@ Si plusieurs services backend communiquent (futur) : **mTLS** (mutual TLS), où 
 #### 5.4.2 Multi-factor authentication (MFA / 2FA)
 
 - **TOTP obligatoire** pour tout compte avec credentials INPI connectés.
-- Conforme RFC 6238.
+- Conforme RFC 6238 (SHA-1, 6 chiffres, pas de 30 s, tolérance de ±1 pas pour la dérive d'horloge).
+- **Anti-rejeu** (RFC 6238 §5.2, OWASP ASVS) : un code TOTP n'est accepté **qu'une fois**, pour toute opération (activation, défi de connexion, désactivation). Le dernier pas de temps accepté est mémorisé par compte, en base (`users.two_factor_last_accepted_step`) : un code dont le pas est inférieur ou égal est refusé, y compris entre requêtes simultanées et entre instances (compare-and-set atomique). Cette valeur ne révèle que l'instant de la dernière validation 2FA, à 30 s près ; elle disparaît avec le compte. Cf. `docs/17` §11.
 - Codes de secours (10 codes one-time imprimables).
 - Possibilité future : WebAuthn / passkeys pour une UX moderne.
 

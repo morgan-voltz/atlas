@@ -25,7 +25,8 @@ body:json {
 }
 
 script:pre-request {
-  bru.setVar("totpCode", atlas.totp(bru.getVar("totpSecret")));
+  // Code TOTP inédit (premier depuis le setup : pas courant), cf. atlas.freshTotp.
+  bru.setVar("totpCode", await atlas.freshTotp(bru.getVar("totpSecret"), "totpLastStep"));
 }
 
 assert {
@@ -35,5 +36,6 @@ assert {
 
 docs {
   Active le 2FA avec le code TOTP courant (calculé depuis `totpSecret`, RFC 6238 SHA1 / 6 / 30 s).
-  Renvoie les codes de récupération.
+  Renvoie les codes de récupération. Ce pas est désormais consommé : l'API refuse tout code de ce
+  pas ou d'un pas antérieur pour ce compte (anti-rejeu).
 }

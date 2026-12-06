@@ -1,14 +1,15 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Companies.Attachments;
 using Atlas.Domain.Inpi;
 using Atlas.Infrastructure.Inpi.Authentication;
+using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Shared.Result;
+using Microsoft.Extensions.Logging;
 using Polly;
 
 namespace Atlas.Infrastructure.Inpi.Rne;
@@ -18,14 +19,22 @@ namespace Atlas.Infrastructure.Inpi.Rne;
 /// Le token Bearer est mis en cache par compte INPI (<see cref="InpiTokenCache"/>, partagé avec le test de
 /// connexion) jusqu'à peu avant son expiration ; en cas de 401, on ré-authentifie une fois. Actes et bilans
 /// se listent par une route commune (<see cref="RneAttachmentMapper"/>) mais se téléchargent par des routes
-/// distinctes (<see cref="DownloadRoute"/>). Toute défaillance de transport — y compris un rejet du pipeline de
-/// résilience (délai dépassé, circuit ouvert) — devient <see cref="InpiErrors.Unavailable"/>, jamais une exception.
+/// distinctes (<see cref="DownloadRoute(AttachmentType, string)"/>). Toute défaillance de transport — y compris un
+/// rejet du pipeline de résilience (délai dépassé, circuit ouvert) — devient <see cref="InpiErrors.Unavailable"/>,
+/// jamais une exception ; de même pour une réponse 2xx inexploitable (corps illisible — vide, HTML, JSON tronqué,
+/// chaîne non décodable — ou hors contrat), journalisée sans son contenu (<see cref="InpiResponseReader"/>).
 /// </summary>
 internal sealed class RneCompanyProvider(
     HttpClient httpClient,
     IInpiAuthenticationProvider authenticationProvider,
-    InpiTokenCache tokenCache) : ICompanyDataProvider
+    InpiTokenCache tokenCache,
+    ILogger<RneCompanyProvider> logger) : ICompanyDataProvider
 {
+    // Opérations journalisées : routes RNE sans aucune valeur (ni SIREN, ni terme recherché, ni id de pièce).
+    private const string GetBySirenOperation = "GET companies/{siren}";
+    private const string SearchOperation = "GET companies?companyName={terme}";
+    private const string AttachmentsOperation = "GET companies/{siren}/attachments";
+
     public Task<Result<UniteLegale>> GetBySirenAsync(
         Siren siren,
         InpiAccessCredentials credentials,
@@ -122,10 +131,27 @@ internal sealed class RneCompanyProvider(
                 return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
             }
 
-            JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
-            return body.ValueKind != JsonValueKind.Object
-                ? (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false)
-                : (Result<UniteLegale>.Ok(RneCompanyMapper.Map(siren, body)), false);
+            (bool readable, JsonElement body) =
+                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, GetBySirenOperation, ct);
+            if (!readable)
+            {
+                return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            if (body.ValueKind != JsonValueKind.Object)
+            {
+                InpiResponseReader.LogUnexpectedBody(logger, GetBySirenOperation, response, "un objet JSON");
+                return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            (bool mapped, UniteLegale? company) = InpiResponseReader.TryMap(
+                response, logger, GetBySirenOperation, () => RneCompanyMapper.Map(siren, body));
+            if (!mapped)
+            {
+                return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            return (Result<UniteLegale>.Ok(company!), false);
         }
     }
 
@@ -156,25 +182,47 @@ internal sealed class RneCompanyProvider(
                 return (Result<PagedResult<CompanySummary>>.Fail(InpiErrors.Unavailable), false);
             }
 
-            JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
-            var summaries = new List<CompanySummary>();
-            if (body.ValueKind == JsonValueKind.Array)
+            (bool readable, JsonElement body) =
+                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, SearchOperation, ct);
+            if (!readable)
             {
-                foreach (JsonElement item in body.EnumerateArray())
-                {
-                    if (RneCompanyMapper.MapSummary(item) is { } summary)
-                    {
-                        summaries.Add(summary);
-                    }
-                }
+                return (Result<PagedResult<CompanySummary>>.Fail(InpiErrors.Unavailable), false);
             }
 
-            var page = new PagedResult<CompanySummary>(summaries, query.Page, query.PageSize, summaries.Count);
+            (bool mapped, List<CompanySummary>? summaries) =
+                InpiResponseReader.TryMap(response, logger, SearchOperation, () => MapSummaries(body));
+            if (!mapped)
+            {
+                return (Result<PagedResult<CompanySummary>>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            var page = new PagedResult<CompanySummary>(summaries!, query.Page, query.PageSize, summaries!.Count);
             return (Ok(page), false);
         }
 
         static Result<PagedResult<CompanySummary>> Ok(PagedResult<CompanySummary> value) =>
             Result<PagedResult<CompanySummary>>.Ok(value);
+    }
+
+    /// <summary>
+    /// Entreprises d'une page de recherche ; les éléments inexploitables (sans SIREN valide) sont écartés, et un JSON
+    /// qui n'est pas un tableau donne une page vide (limite connue, cf. F-005).
+    /// </summary>
+    private static List<CompanySummary> MapSummaries(JsonElement body)
+    {
+        var summaries = new List<CompanySummary>();
+        if (body.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in body.EnumerateArray())
+            {
+                if (RneCompanyMapper.MapSummary(item) is { } summary)
+                {
+                    summaries.Add(summary);
+                }
+            }
+        }
+
+        return summaries;
     }
 
     private static PagedResult<CompanySummary> EmptyPage(CompanySearchQuery query) =>
@@ -214,23 +262,39 @@ internal sealed class RneCompanyProvider(
                 return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
             }
 
-            JsonElement body;
-            try
+            (bool readable, JsonElement body) =
+                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, AttachmentsOperation, ct);
+            if (!readable)
             {
-                body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+                return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
             }
-            catch (JsonException)
+
+            (bool mapped, List<CompanyAttachment>? attachments) =
+                InpiResponseReader.TryMap(response, logger, AttachmentsOperation, () => RneAttachmentMapper.Map(body));
+            if (!mapped)
             {
                 return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
             }
 
             // Structure hors contrat documenté → indisponibilité plutôt qu'une liste vide trompeuse.
-            List<CompanyAttachment>? attachments = RneAttachmentMapper.Map(body);
-            return attachments is null
-                ? (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false)
-                : (Result<IReadOnlyList<CompanyAttachment>>.Ok(attachments), false);
+            if (attachments is null)
+            {
+                InpiResponseReader.LogUnexpectedBody(
+                    logger, AttachmentsOperation, response, "un objet { actes, bilans, bilansSaisis } (tableaux)");
+                return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            return (Result<IReadOnlyList<CompanyAttachment>>.Ok(attachments), false);
         }
     }
+
+    /// <summary>Route INPI de la pièce, cf. <see cref="DownloadRoute(AttachmentType, string)"/>.</summary>
+    private static string? DownloadRoute(CompanyAttachment attachment) =>
+        DownloadRoute(attachment.Type, Uri.EscapeDataString(attachment.Id));
+
+    /// <summary>Opération journalisée d'un téléchargement : route INPI de la famille, sans l'id de la pièce.</summary>
+    private static string DownloadOperation(CompanyAttachment attachment) =>
+        "GET " + DownloadRoute(attachment.Type, "{id}");
 
     /// <summary>
     /// Route INPI de téléchargement d'une pièce, relative à <c>RneBaseUrl</c> (<c>…/api/</c>) : une route par
@@ -243,16 +307,16 @@ internal sealed class RneCompanyProvider(
     /// La route <c>companies/{siren}/attachments/{id}/download</c> utilisée jusqu'en décembre 2026 n'existe pas
     /// côté INPI (404 constaté en réel le 06/12/2026).
     /// </summary>
-    private static string? DownloadRoute(CompanyAttachment attachment)
+    private static string? DownloadRoute(AttachmentType type, string id)
     {
-        string? collection = attachment.Type switch
+        string? collection = type switch
         {
             AttachmentType.Acte => "actes",
             AttachmentType.Bilan => "bilans",
             _ => null,
         };
 
-        return collection is null ? null : $"{collection}/{Uri.EscapeDataString(attachment.Id)}/download";
+        return collection is null ? null : $"{collection}/{id}/download";
     }
 
     private async Task<(Result<AttachmentContent> Result, bool Unauthorized)> TryDownloadAttachmentAsync(
@@ -293,6 +357,8 @@ internal sealed class RneCompanyProvider(
         if (!await IsPdfAsync(stream, ct))
         {
             // Page d'erreur HTML (WAF), JSON d'erreur servi en 200… : jamais relayé sous un nom .pdf.
+            InpiResponseReader.LogUnexpectedBody(
+                logger, DownloadOperation(attachment), response, "un PDF (signature %PDF-)");
             await stream.DisposeAsync();
             response.Dispose();
             return (Result<AttachmentContent>.Fail(InpiErrors.Unavailable), false);

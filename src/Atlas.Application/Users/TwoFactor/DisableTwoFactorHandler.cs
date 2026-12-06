@@ -9,7 +9,7 @@ namespace Atlas.Application.Users.TwoFactor;
 internal sealed class DisableTwoFactorHandler(
     IUserRepository userRepository,
     ITwoFactorRecoveryCodeRepository recoveryCodeRepository,
-    ITotpProvider totpProvider,
+    TotpCodeVerifier totpCodeVerifier,
     ICryptoService cryptoService,
     IUnitOfWork unitOfWork) : IRequestHandler<DisableTwoFactorCommand, Result>
 {
@@ -26,7 +26,8 @@ internal sealed class DisableTwoFactorHandler(
             return Result.Fail(UserErrors.TwoFactorNotEnabled);
         }
 
-        if (!totpProvider.VerifyCode(cryptoService.Decrypt(user.TwoFactorSecret), request.Code))
+        string secret = cryptoService.Decrypt(user.TwoFactorSecret);
+        if (!await totpCodeVerifier.VerifyAsync(user.Id, secret, request.Code, cancellationToken))
         {
             return Result.Fail(UserErrors.InvalidTwoFactorCode);
         }
