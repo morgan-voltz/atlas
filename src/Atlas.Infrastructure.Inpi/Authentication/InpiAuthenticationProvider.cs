@@ -6,6 +6,7 @@ using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Shared.Result;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Polly;
 
 namespace Atlas.Infrastructure.Inpi.Authentication;
 
@@ -13,7 +14,8 @@ namespace Atlas.Infrastructure.Inpi.Authentication;
 /// Authentification RNE via <c>POST /sso/login</c>. Les identifiants ne sont JAMAIS loggés.
 /// Chaque authentification est réellement jouée (jamais servie depuis le cache) ; un succès alimente
 /// <see cref="InpiTokenCache"/>, que le client RNE réutilise (un seul <c>sso/login</c> pour la liaison
-/// d'un compte puis ses premières requêtes).
+/// d'un compte puis ses premières requêtes). Une défaillance de transport, y compris un rejet du pipeline de
+/// résilience (délai dépassé, circuit ouvert), donne <see cref="InpiErrors.Unavailable"/>.
 /// </summary>
 internal sealed class InpiAuthenticationProvider(
     HttpClient httpClient,
@@ -37,6 +39,11 @@ internal sealed class InpiAuthenticationProvider(
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
+            return Result<InpiSession>.Fail(InpiErrors.Unavailable);
+        }
+        catch (ExecutionRejectedException)
+        {
+            // Rejet du pipeline de résilience (TimeoutRejectedException, BrokenCircuitException…).
             return Result<InpiSession>.Fail(InpiErrors.Unavailable);
         }
 

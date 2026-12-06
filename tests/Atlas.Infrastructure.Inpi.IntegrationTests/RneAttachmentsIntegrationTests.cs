@@ -69,6 +69,9 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
     [Theory]
     [InlineData("""[ { "id": "a1" } ]""")]
     [InlineData("not json")]
+    [InlineData("{}")]
+    [InlineData("""{ "message": "erreur interne" }""")]
+    [InlineData("""{ "comptesAnnuels": [ { "id": "x", "confidentiality": "Public" } ] }""")]
     public async Task GetAttachments_returns_unavailable_when_the_body_breaks_the_documented_contract(string body)
     {
         StubLogin();
@@ -79,6 +82,42 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("inpi.unavailable");
+    }
+
+    [Fact]
+    public async Task GetAttachments_returns_api_access_not_allowed_on_403()
+    {
+        // 403 INPI = « l'utilisateur authentifié n'a pas les habilitations nécessaires » : réparable par
+        // l'utilisateur, ce n'est pas une indisponibilité (« réessayez plus tard » serait trompeur).
+        StubLogin();
+        StubAttachmentList(403, string.Empty);
+
+        Result<IReadOnlyList<CompanyAttachment>> result = await CreateProvider()
+            .GetAttachmentsAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("inpi.api_access_not_allowed");
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("circuit-ouvert")]
+    [InlineData("circuit-isolé")]
+    [InlineData("limiteur")]
+    public async Task A_resilience_rejection_becomes_unavailable_for_the_list_and_the_download(string rejection)
+    {
+        StubLogin();
+        var rne = new ResilienceRejections.RejectingHandler(ResilienceRejections.Create(rejection));
+        RneCompanyProvider provider = CreateProvider(rne);
+
+        Result<IReadOnlyList<CompanyAttachment>> list =
+            await provider.GetAttachmentsAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+        Result<AttachmentContent> download =
+            await provider.DownloadAttachmentAsync(ParseSiren(Siren), Acte, Credentials, CancellationToken.None);
+
+        list.Error!.Code.Should().Be("inpi.unavailable");
+        download.Error!.Code.Should().Be("inpi.unavailable");
+        rne.Calls.Should().Be(2, "une tentative chacun : le rejet n'est pas un 401 et ne relance pas l'authentification");
     }
 
     [Fact]
@@ -132,9 +171,11 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Download_returns_attachment_confidential_when_the_inpi_refuses_access()
+    public async Task Download_returns_api_access_not_allowed_when_the_inpi_refuses_access()
     {
-        // 403 INPI = « l'utilisateur authentifié n'a pas les habilitations nécessaires » (pièce réservée).
+        // 403 INPI = « l'utilisateur authentifié n'a pas les habilitations nécessaires ». La pièce est listée
+        // « Public » (sinon Atlas la refuse sans appel) : c'est le compte qui n'est pas habilité, pas la pièce
+        // qui est confidentielle.
         StubLogin();
         StubDownload($"/bilans/{Bilan.Id}/download", Response.Create().WithStatusCode(403));
 
@@ -142,7 +183,7 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
             .DownloadAttachmentAsync(ParseSiren(Siren), Bilan, Credentials, CancellationToken.None);
 
         result.IsFailure.Should().BeTrue();
-        result.Error!.Code.Should().Be("companies.attachment_confidential");
+        result.Error!.Code.Should().Be("inpi.api_access_not_allowed");
     }
 
     [Fact]
@@ -185,13 +226,18 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
         result.Error!.Code.Should().Be("inpi.unavailable");
     }
 
-    [Fact]
-    public async Task Download_normalizes_a_generic_content_type_to_pdf()
+    [Theory]
+    [InlineData("application/octet-stream")]
+    [InlineData("binary/octet-stream")]
+    [InlineData("application/force-download")]
+    [InlineData(null)]
+    public async Task Download_always_serves_a_pdf_body_as_application_pdf(string? inpiContentType)
     {
         StubLogin();
+        IResponseBuilder response = Response.Create().WithStatusCode(200).WithBody(PdfBytes);
         StubDownload(
             $"/actes/{Acte.Id}/download",
-            Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/octet-stream").WithBody(PdfBytes));
+            inpiContentType is null ? response : response.WithHeader("Content-Type", inpiContentType));
 
         Result<AttachmentContent> result = await CreateProvider()
             .DownloadAttachmentAsync(ParseSiren(Siren), Acte, Credentials, CancellationToken.None);
@@ -199,6 +245,46 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
         result.IsSuccess.Should().BeTrue();
         await using Stream stream = result.Value!.Stream;
         result.Value.ContentType.Should().Be("application/pdf");
+        (await ReadAllAsync(stream)).Should().Equal(PdfBytes, "le flux est rembobiné après la vérification de signature");
+    }
+
+    [Theory]
+    [InlineData("text/html; charset=utf-8", "<html><body>The requested URL was rejected.</body></html>")]
+    [InlineData("application/json", """{"code":500,"message":"Internal error"}""")]
+    [InlineData("application/pdf", "")]
+    [InlineData("application/pdf", "JVBERi0xLjcKJSVFT0YK")] // PDF encodé en base64 : pas un binaire PDF
+    public async Task Download_returns_unavailable_when_the_body_is_not_a_pdf(string contentType, string body)
+    {
+        // Les deux routes documentées servent un PDF : une page de WAF ou un JSON d'erreur reçus en 200 ne doivent
+        // jamais être relayés sous un nom .pdf (ni archivés en silence par le bulk F-014).
+        StubLogin();
+        StubDownload(
+            $"/actes/{Acte.Id}/download",
+            Response.Create().WithStatusCode(200).WithHeader("Content-Type", contentType).WithBody(body));
+
+        Result<AttachmentContent> result = await CreateProvider()
+            .DownloadAttachmentAsync(ParseSiren(Siren), Acte, Credentials, CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("inpi.unavailable");
+    }
+
+    [Fact]
+    public async Task Download_tolerates_a_short_prefix_before_the_pdf_signature()
+    {
+        // Les lecteurs PDF tolèrent un préfixe parasite (≤ 1 Kio) avant « %PDF- » : on ne rejette pas ces fichiers.
+        byte[] prefixed = [.. Encoding.ASCII.GetBytes("\r\n\r\n"), .. PdfBytes];
+        StubLogin();
+        StubDownload(
+            $"/actes/{Acte.Id}/download",
+            Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/pdf").WithBody(prefixed));
+
+        Result<AttachmentContent> result = await CreateProvider()
+            .DownloadAttachmentAsync(ParseSiren(Siren), Acte, Credentials, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await using Stream stream = result.Value!.Stream;
+        (await ReadAllAsync(stream)).Should().Equal(prefixed);
     }
 
     [Fact]
@@ -235,12 +321,17 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
 
     private static Siren ParseSiren(string value) => Atlas.Domain.Companies.Siren.Create(value).Value!;
 
-    private RneCompanyProvider CreateProvider()
+    /// <summary>Provider contre le WireMock ; <paramref name="rneHandler"/> remplace le transport RNE (pas sso/login).</summary>
+    private RneCompanyProvider CreateProvider(HttpMessageHandler? rneHandler = null)
     {
-        var httpClient = new HttpClient { BaseAddress = new Uri(_server.Url! + "/") };
+        var baseAddress = new Uri(_server.Url! + "/");
+        var authClient = new HttpClient { BaseAddress = baseAddress };
+        HttpClient rneClient = rneHandler is null
+            ? new HttpClient { BaseAddress = baseAddress }
+            : new HttpClient(rneHandler) { BaseAddress = baseAddress };
         var tokenCache = new InpiTokenCache(new MemoryCache(new MemoryCacheOptions()));
-        var authProvider = new InpiAuthenticationProvider(httpClient, Options.Create(new InpiOptions()), tokenCache);
-        return new RneCompanyProvider(httpClient, authProvider, tokenCache);
+        var authProvider = new InpiAuthenticationProvider(authClient, Options.Create(new InpiOptions()), tokenCache);
+        return new RneCompanyProvider(rneClient, authProvider, tokenCache);
     }
 
     private void StubLogin() =>

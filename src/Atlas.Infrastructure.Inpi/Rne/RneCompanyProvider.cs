@@ -9,6 +9,7 @@ using Atlas.Domain.Companies.Attachments;
 using Atlas.Domain.Inpi;
 using Atlas.Infrastructure.Inpi.Authentication;
 using Atlas.Shared.Result;
+using Polly;
 
 namespace Atlas.Infrastructure.Inpi.Rne;
 
@@ -17,7 +18,8 @@ namespace Atlas.Infrastructure.Inpi.Rne;
 /// Le token Bearer est mis en cache par compte INPI (<see cref="InpiTokenCache"/>, partagé avec le test de
 /// connexion) jusqu'à peu avant son expiration ; en cas de 401, on ré-authentifie une fois. Actes et bilans
 /// se listent par une route commune (<see cref="RneAttachmentMapper"/>) mais se téléchargent par des routes
-/// distinctes (<see cref="DownloadRoute"/>).
+/// distinctes (<see cref="DownloadRoute"/>). Toute défaillance de transport — y compris un rejet du pipeline de
+/// résilience (délai dépassé, circuit ouvert) — devient <see cref="InpiErrors.Unavailable"/>, jamais une exception.
 /// </summary>
 internal sealed class RneCompanyProvider(
     HttpClient httpClient,
@@ -200,6 +202,13 @@ internal sealed class RneCompanyProvider(
                 return (Result<IReadOnlyList<CompanyAttachment>>.Ok([]), false);
             }
 
+            // 403 documenté par l'INPI : « l'utilisateur authentifié n'a pas les habilitations nécessaires »
+            // (Actes §F, comptes annuels §I) — un problème d'accès réparable par l'utilisateur, pas une panne.
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.ApiAccessNotAllowed), false);
+            }
+
             if (!response.IsSuccessStatusCode)
             {
                 return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
@@ -261,12 +270,14 @@ internal sealed class RneCompanyProvider(
             return (Result<AttachmentContent>.Fail(transportError!), unauthorized);
         }
 
-        // Codes documentés par l'INPI : 404 = pièce inconnue ; 403 = compte non habilité à cette pièce
-        // (réservée aux entités habilitées, i.e. confidentielle) ; tout autre échec = indisponibilité.
+        // Codes documentés par l'INPI (Actes §F, comptes annuels §I) : 404 = pièce inconnue ; 403 = « l'utilisateur
+        // authentifié n'a pas les habilitations nécessaires ». Seule une pièce listée « Public » arrive ici : un 403
+        // signale donc un compte non habilité, pas une pièce confidentielle (refus décidé en amont, sans appel).
+        // Tout autre échec = indisponibilité.
         Error? failure = response.StatusCode switch
         {
             HttpStatusCode.NotFound => AttachmentErrors.NotFound,
-            HttpStatusCode.Forbidden => AttachmentErrors.Confidential,
+            HttpStatusCode.Forbidden => InpiErrors.ApiAccessNotAllowed,
             _ when !response.IsSuccessStatusCode => InpiErrors.Unavailable,
             _ => null,
         };
@@ -276,20 +287,57 @@ internal sealed class RneCompanyProvider(
             return (Result<AttachmentContent>.Fail(failure), false);
         }
 
-        // Le caller est responsable de disposer le Stream (et donc indirectement la response).
-        Stream stream = await response.Content.ReadAsStreamAsync(ct);
-        var content = new AttachmentContent(stream, ContentTypeOf(response), FileNameFor(siren, attachment));
+        // Le corps est déjà en mémoire (ResponseContentRead) : on vérifie qu'il s'agit bien d'un PDF avant de le
+        // servir. Le caller est responsable de disposer le Stream.
+        Stream stream = await BufferedContentAsync(response, ct);
+        if (!await IsPdfAsync(stream, ct))
+        {
+            // Page d'erreur HTML (WAF), JSON d'erreur servi en 200… : jamais relayé sous un nom .pdf.
+            await stream.DisposeAsync();
+            response.Dispose();
+            return (Result<AttachmentContent>.Fail(InpiErrors.Unavailable), false);
+        }
+
+        // Les deux routes documentées servent un PDF (« Binary File ») : le type servi est toujours application/pdf,
+        // quel que soit l'en-tête INPI (absent, octet-stream ou autre).
+        var content = new AttachmentContent(stream, PdfContentType, FileNameFor(siren, attachment));
         return (Result<AttachmentContent>.Ok(content), false);
     }
 
-    /// <summary>Les deux routes documentées servent un PDF : un type absent ou générique est normalisé.</summary>
-    private static string ContentTypeOf(HttpResponseMessage response)
+    private const string PdfContentType = "application/pdf";
+
+    /// <summary>Fenêtre de recherche de la signature PDF : les lecteurs tolèrent un préfixe parasite ≤ 1 Kio.</summary>
+    private const int PdfSignatureWindow = 1024;
+
+    /// <summary>Flux relisible du corps (déjà en mémoire) ; recopié en mémoire dans le cas contraire.</summary>
+    private static async Task<Stream> BufferedContentAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        string? mediaType = response.Content.Headers.ContentType?.MediaType;
-        return string.IsNullOrWhiteSpace(mediaType)
-            || string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase)
-            ? "application/pdf"
-            : mediaType;
+        Stream stream = await response.Content.ReadAsStreamAsync(ct);
+        if (stream.CanSeek)
+        {
+            return stream;
+        }
+
+        var buffered = new MemoryStream();
+        await using (stream)
+        {
+            await stream.CopyToAsync(buffered, ct);
+        }
+
+        buffered.Position = 0;
+        return buffered;
+    }
+
+    /// <summary>
+    /// Vrai si le corps est un PDF : signature <c>%PDF-</c> dans le premier Kio (tolérance des lecteurs PDF).
+    /// Le flux (relisible) est rembobiné.
+    /// </summary>
+    private static async Task<bool> IsPdfAsync(Stream stream, CancellationToken ct)
+    {
+        byte[] head = new byte[PdfSignatureWindow];
+        int read = await stream.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct);
+        stream.Position = 0;
+        return head.AsSpan(0, read).IndexOf("%PDF-"u8) >= 0;
     }
 
     /// <summary>
@@ -313,7 +361,10 @@ internal sealed class RneCompanyProvider(
         return $"{siren.Value}_{kind}_{date}{id}.pdf";
     }
 
-    /// <summary>Envoie une requête authentifiée. Retourne (réponse, unauthorized, erreur transport) — un seul est significatif.</summary>
+    /// <summary>
+    /// Envoie une requête authentifiée. Retourne (réponse, unauthorized, erreur transport) — un seul est significatif.
+    /// Le corps est lu en mémoire (<see cref="HttpCompletionOption.ResponseContentRead"/>, défaut de HttpClient).
+    /// </summary>
     private async Task<(HttpResponseMessage? Response, bool Unauthorized, Error? TransportError)> SendAsync(
         HttpMethod method,
         string relativeUrl,
@@ -326,7 +377,7 @@ internal sealed class RneCompanyProvider(
         HttpResponseMessage response;
         try
         {
-            response = await httpClient.SendAsync(request, ct);
+            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
         }
         catch (HttpRequestException)
         {
@@ -334,6 +385,12 @@ internal sealed class RneCompanyProvider(
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
+            return (null, false, InpiErrors.Unavailable);
+        }
+        catch (ExecutionRejectedException)
+        {
+            // Rejet du pipeline de résilience (ADR-007) : délai par tentative ou total dépassé
+            // (TimeoutRejectedException), circuit ouvert (BrokenCircuitException), limiteur saturé.
             return (null, false, InpiErrors.Unavailable);
         }
 

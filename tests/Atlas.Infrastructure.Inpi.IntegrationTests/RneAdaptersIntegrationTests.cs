@@ -116,6 +116,28 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
         result.Error!.Code.Should().Be("inpi.unavailable");
     }
 
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("circuit-ouvert")]
+    [InlineData("circuit-isolé")]
+    [InlineData("limiteur")]
+    public async Task Authenticate_returns_unavailable_when_the_resilience_pipeline_rejects_the_call(string rejection)
+    {
+        // Sans conversion, le rejet Polly remontait de POST /inpi/connection (HTTP 500) et de chaque appel RNE
+        // à authentifier (job F-014 entier en échec).
+        var httpClient = new HttpClient(new ResilienceRejections.RejectingHandler(ResilienceRejections.Create(rejection)))
+        {
+            BaseAddress = new Uri(_server.Url! + "/"),
+        };
+        var authProvider = new InpiAuthenticationProvider(httpClient, Options.Create(new InpiOptions()), _tokenCache);
+
+        Result<InpiSession> result = await authProvider.AuthenticateAsync("u", "p", CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        _tokenCache.TryGet("u", out _).Should().BeFalse();
+    }
+
     [Fact]
     public async Task GetBySiren_maps_the_company_sheet()
     {

@@ -23,10 +23,15 @@ internal static class RneAttachmentMapper
     /// <summary>Seule valeur de <c>confidentiality</c> documentée comme publique par l'INPI.</summary>
     public const string PublicConfidentiality = "Public";
 
+    private const string ActesField = "actes";
+    private const string BilansField = "bilans";
+    private const string BilansSaisisField = "bilansSaisis";
+
     /// <summary>
     /// Mappe le corps de réponse. Retourne <c>null</c> si la structure ne correspond pas au contrat documenté
-    /// (objet attendu) : l'appelant le traite comme une indisponibilité INPI plutôt que d'inventer une
-    /// classification. Un tableau vide est accepté comme « aucune pièce ».
+    /// (cf. <see cref="FollowsTheDocumentedContract"/>) : l'appelant le traite comme une indisponibilité INPI
+    /// plutôt que de rendre une liste vide — ou amputée — trompeuse. Un tableau vide est accepté comme
+    /// « aucune pièce ».
     /// </summary>
     public static List<CompanyAttachment>? Map(JsonElement body)
     {
@@ -35,16 +40,38 @@ internal static class RneAttachmentMapper
             return [];
         }
 
-        if (body.ValueKind != JsonValueKind.Object)
+        if (body.ValueKind != JsonValueKind.Object || !FollowsTheDocumentedContract(body))
         {
             return null;
         }
 
         var attachments = new List<CompanyAttachment>();
-        AppendCollection(body, "actes", AttachmentType.Acte, attachments);
-        AppendCollection(body, "bilans", AttachmentType.Bilan, attachments);
+        AppendCollection(body, ActesField, AttachmentType.Acte, attachments);
+        AppendCollection(body, BilansField, AttachmentType.Bilan, attachments);
         return attachments;
     }
+
+    /// <summary>
+    /// Contrat documenté : <c>actes</c> et <c>bilans</c> sont des tableaux lorsqu'ils sont présents, et au moins une
+    /// des collections <c>actes</c> / <c>bilans</c> / <c>bilansSaisis</c> est présente sous forme de tableau. Sont
+    /// donc rejetés un objet sans collection documentée (<c>{}</c>, message d'erreur servi en 200, ancienne clé
+    /// non documentée <c>comptesAnnuels</c> seule) et une collection lue d'une autre forme (<c>null</c>, objet…).
+    /// </summary>
+    private static bool FollowsTheDocumentedContract(JsonElement body)
+    {
+        bool? actes = IsArray(body, ActesField);
+        bool? bilans = IsArray(body, BilansField);
+        if (actes == false || bilans == false)
+        {
+            return false;
+        }
+
+        return actes == true || bilans == true || IsArray(body, BilansSaisisField) == true;
+    }
+
+    /// <summary><c>null</c> si le champ est absent ; sinon, vrai si c'est un tableau JSON.</summary>
+    private static bool? IsArray(JsonElement body, string field) =>
+        body.TryGetProperty(field, out JsonElement value) ? value.ValueKind == JsonValueKind.Array : null;
 
     private static void AppendCollection(
         JsonElement body,
@@ -90,19 +117,23 @@ internal static class RneAttachmentMapper
     }
 
     /// <summary>
-    /// Libellé d'un acte : <c>libelle</c> (type de pièce du dépôt, ex. « Copie des statuts mis à jour »),
-    /// sinon les types d'acte de <c>typeRdd</c>, sinon <c>nomDocument</c> (nom du fichier au dépôt),
-    /// sinon « Acte ».
+    /// Libellé d'un acte : <c>libelle</c> (type de pièce du dépôt, ex. « Copie des statuts mis à jour »), sinon
+    /// <c>nom</c>, sinon les types d'acte de <c>typeRdd</c>, sinon <c>nomDocument</c> (nom du fichier au dépôt),
+    /// sinon « Acte ». <c>nom</c> n'est pas documenté mais l'ancien mapper le lisait en premier : 17 pièces réelles
+    /// de RENAULT ont reçu un vrai libellé de <c>nom</c> ou de <c>libelle</c>, sans qu'on sache encore lequel.
+    /// Ce repli (sans coût) est conservé jusqu'à la revalidation réelle (cf. F-013).
     /// </summary>
     private static string ActeName(JsonElement item) =>
         Clean(ReadString(item, "libelle"))
+        ?? Clean(ReadString(item, "nom"))
         ?? TypeRddLabel(item)
         ?? Clean(ReadString(item, "nomDocument"))
         ?? "Acte";
 
     /// <summary>
     /// Libellé d'un bilan : type de comptes (<c>typeBilan</c>) et date de clôture (<c>dateCloture</c>),
-    /// ex. « Comptes annuels complets — exercice clos le 31/12/2024 ». Codes de la doc comptes annuels v4, §E.
+    /// ex. « Comptes annuels complets — exercice clos le 31/12/2024 ». Codes de la doc comptes annuels v4, §E
+    /// (les comptes d'assurances n'y ont pas de code : libellé générique).
     /// </summary>
     private static string BilanName(JsonElement item)
     {
@@ -113,6 +144,7 @@ internal static class RneAttachmentMapper
             "K" => "Comptes consolidés",
             "B" => "Comptes annuels de banques",
             "AC" => "Comptes annuels agricoles complets",
+            "AS" => "Comptes annuels agricoles simplifiés",
             _ => "Comptes annuels",
         };
 

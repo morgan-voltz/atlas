@@ -132,6 +132,7 @@ public sealed class RneAttachmentMapperTests
     [InlineData("K", "Comptes consolidés")]
     [InlineData("B", "Comptes annuels de banques")]
     [InlineData("AC", "Comptes annuels agricoles complets")]
+    [InlineData("AS", "Comptes annuels agricoles simplifiés")]
     [InlineData("ZZ", "Comptes annuels")]
     public void Map_names_bilans_after_their_documented_type(string typeBilan, string expectedName)
     {
@@ -156,15 +157,18 @@ public sealed class RneAttachmentMapperTests
     }
 
     [Fact]
-    public void Map_prefers_the_libelle_then_typeRdd_then_nomDocument()
+    public void Map_prefers_the_libelle_then_nom_then_typeRdd_then_nomDocument()
     {
+        // « nom » (non documenté) reste lu en repli : l'ancien mapper le lisait en premier et des libellés réels
+        // en venaient peut-être (cf. F-013, revalidation réelle).
         const string json = """
         {
           "actes": [
-            { "id": "a1", "libelle": "Procès-verbal d'assemblée", "typeRdd": [ { "typeActe": "Statuts" } ], "nomDocument": "x.pdf" },
+            { "id": "a1", "libelle": "Procès-verbal d'assemblée", "nom": "Autre", "typeRdd": [ { "typeActe": "Statuts" } ], "nomDocument": "x.pdf" },
             { "id": "a2", "typeRdd": [ { "typeActe": "Statuts" }, { "typeActe": "Statuts" }, { "decision": "Transfert de siège" } ], "nomDocument": "x.pdf" },
             { "id": "a3", "typeRdd": "Acte de cession", "nomDocument": "x.pdf" },
-            { "id": "a4", "typeRdd": [], "libelle": "  ", "nomDocument": " x.pdf " }
+            { "id": "a4", "typeRdd": [], "libelle": "  ", "nomDocument": " x.pdf " },
+            { "id": "a5", "nom": " Copie des statuts mis à jour ", "typeRdd": [ { "typeActe": "Statuts" } ], "nomDocument": "x.pdf" }
           ]
         }
         """;
@@ -173,7 +177,8 @@ public sealed class RneAttachmentMapperTests
             "Procès-verbal d'assemblée",
             "Statuts ; Transfert de siège",
             "Acte de cession",
-            "x.pdf");
+            "x.pdf",
+            "Copie des statuts mis à jour");
     }
 
     [Fact]
@@ -186,11 +191,15 @@ public sealed class RneAttachmentMapperTests
         Map(json).Should().ContainSingle().Which.Id.Should().Be("a1");
     }
 
-    [Fact]
-    public void Map_accepts_an_object_without_collections_or_an_empty_array_as_no_attachment()
+    [Theory]
+    [InlineData("""{ "actes": [], "bilans": [], "bilansSaisis": [] }""")]
+    [InlineData("""{ "bilansSaisis": [] }""")]
+    [InlineData("""{ "actes": [] }""")]
+    [InlineData("""{ "bilans": [], "bilansSaisis": null }""")]
+    [InlineData("[]")]
+    public void Map_accepts_empty_documented_collections_or_an_empty_array_as_no_attachment(string json)
     {
-        Map("""{ "bilansSaisis": [] }""").Should().BeEmpty();
-        Map("[]").Should().BeEmpty();
+        Map(json).Should().BeEmpty();
     }
 
     [Theory]
@@ -198,6 +207,15 @@ public sealed class RneAttachmentMapperTests
     [InlineData("\"unexpected\"")]
     [InlineData("null")]
     [InlineData("42")]
+    // Objets sans collection documentée : sinon une liste vide trompeuse (archives F-014 vides, 404 au téléchargement).
+    [InlineData("{}")]
+    [InlineData("""{ "message": "erreur interne" }""")]
+    [InlineData("""{ "comptesAnnuels": [ { "id": "x", "confidentiality": "Public" } ] }""")]
+    [InlineData("""{ "bilansSaisis": null }""")]
+    // Collection documentée lue sous une autre forme : sinon une liste amputée en silence.
+    [InlineData("""{ "actes": null, "bilans": {} }""")]
+    [InlineData("""{ "actes": [], "bilans": null }""")]
+    [InlineData("""{ "actes": { "id": "a1" }, "bilansSaisis": [] }""")]
     public void Map_returns_null_when_the_body_is_not_the_documented_object(string json)
     {
         using var document = JsonDocument.Parse(json);
