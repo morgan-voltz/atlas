@@ -104,32 +104,45 @@ internal sealed class RunBulkDownloadHandler(
     {
         Result<IReadOnlyList<CompanyAttachment>> attachmentsResult =
             await companyProvider.GetAttachmentsAsync(siren, credentials, ct);
-        if (attachmentsResult.IsFailure || attachmentsResult.Value!.Count == 0)
+        if (attachmentsResult.IsFailure)
         {
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    "Bulk download : liste des pièces du SIREN {Siren} en échec ({ErrorCode}), SIREN ignoré.",
+                    siren.Value, attachmentsResult.Error!.Code);
+            }
             return;
         }
 
         foreach (CompanyAttachment attachment in attachmentsResult.Value!)
         {
             ct.ThrowIfCancellationRequested();
+
+            // Fail-safe : une pièce non publique n'entre jamais dans l'archive (le provider la refuserait aussi).
             if (attachment.IsConfidential)
             {
                 continue;
             }
 
             Result<AttachmentContent> contentResult =
-                await companyProvider.DownloadAttachmentAsync(siren, attachment.Id, credentials, ct);
+                await companyProvider.DownloadAttachmentAsync(siren, attachment, credentials, ct);
             if (contentResult.IsFailure)
             {
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        "Bulk download : pièce {AttachmentId} ({AttachmentType}) du SIREN {Siren} ignorée ({ErrorCode}).",
+                        attachment.Id, attachment.Type, siren.Value, contentResult.Error!.Code);
+                }
                 continue;
             }
 
-            AttachmentContent content = contentResult.Value!;
-            string safeName = SanitizeFileName(content.FileName);
+            await using Stream source = contentResult.Value!.Stream;
+            string safeName = SanitizeFileName(contentResult.Value!.FileName);
             ZipArchiveEntry entry = archive.CreateEntry($"{siren.Value}/{safeName}", CompressionLevel.Optimal);
             await using Stream entryStream = entry.Open();
-            await content.Stream.CopyToAsync(entryStream, ct);
-            await content.Stream.DisposeAsync();
+            await source.CopyToAsync(entryStream, ct);
         }
     }
 

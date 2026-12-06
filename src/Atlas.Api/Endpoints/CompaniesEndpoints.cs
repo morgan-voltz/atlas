@@ -19,7 +19,9 @@ internal static class CompaniesEndpoints
 
         group.MapGet("/", SearchByNameAsync);
         group.MapGet("/{siren}", GetBySirenAsync);
-        // F-013 — actes et bilans
+        // F-013 — actes et bilans. Le téléchargement ne prend que l'id (opaque, issu de la liste) : la famille
+        // acte/bilan, qui choisit la route INPI, et la confidentialité sont résolues côté serveur dans la liste
+        // du SIREN (cf. DownloadCompanyAttachmentHandler) — 404 si l'id n'y figure pas, 403 si non public.
         group.MapGet("/{siren}/attachments", GetAttachmentsAsync);
         group.MapGet("/{siren}/attachments/{attachmentId}/download", DownloadAttachmentAsync);
         // F-022 — rapport PDF de fiche entreprise. Rate limiting dédié (M3) : génération PDF + 2 appels INPI.

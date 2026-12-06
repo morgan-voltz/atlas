@@ -235,15 +235,88 @@ public class BulkDownloadHandlersTests
         crypto.Decrypt(Arg.Any<string>()).Returns("x");
 
         var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var statuts = new CompanyAttachment("att-1", AttachmentType.Acte, "Statuts", null, null, IsConfidential: false);
         companyProvider.GetAttachmentsAsync(Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
-            .Returns(Result<IReadOnlyList<CompanyAttachment>>.Ok(new List<CompanyAttachment>
-            {
-                new("att-1", AttachmentType.Acte, "Statuts", null, null, IsConfidential: false),
-            }));
-        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), "att-1", Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<CompanyAttachment>>.Ok(new List<CompanyAttachment> { statuts }));
+        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), statuts, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
             .Returns(Result<AttachmentContent>.Ok(
                 new AttachmentContent(new MemoryStream([1, 2, 3, 4]), "application/pdf", "statuts.pdf")));
 
+        Func<byte[]?> captured = CaptureSavedArchive();
+        RunBulkDownloadHandler handler = CreateRunHandler(inpiCredentials, crypto, companyProvider);
+
+        Result result = await handler.Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        job.Status.Should().Be(BulkDownloadStatus.Ready);
+        captured().Should().NotBeNull();
+        captured()!.Length.Should().BeGreaterThan(0);
+        // Signature ZIP « PK » : l'archive a bien été écrite sur le fichier temp puis lue pour l'upload.
+        captured()![0].Should().Be(0x50);
+        captured()![1].Should().Be(0x4B);
+        await _storage.Received(1).SaveAsync(Arg.Any<string>(), Arg.Any<Stream>(), "application/zip", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Run_zips_public_actes_and_bilans_and_never_downloads_confidential_pieces()
+    {
+        // F-013/F-014 : chaque pièce est transmise au provider avec sa famille (route acte ≠ route bilan) ;
+        // une pièce confidentielle (fail-safe) n'est jamais demandée ni archivée ; un échec unitaire n'arrête pas le job.
+        Guid userId = Guid.NewGuid();
+        BulkDownloadJob job = BulkDownloadJob.Request(new UserId(userId), [Siren1], Now, TimeSpan.FromHours(24));
+        _jobs.GetByIdAsync(Arg.Any<BulkDownloadJobId>(), Arg.Any<CancellationToken>()).Returns(job);
+
+        var inpiCredentials = Substitute.For<IInpiCredentialsRepository>();
+        inpiCredentials.GetByUserIdAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>())
+            .Returns(InpiCredentials.Create(new UserId(userId), "enc-u", "enc-p", Now));
+        var crypto = Substitute.For<ICryptoService>();
+        crypto.Decrypt(Arg.Any<string>()).Returns("x");
+
+        var acte = new CompanyAttachment("acte-1", AttachmentType.Acte, "Statuts", null, null, IsConfidential: false);
+        var bilan = new CompanyAttachment("bilan-1", AttachmentType.Bilan, "Comptes annuels", null, null, IsConfidential: false);
+        var confidential = new CompanyAttachment("bilan-2", AttachmentType.Bilan, "Comptes annuels", null, null, IsConfidential: true);
+        var missing = new CompanyAttachment("acte-2", AttachmentType.Acte, "PV", null, null, IsConfidential: false);
+
+        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        companyProvider.GetAttachmentsAsync(Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<CompanyAttachment>>.Ok(new List<CompanyAttachment> { acte, confidential, missing, bilan }));
+        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), acte, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<AttachmentContent>.Ok(
+                new AttachmentContent(new MemoryStream([1, 2]), "application/pdf", $"{Siren1}_acte_acte-1.pdf")));
+        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), bilan, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<AttachmentContent>.Ok(
+                new AttachmentContent(new MemoryStream([3, 4]), "application/pdf", $"{Siren1}_bilan_bilan-1.pdf")));
+        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), missing, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<AttachmentContent>.Fail(AttachmentErrors.NotFound));
+
+        Func<byte[]?> captured = CaptureSavedArchive();
+        RunBulkDownloadHandler handler = CreateRunHandler(inpiCredentials, crypto, companyProvider);
+
+        Result result = await handler.Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        job.Status.Should().Be(BulkDownloadStatus.Ready);
+        await companyProvider.DidNotReceive().DownloadAttachmentAsync(
+            Arg.Any<Siren>(), confidential, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
+        await companyProvider.Received(1).DownloadAttachmentAsync(
+            Arg.Any<Siren>(), bilan, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
+
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(captured()!));
+        zip.Entries.Select(entry => entry.FullName).Should().BeEquivalentTo(
+            $"{Siren1}/{Siren1}_acte_acte-1.pdf",
+            $"{Siren1}/{Siren1}_bilan_bilan-1.pdf");
+    }
+
+    private RunBulkDownloadHandler CreateRunHandler(
+        IInpiCredentialsRepository inpiCredentials,
+        ICryptoService crypto,
+        ICompanyDataProvider companyProvider) =>
+        new(_jobs, inpiCredentials, crypto, companyProvider, _storage, _clock, _unitOfWork,
+            NullLogger<RunBulkDownloadHandler>.Instance);
+
+    /// <summary>Capture le contenu de l'archive passée au storage (lue au moment de l'appel, avant fermeture du temp).</summary>
+    private Func<byte[]?> CaptureSavedArchive()
+    {
         byte[]? captured = null;
         _storage.When(s => s.SaveAsync(Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>()))
             .Do(ci =>
@@ -253,20 +326,6 @@ public class BulkDownloadHandlersTests
                 stream.CopyTo(ms);
                 captured = ms.ToArray();
             });
-
-        var handler = new RunBulkDownloadHandler(
-            _jobs, inpiCredentials, crypto, companyProvider, _storage, _clock, _unitOfWork,
-            NullLogger<RunBulkDownloadHandler>.Instance);
-
-        Result result = await handler.Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        job.Status.Should().Be(BulkDownloadStatus.Ready);
-        captured.Should().NotBeNull();
-        captured!.Length.Should().BeGreaterThan(0);
-        // Signature ZIP « PK » : l'archive a bien été écrite sur le fichier temp puis lue pour l'upload.
-        captured![0].Should().Be(0x50);
-        captured![1].Should().Be(0x4B);
-        await _storage.Received(1).SaveAsync(Arg.Any<string>(), Arg.Any<Stream>(), "application/zip", Arg.Any<CancellationToken>());
+        return () => captured;
     }
 }
