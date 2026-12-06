@@ -40,6 +40,10 @@ internal sealed class PollBodaccForFavoritesHandler(
         // supprimé pendant le polling (appels BODACC entre-temps) n'empêche pas d'enregistrer ceux des autres.
         var newEventsByUser = new Dictionary<UserId, List<FavoriteEvent>>();
 
+        // Une même annonce peut remonter pour plusieurs SIREN suivis par un même utilisateur : elle ne lui est créée
+        // qu'une fois (sinon l'index unique (user_id, external_id) ferait échouer l'enregistrement de ce compte).
+        var plannedEvents = new HashSet<(UserId UserId, string ExternalId)>();
+
         foreach (IGrouping<Siren, CompanyFavorite> group in bySiren)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -101,6 +105,12 @@ internal sealed class PollBodaccForFavoritesHandler(
                         summary: announcement.Excerpt,
                         now: announcement.PublishedAt,
                         externalId: announcement.AnnouncementId);
+
+                    // Clé normalisée par le domaine (celle de l'index unique).
+                    if (!plannedEvents.Add((favorite.UserId, favoriteEvent.ExternalId!)))
+                    {
+                        continue;
+                    }
 
                     if (!newEventsByUser.TryGetValue(favorite.UserId, out List<FavoriteEvent>? userEvents))
                     {

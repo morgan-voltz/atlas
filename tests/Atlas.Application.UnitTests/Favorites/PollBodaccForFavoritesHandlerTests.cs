@@ -113,6 +113,41 @@ public class PollBodaccForFavoritesHandlerTests
     }
 
     [Fact]
+    public async Task Handle_creates_an_announcement_once_per_user_when_several_followed_sirens_return_it()
+    {
+        // Une annonce peut remonter pour deux SIREN suivis par le même utilisateur : un second événement de même
+        // ExternalId violerait l'index unique (user_id, external_id) et ferait échouer l'enregistrement.
+        Siren other = Siren.Create("652014051").Value;
+        UserId u1 = UserId.New();
+        _favorites.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new List<CompanyFavorite>
+        {
+            NewFavorite(u1, Renault, "Renault"),
+            NewFavorite(u1, other, "Carrefour"),
+        });
+        _bodacc.GetAnnouncementsAsync(
+                Arg.Any<Siren>(), Arg.Any<DateTimeOffset>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<BodaccAnnouncement>>.Ok(new List<BodaccAnnouncement>
+            {
+                NewAnnouncement("A-1", "Fusion"),
+            }));
+        _events.GetKnownExternalIdsForUsersAsync(
+                Arg.Any<IReadOnlyCollection<UserId>>(),
+                Arg.Any<IReadOnlyCollection<string>>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<UserId, IReadOnlyCollection<string>>());
+
+        Result<BodaccPollSummary> result = await CreateHandler()
+            .Handle(new PollBodaccForFavoritesCommand(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SirensQueried.Should().Be(2);
+        result.Value!.EventsCreated.Should().Be(1);
+        await _events.Received(1).AddAsync(
+            Arg.Is<FavoriteEvent>(e => e.UserId == u1 && e.ExternalId == "A-1"),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Handle_skips_already_known_announcements()
     {
         UserId u1 = UserId.New();

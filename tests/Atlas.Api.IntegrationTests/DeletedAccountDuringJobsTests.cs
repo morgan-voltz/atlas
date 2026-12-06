@@ -25,7 +25,8 @@ namespace Atlas.Api.IntegrationTests;
 /// compte supprimé PENDANT le job (effacement RGPD en cascade) est ignoré, les autres comptes sont traités. La
 /// suppression est déclenchée par une vraie <see cref="DeleteAccountCommand"/> juste avant l'enregistrement des
 /// écritures de ce compte (le pire moment), sur PostgreSQL réel : violation de clé étrangère pour une insertion,
-/// aucune ligne touchée pour une mise à jour. Avant correctif, l'exception interrompait tout le job.
+/// aucune ligne touchée pour une mise à jour. Avant correctif, l'exception interrompait tout le job. Couvre aussi une
+/// contrainte d'unicité que le polling BODACC pouvait violer de lui-même (annonce remontée par deux SIREN suivis).
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
@@ -123,6 +124,39 @@ public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
                 favoriteEvent => favoriteEvent.UserId == other.Id && favoriteEvent.ExternalId == announcementId)))
             .Should().Be(1, "les événements des autres comptes sont enregistrés");
         (await QueryAsync(db => db.Users.AnyAsync(u => u.Id == deleted.Id))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Bodacc_polling_creates_an_announcement_once_per_account_when_two_followed_sirens_return_it()
+    {
+        // Une même annonce (ex. fusion) peut remonter pour deux SIREN suivis par un même compte. Avant correctif, deux
+        // événements de même ExternalId violaient l'index unique (user_id, external_id) : l'enregistrement du compte
+        // échouait (23505) et, le compte existant, le job entier — à chaque exécution tant que l'annonce restait dans
+        // la fenêtre de recherche.
+        Siren first = Siren.Create("732829320").Value;
+        Siren second = Siren.Create("356000000").Value;
+        string announcementId = $"BODACC-{Guid.NewGuid():N}";
+        User user = NewUser();
+        await SeedAsync(async db =>
+        {
+            await db.Users.AddAsync(user);
+            await db.CompanyFavorites.AddRangeAsync(
+                CompanyFavorite.Mark(user.Id, first, "Alpha", DateTimeOffset.UtcNow),
+                CompanyFavorite.Mark(user.Id, second, "Beta", DateTimeOffset.UtcNow));
+        });
+        await using WebApplicationFactory<Program> host = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IBodaccProvider>();
+                services.AddSingleton<IBodaccProvider>(new FakeBodaccProvider(announcementId, first, second));
+            }));
+
+        Result<BodaccPollSummary> result = await SendAsync(host, new PollBodaccForFavoritesCommand());
+
+        result.IsSuccess.Should().BeTrue();
+        (await QueryAsync(db => db.FavoriteEvents.CountAsync(
+                favoriteEvent => favoriteEvent.UserId == user.Id && favoriteEvent.ExternalId == announcementId)))
+            .Should().Be(1);
     }
 
     private static async Task<TResponse> SendAsync<TResponse>(
