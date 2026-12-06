@@ -9,7 +9,7 @@ public sealed record RefreshFavoritesCommand : IRequest<Result<FavoriteRefreshSu
 /// <summary>
 /// Bilan d'un cycle, journalisé par le job. Les compteurs mesurent le travail effectué, y compris pour un compte
 /// supprimé pendant son traitement (ses alertes sont déjà publiées) ; <paramref name="UsersSkipped"/> compte ces
-/// comptes, dont les écritures ont été abandonnées (<c>PerUserSaver</c>, <c>docs/17</c> §11).
+/// comptes, dont les écritures ont été abandonnées (<c>PerUserSaver</c>, <c>docs/17</c> §12).
 /// </summary>
 public sealed record FavoriteRefreshSummary(
     int UsersProcessed,

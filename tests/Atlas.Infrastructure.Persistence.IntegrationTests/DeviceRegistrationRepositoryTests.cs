@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Atlas.Infrastructure.Persistence.IntegrationTests;
 
 /// <summary>
-/// Transfert d'un token push au compte connecté sur l'appareil (F-020, <c>docs/17</c> §11) : l'enregistrement de
+/// Transfert d'un token push au compte connecté sur l'appareil (F-020, <c>docs/17</c> §12) : l'enregistrement de
 /// l'ancien compte est supprimé par une requête ensembliste, qui ne touche que le token donné détenu par un AUTRE
 /// compte et n'échoue pas si l'enregistrement lu a disparu entre-temps.
 /// </summary>

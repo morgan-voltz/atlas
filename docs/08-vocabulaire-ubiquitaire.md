@@ -806,8 +806,8 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Tri | `SortOrder` | Enum `Ascending` / `Descending` |
 | Période temporelle | `DateRange` | Value object avec `From` et `To` |
 | Lien (URL) | `Uri` natif .NET | Pas de wrapper custom |
-| Abandon des écritures en attente | `IUnitOfWork.DiscardPendingChanges` | Après un enregistrement en échec qu'un traitement par lots choisit d'écarter : les écritures en attente ne sont plus suivies, donc plus retentées (`docs/17` §11) |
-| Enregistrement par compte dans un job de fond | `PerUserSaver` | Enregistre les écritures d'un compte ; compte supprimé entre-temps → écritures abandonnées, job poursuivi ; compte toujours présent → exception relancée (`docs/17` §11) |
+| Abandon des écritures en attente | `IUnitOfWork.DiscardPendingChanges` | Après un enregistrement en échec qu'un traitement par lots choisit d'écarter : les écritures en attente ne sont plus suivies, donc plus retentées (`docs/17` §12) |
+| Enregistrement par compte dans un job de fond | `PerUserSaver` | Enregistre les écritures d'un compte ; compte supprimé entre-temps → écritures abandonnées, job poursuivi ; compte toujours présent → exception relancée (`docs/17` §12) |
 
 ### 12.3 Conventions d'audit
 

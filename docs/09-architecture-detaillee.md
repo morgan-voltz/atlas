@@ -407,7 +407,7 @@ public interface ICompanyRepository
 | `IFeedSourceRepository` | Sources de veille suivies |
 | `IFeedItemRepository` | Items de veille |
 | `IVeilleSubscriptionRepository` | Abonnements à des VeillePacks |
-| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos ; `DiscardPendingChanges` écarte les écritures d'un enregistrement en échec dans un traitement par lots (jobs de fond, `docs/17` §11) |
+| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos ; `DiscardPendingChanges` écarte les écritures d'un enregistrement en échec dans un traitement par lots (jobs de fond, `docs/17` §12) |
 
 ### 5.2 Sources externes (lecture de données métier)
 

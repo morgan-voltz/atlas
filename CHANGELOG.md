@@ -1003,7 +1003,7 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     (400 au lieu de 500 après le fetch). Restent possibles (non déterministes) : les courses
     entre deux insertions concurrentes d'une même valeur unique, et l'échec de tout le
     `feed-polling` quand une règle est supprimée pendant son évaluation (préexistant). Détail :
-    `docs/17` §11.
+    `docs/17` §12.
 
 ### Sécurité
 

@@ -5,7 +5,7 @@
 
 **Version** : 1.3
 **Date de l'audit** : 1ᵉʳ juin 2026
-**Date de dernière mise à jour** : 6 décembre 2026 (addenda §10 et §11)
+**Date de dernière mise à jour** : 6 décembre 2026 (addenda §10 et §12)
 
 ---
 
@@ -26,7 +26,7 @@
 - [8. État final & recommandations](#8-état-final--recommandations)
 - [9. Addendum du 25 septembre 2026 — dépendances vulnérables (NuGet Audit)](#9-addendum-du-25-septembre-2026--dépendances-vulnérables-nuget-audit)
 - [10. Addendum du 6 décembre 2026 — jeton d'accès d'un compte supprimé (500 → 401)](#10-addendum-du-6-décembre-2026--jeton-daccès-dun-compte-supprimé-500--401)
-- [11. Addendum du 6 décembre 2026 — erreurs 500 évitables (contraintes violées de façon prévisible)](#11-addendum-du-6-décembre-2026--erreurs-500-évitables-contraintes-violées-de-façon-prévisible)
+- [12. Addendum du 6 décembre 2026 — erreurs 500 évitables (contraintes violées de façon prévisible)](#12-addendum-du-6-décembre-2026--erreurs-500-évitables-contraintes-violées-de-façon-prévisible)
 
 ---
 
@@ -159,7 +159,7 @@ Chaque lot a été livré sur une branche dédiée, mergé en *squash* après CI
 3. **F5** : si un modèle de menace « accès en écriture à la base » devient pertinent, introduire un format de chiffrement versionné permettant d'ajouter l'AAD sans casser les données existantes.
 4. **Régression** : les comportements ajoutés sont couverts par des tests (unitaires + intégration Docker pour les requêtes EF et la résilience). Conserver cette couverture lors des évolutions des composants cités.
 5. **Révocation de session (§10)** : avant toute prod multi-instance, brancher un backend partagé pour `IUserStatusCache` (ou régler `Auth:UserStatusCacheDuration` à zéro) ; *security stamp* pour révoquer aussi les access tokens d'un compte **actif** (reset de mot de passe, désactivation 2FA).
-6. **Erreurs 500 évitables (§11)** : traiter les courses *check-then-insert* restantes (deux requêtes concurrentes, violation d'index unique) par un traitement uniforme plutôt qu'au cas par cas ; rendre l'évaluation des règles de veille tolérante à une règle supprimée par son propriétaire en cours de job (aujourd'hui tout le `feed-polling` échoue).
+6. **Erreurs 500 évitables (§12)** : traiter les courses *check-then-insert* restantes (deux requêtes concurrentes, violation d'index unique) par un traitement uniforme plutôt qu'au cas par cas ; rendre l'évaluation des règles de veille tolérante à une règle supprimée par son propriétaire en cours de job (aujourd'hui tout le `feed-polling` échoue).
 
 ---
 
@@ -240,7 +240,7 @@ Le contrôle strict double les allers-retours SQL des endpoints les plus légers
 
 ---
 
-## 11. Addendum du 6 décembre 2026 — erreurs 500 évitables (contraintes violées de façon prévisible)
+## 12. Addendum du 6 décembre 2026 — erreurs 500 évitables (contraintes violées de façon prévisible)
 
 > Suite du §10 (même série de correctifs), registre **A04 — Insecure Design** (`docs/04`, tableau OWASP) : une contrainte de la base n'est pas une validation, sa violation prévisible doit être anticipée — par une règle métier, une borne de saisie ou un traitement par lots qui isole le compte fautif. Le transfert du token push touche aussi la confidentialité entre comptes (**A01**).
 

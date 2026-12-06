@@ -17,7 +17,7 @@ namespace Atlas.Api.IntegrationTests;
 
 /// <summary>
 /// Erreurs 500 évitables sur des chemins authentifiés : contraintes de la base violées de façon prévisible par une
-/// requête légitime (<c>docs/17</c> §11). Chaque scénario répondait 500 avant correctif.
+/// requête légitime (<c>docs/17</c> §12). Chaque scénario répondait 500 avant correctif.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class AvoidableServerErrorsTests(AtlasApiFactory factory)

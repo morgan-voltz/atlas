@@ -175,7 +175,7 @@ public sealed class EvaluateFeedRulesHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.UsersSkipped.Should().Be(1);
-        result.Value!.RulesTriggered.Should().Be(2, "l'alerte du compte effacé est déjà publiée (docs/17 §11)");
+        result.Value!.RulesTriggered.Should().Be(2, "l'alerte du compte effacé est déjà publiée (docs/17 §12)");
         _unitOfWork.Received(1).DiscardPendingChanges();
         await _unitOfWork.Received(2).SaveChangesAsync(Arg.Any<CancellationToken>());
         otherRule.LastEvaluatedAt.Should().Be(Now);
