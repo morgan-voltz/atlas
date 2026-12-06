@@ -16,8 +16,10 @@ internal sealed class DeleteAccountHandler(IUserRepository userRepository, IUser
         await userRepository.DeleteAsync(userId, cancellationToken);
 
         // Révocation des access tokens encore valides : l'état « actif » retenu pour valider les sessions est
-        // oublié, la requête suivante relit la base (compte absent → 401). Après la suppression (sinon une requête
-        // concurrente pourrait re-retenir l'état actif) et sans annulation : la suppression est déjà effective.
+        // oublié, la requête suivante relit la base (compte absent → 401). Après la suppression : invalider avant
+        // laisserait une requête concurrente relire « actif » entre les deux et le re-retenir ; une lecture commencée
+        // avant l'invalidation, elle, n'est pas retenue (contrat d'IUserStatusCache.GetOrLoadAsync). Sans
+        // annulation : la suppression est déjà effective.
         await statusCache.InvalidateAsync(userId, CancellationToken.None);
 
         // Idempotent : si le compte n'existe plus, la demande est considérée satisfaite.

@@ -1,7 +1,9 @@
 # ADR-010 — Authentification utilisateur hexagonale custom
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé le 6 décembre 2026** (révocation des sessions)
 **Date** : 27 mai 2026
+
+> **Amendement (6 décembre 2026)** — La révocation immédiate des access tokens ne passe plus par une liste noire Redis : la session (compte existant **et** `Active`) est revérifiée à chaque requête authentifiée. Détail en fin de document (§ « Amendement — 6 décembre 2026 ») et dans `docs/17` §10.
 
 ## Contexte
 

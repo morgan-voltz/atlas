@@ -48,6 +48,8 @@ internal static class ErrorHttpMapping
         "users.email_not_verified" => StatusCodes.Status403Forbidden,
         "users.account_locked" => StatusCodes.Status423Locked,
         "users.invalid_refresh_token" => StatusCodes.Status401Unauthorized,
+        // Défensif : aujourd'hui jamais renvoyé en corps (une session révoquée est refusée par le challenge JwtBearer,
+        // sans ProblemDetails) ; un endpoint qui le renverrait un jour répondrait 401, pas le 400 par défaut.
         "users.session_revoked" => StatusCodes.Status401Unauthorized,
         "users.not_found" => StatusCodes.Status404NotFound,
         "users.two_factor_already_enabled" => StatusCodes.Status409Conflict,

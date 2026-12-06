@@ -961,13 +961,18 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   **500** (violation de clé étrangère vers `users`), les lectures servaient des listes vides. La
   validation du jeton vérifie désormais que le compte existe et est `Active` (`ValidateSessionQuery`,
   règle `UserStatus.AllowsSession()`) : sinon **401** `WWW-Authenticate: Bearer error="invalid_token"`
-  sur tous les endpoints protégés ; le refresh d'un compte non actif est refusé. Coût absorbé par un
-  cache court de l'état des comptes (`IUserStatusCache`, adapter `InMemoryUserStatusCache`,
-  `Auth:UserStatusCacheDuration` = 30 s, invalidé à la suppression du compte). Filet
-  `RevokedSessionMiddleware` : un compte supprimé pendant une requête (course, autre instance) donne
-  401, jamais 500. Le lockout ne révoque pas les sessions (anti déni de service). Nouveau projet
-  `Atlas.Infrastructure.Cache.UnitTests` (ajouté à `ci.yml`). Détail, options comparées et mesures :
-  `docs/17` §10.
+  sur tous les endpoints protégés ; le refresh et la vérification 2FA d'un compte non actif sont
+  refusés. Coût absorbé par un cache court de l'état des comptes (`IUserStatusCache`, adapter
+  `InMemoryUserStatusCache`, `Auth:UserStatusCacheDuration` = 30 s, invalidé à la suppression du
+  compte ; un état lu avant l'invalidation n'est pas retenu). Filet `RevokedSessionMiddleware` : une
+  requête authentifiée dont le compte disparaît en cours de route (course, autre instance) reçoit 401
+  au lieu de 500 quand son écriture échoue — insertion liée au compte (clé étrangère) ou mise à jour
+  d'une ligne effacée en cascade (`DbUpdateConcurrencyException`) ; un handler qui relit d'abord le
+  compte répond 404 `users.not_found`. Hors filet (pas d'utilisateur authentifié) : les chemins
+  anonymes d'émission de jetons (login, refresh, vérification 2FA) peuvent encore répondre 500 si le
+  compte est effacé pendant la requête (course préexistante). Le lockout ne révoque pas les sessions
+  (anti déni de service). Nouveau projet `Atlas.Infrastructure.Cache.UnitTests` (ajouté à `ci.yml`).
+  Détail, options comparées, mesures et limites : `docs/17` §10.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

@@ -5,7 +5,7 @@
 > Toute évolution d'une décision se fait dans le fichier ADR concerné (statut, date, amendement).
 
 **Version** : 2.0
-**Date de dernière mise à jour** : 1ᵉʳ juin 2026
+**Date de dernière mise à jour** : 6 décembre 2026 (amendement d'ADR-010 — révocation des sessions)
 **Statut** : décisions figées ; nouvelles décisions ajoutées comme fichiers ADR au fil de l'eau.
 
 ---
@@ -68,8 +68,8 @@ Le projet propose une **alternative open source** qui :
 
 ### Authentification & délégation
 
-- **[ADR-010 — Authentification utilisateur hexagonale custom](ADR/ADR-010-auth-utilisateur-custom.md)** ✅
-  Auth maison : Argon2id, **JWT RS256** courts, refresh tokens rotatifs, 2FA TOTP.
+- **[ADR-010 — Authentification utilisateur hexagonale custom](ADR/ADR-010-auth-utilisateur-custom.md)** ✅ *(amendé le 6 décembre 2026 — révocation des sessions)*
+  Auth maison : Argon2id, **JWT RS256** courts, refresh tokens rotatifs, 2FA TOTP. Révocation : session (compte existant et actif) revérifiée à chaque requête, plutôt qu'une liste noire Redis.
 - **[ADR-011 — Exposition agentique (MCP) & OAuth 2.1](ADR/ADR-011-exposition-agentique-oauth.md)** ✅ *(mise en œuvre différée à F-052)*
   L'accès agentique (MCP) passe par une **autorisation déléguée OAuth 2.1** (scopes, consentement, révocation) — jamais les credentials utilisateur.
 

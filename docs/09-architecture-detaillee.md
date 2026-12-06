@@ -973,6 +973,7 @@ Les préoccupations transverses : implémentées comme middleware, decorators, b
 ### 10.6 Authentification & autorisation
 
 - **Authentification** : JWT Bearer émis par `Atlas.Api`
+- **Validation de session à chaque requête** : une fois le JWT validé cryptographiquement, `SessionValidationJwtBearerEvents` (`JwtBearerEvents.TokenValidated`) envoie `ValidateSessionQuery` — compte existant et `Active` (`UserStatus.AllowsSession()`), état lu via le cache court `IUserStatusCache` — ; sinon 401 `invalid_token`. Filet `RevokedSessionMiddleware` pour un compte effacé pendant la requête. Cf. ADR-010 (amendement) et `docs/17` §10.
 - **Autorisation** : policies ASP.NET Core (`UserMustOwnResourcePolicy`)
 - **Multi-tenant credentials** : `ICurrentUserService` accès au UserId courant et déchiffrement on-demand des credentials INPI
 
