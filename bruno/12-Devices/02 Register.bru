@@ -50,5 +50,7 @@ docs {
   F-020 — Enregistre un device pour les notifications push.
   Plateformes : `FcmAndroid`, `ApnsIos`, `WindowsWns`, `MacOsApns`.
   Upsert sur le token : un renvoi du même token rafraîchit `LastSeenAt` sans créer de doublon.
+  Un token encore enregistré par un AUTRE compte lui est réattribué : nouvel `id`, 200
+  (auparavant 500, cf. docs/17 §11).
   Le token n'est jamais renvoyé dans les listes — seul `id` revient ici (capturé dans `deviceId`).
 }
