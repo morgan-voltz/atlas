@@ -64,9 +64,9 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification. |
+| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). |
 | `GET` | `/auth/verify-email?userId=&token=` | 🔓 | Active le compte à partir du lien email. |
-| `POST` | `/auth/resend-verification` | 🔓 🚦 | Renvoie le lien de vérification. Body `{ email }`. **Réponse uniforme** (anti-énumération) : 200 même si l'email est inconnu ou déjà vérifié. |
+| `POST` | `/auth/resend-verification` | 🔓 🚦 | Renvoie un lien de vérification neuf (valable 24 h). Body `{ email }`. **Réponse uniforme** (anti-énumération) : 200 même si l'email est inconnu ou déjà vérifié. |
 | `POST` | `/auth/forgot-password` | 🔓 🚦 | Demande de réinitialisation. Body `{ email }`. **Réponse uniforme** : 200 même si l'email est inconnu. Envoie un lien (expire sous 1 h). |
 | `POST` | `/auth/reset-password` | 🔓 🚦 | Réinitialise le mot de passe. Body `{ userId, token, newPassword }` (mdp ≥ 12). Token à usage unique ; **révoque toutes les sessions actives**. |
 | `POST` | `/auth/login` | 🔓 🚦 | Authentification mot de passe. Body `{ email, password }`. Retourne soit `{ accessToken, expiresAt }` + cookie refresh, soit `{ twoFactorRequired: true, challengeToken }`. |

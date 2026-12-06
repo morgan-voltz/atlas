@@ -1035,6 +1035,13 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   portant le même code, une seule aboutit. La colonne est exclue des enregistrements de l'agrégat
   `User` (pas de *lost update*). Bruno `10-2FA-Flow` adapté (un pas neuf par étape). Constat annexe,
   non corrigé : les codes de secours ne sont pas à usage unique en concurrence. Détail : `docs/17` §11.
+- **Lien de vérification d'email valable 24 jours au lieu de 24 h (6 décembre 2026)** :
+  `Auth:EmailVerificationTokenLifetime` valait `"24:00:00"`, que `TimeSpan` lit « j:hh:mm » dès que la
+  première composante atteint 24, soit 24 jours ; ramené à `"1.00:00:00"`. Inspection de toutes les
+  durées des `appsettings*.json` (les autres sont correctes ; `Auth:AccessTokenLifetime` n'est lue
+  nulle part, doublon de `Jwt:AccessTokenMinutes`) et verrou de régression `ConfigurationDurationsTests`
+  sur la configuration réelle de l'API, avec une garde contre toute durée « h:mm:ss » d'au moins 24 h.
+  Les liens déjà émis gardent leur échéance. Détail : `docs/17` §11.2.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

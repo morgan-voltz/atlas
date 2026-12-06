@@ -145,7 +145,7 @@ Une exploration avait classé comme **« Critique »** un *fallback silencieux* 
 | [#151](https://github.com/Morgan-Voltz/atlas/pull/151) | E5b | Timeline — pagination keyset (curseur), supprime le plafond de fusion et le sur-fetch |
 | [#162](https://github.com/morgan-voltz/atlas/pull/162) | 9 | Dépendances — advisories NuGet Audit (4 paquets), Dependabot, run CI hebdomadaire, nightly INPI sur 5433 (addendum §9, 25 septembre 2026) |
 | à venir (`fix/auth-jeton-compte-supprime`) | 10 | Sécurité — révocation des sessions d'un compte supprimé ou suspendu (500 → 401), cache d'état des comptes, filet FK (addendum §10, 6 décembre 2026) |
-| à venir (`fix/auth-totp-rejeu`) | 11 | Sécurité — anti-rejeu TOTP : compare-and-set du dernier pas accepté par compte (addendum §11, 6 décembre 2026) |
+| à venir (`fix/auth-totp-rejeu`) | 11 | Sécurité — anti-rejeu TOTP : compare-and-set du dernier pas accepté par compte ; lien de vérification d'email valable 24 h (et non 24 jours) (addendum §11, 6 décembre 2026) |
 
 Chaque lot a été livré sur une branche dédiée, mergé en *squash* après CI verte (build Release + tests unitaires + tests d'architecture + tests d'intégration Docker), conformément à la Definition of Done (`CLAUDE.md`).
 
@@ -271,3 +271,23 @@ Le contrôle strict double les allers-retours SQL des endpoints les plus légers
 
 **Dettes connues / suites.**
 - **Codes de secours, usage unique non garanti en concurrence** (constaté lors de cet audit, hors périmètre du correctif) : ils sont à usage unique en séquence (`GetActiveByHashAsync` filtre `used_at IS NULL`), mais `VerifyTwoFactorHandler` lit le code actif, le marque utilisé puis l'enregistre par un `UPDATE … WHERE id = @id` sans condition sur `used_at`. Sonde (8 contextes simultanés, même séquence que le handler) : 8 consommations sur 8 du même code. Portée limitée — il faut le mot de passe et un code de secours ; au pire une session de plus —, mais même famille que le rejeu TOTP. Piste : même compare-and-set (`UPDATE two_factor_recovery_codes SET used_at = @now WHERE user_id = @u AND code_hash = @h AND used_at IS NULL`, une ligne touchée ⇒ code accepté).
+
+### 11.2 Durée de validité du lien de vérification d'email (24 jours au lieu de 24 h)
+
+**Constat.** `appsettings.json` déclarait `"Auth:EmailVerificationTokenLifetime": "24:00:00"`. Le binder de configuration convertit un `TimeSpan` par `TimeSpan.Parse` (culture invariante), qui lit « [j.]hh:mm[:ss] » : dès que la première composante atteint 24, il bascule sur « j:hh:mm ». « 24:00:00 » vaut donc **24 jours**, en silence (« 25:30:00 », lui, ferait échouer le démarrage). Le défaut du code (`AuthSettings`, 24 h) était écrasé : les liens de vérification émis à l'inscription et au renvoi (`RegisterUserHandler`, `ResendVerificationHandler`) restaient valables 24 jours. Constaté sur une API locale : `email_verification_token_expires_at − created_at` = `24 days` avant correctif, `1 day` après.
+
+**Inspection de toutes les durées** (`appsettings*.json` de l'API ; ceux d'`Atlas.Web` et d'`Atlas.Web.Client` n'en contiennent aucune, les autres durées sont des entiers `*Seconds` / `*Minutes`) :
+
+| Clé | Valeur | Lue comme | Attendu | Remarque |
+|---|---|---|---|---|
+| `Auth:EmailVerificationTokenLifetime` | `24:00:00` → **`1.00:00:00`** | 24 jours → 24 h | 24 h | corrigée |
+| `Auth:RefreshTokenLifetime` | `30.00:00:00` | 30 jours | 30 jours | |
+| `Auth:AccessTokenLifetime` | `00:15:00` | 15 min | 15 min | liée à `AuthSettings` mais **lue nulle part** : la durée effective de l'access token est `Jwt:AccessTokenMinutes` (15) |
+| `Auth:LockoutDuration` | `00:15:00` | 15 min | 15 min | |
+| `Auth:UserStatusCacheDuration` | `00:00:30` | 30 s | 30 s | |
+| `Auth:PasswordResetTokenLifetime` | absente | défaut du code, 1 h | 1 h | |
+| `Inpi:TokenLifetimeFallback` | `01:00:00` | 1 h | 1 h | |
+
+**Correctif.** `"1.00:00:00"`, et un verrou de régression, `ConfigurationDurationsTests` (intégration) : la configuration réelle de l'API, liée comme au démarrage par l'hôte de test, donne les durées attendues pour `Auth:*`, `Jwt:AccessTokenMinutes` et `Inpi:TokenLifetimeFallback` ; une garde générique parcourt tous les `appsettings*.json` de l'API et refuse toute valeur « h:mm[:ss] » dont la première composante atteint 24, clés futures comprises. Contre-épreuve : avec `24:00:00`, les deux tests échouent (« Expected 1d, but found 24d » ; clé désignée par la garde).
+
+**Hors correctif.** Les liens déjà émis gardent l'échéance calculée à leur émission (24 jours au plus) : pas de reprise de données. Pour les ramener à 24 h sur une base existante (préprod), il suffit de borner leur échéance : `UPDATE users SET email_verification_token_expires_at = LEAST(email_verification_token_expires_at, now() + interval '24 hours') WHERE email_verification_token_expires_at IS NOT NULL;`. `Auth:AccessTokenLifetime`, sans effet, reste à supprimer ou à brancher sur `JwtIssuer` (doublon de `Jwt:AccessTokenMinutes`).
