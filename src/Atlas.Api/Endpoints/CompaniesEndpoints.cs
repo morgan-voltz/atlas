@@ -22,7 +22,7 @@ internal static class CompaniesEndpoints
         // F-013 — actes et bilans. Le téléchargement ne prend que l'id (opaque, issu de la liste) : la famille
         // acte/bilan, qui choisit la route INPI, et la confidentialité sont résolues côté serveur dans la liste
         // du SIREN (cf. DownloadCompanyAttachmentHandler) — 404 si l'id n'y figure pas, 403 si non public.
-        // Rate limiting dédié (M3) : 2 appels INPI (liste + téléchargement) et un PDF en mémoire par requête.
+        // Rate limiting dédié (M3) : 2 appels INPI (liste + téléchargement) par requête ; le PDF est servi en flux.
         group.MapGet("/{siren}/attachments", GetAttachmentsAsync);
         group.MapGet("/{siren}/attachments/{attachmentId}/download", DownloadAttachmentAsync)
             .RequireRateLimiting(RateLimitOptions.ExpensivePolicy);
@@ -71,6 +71,7 @@ internal static class CompaniesEndpoints
         string attachmentId,
         CurrentUser user,
         ISender sender,
+        HttpContext httpContext,
         CancellationToken ct)
     {
         Result<AttachmentContent> result =
@@ -82,8 +83,26 @@ internal static class CompaniesEndpoints
         }
 
         AttachmentContent content = result.Value!;
-        // Streamé directement vers le client. ASP.NET dispose le stream à la fin de la réponse.
-        return Results.Stream(content.Stream, content.ContentType, content.FileName);
+        // Streamé vers le client au fil de la lecture INPI (docs/17 §17) : la pièce n'est jamais en mémoire.
+        return Results.Stream(
+            async body =>
+            {
+                await using Stream source = content.Stream;
+                try
+                {
+                    await source.CopyToAsync(body, httpContext.RequestAborted);
+                }
+                catch (Exception exception) when (exception is IOException or OperationCanceledException)
+                {
+                    // Source coupée après le premier Kio (INPI muet, trop lent, plafond franchi), déjà journalisée par
+                    // l'adapter — ou client parti : le 200 est parti, un 502 n'est plus possible. La réponse est
+                    // interrompue (comme Results.Stream sur un flux) : le client voit un téléchargement incomplet,
+                    // jamais un fichier tronqué présenté comme complet.
+                    httpContext.Abort();
+                }
+            },
+            content.ContentType,
+            content.FileName);
     }
 
     private static async Task<IResult> DownloadReportPdfAsync(

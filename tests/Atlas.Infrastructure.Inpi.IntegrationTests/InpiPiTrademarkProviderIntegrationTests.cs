@@ -521,7 +521,8 @@ public sealed class InpiPiTrademarkProviderIntegrationTests : IDisposable
     public async Task GetTrademarkImage_returns_bytes_with_content_type()
     {
         StubLogin();
-        byte[] png = [0x89, 0x50, 0x4E, 0x47];
+        // Signature PNG complète (8 octets) : les 4 premiers seuls ne suffisent plus (docs/17 §17).
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
         _server
             .Given(Request.Create().WithPath("/services/apidiffusion/api/marques/image/4001234").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "image/png").WithBody(png));

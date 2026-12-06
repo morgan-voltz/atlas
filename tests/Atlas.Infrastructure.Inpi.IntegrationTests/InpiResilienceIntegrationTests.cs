@@ -3,11 +3,14 @@ using System.Text;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Companies.Attachments;
 using Atlas.Domain.Inpi;
+using Atlas.Domain.IntellectualProperty;
 using Atlas.Infrastructure.Inpi;
+using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Shared.Result;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -118,6 +121,46 @@ public sealed class InpiResilienceIntegrationTests : IDisposable
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("inpi.unavailable");
+    }
+
+    [Fact]
+    public async Task A_pi_search_slower_than_the_resilience_budget_returns_unavailable_instead_of_throwing()
+    {
+        // docs/17 §17 : côté PI, la TimeoutRejectedException du pipeline n'était pas capturée — HTTP 500 sur
+        // GET /trademarks et /patents au lieu du 502 documenté.
+        _server
+            .Given(Request.Create().WithPath("/auth/login").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Set-Cookie", "access_token=abc-token; Path=/; HttpOnly", "XSRF-TOKEN=xsrf-123; Path=/"));
+        _server
+            .Given(Request.Create().WithPath("/services/apidiffusion/api/marques/search").UsingPost())
+            .RespondWith(JsonResponse(200, """{"results":[],"total":0}""").WithDelay(SlowerThanTheTotalBudget));
+        IIntellectualPropertyProvider provider =
+            BuildServices(ShortTimeoutSeconds).GetRequiredService<IIntellectualPropertyProvider>();
+
+        var elapsed = Stopwatch.StartNew();
+        Result<PagedResult<TrademarkSummary>> result = await provider.SearchTrademarksAsync(
+            new TrademarkSearchQuery("nike", 1, 20), Credentials, CancellationToken.None);
+        elapsed.Stop();
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        elapsed.Elapsed.Should().BeLessThan(SlowerThanTheTotalBudget, "c'est le budget du pipeline qui coupe l'appel");
+    }
+
+    [Fact]
+    public void Read_limits_that_are_not_strictly_positive_are_refused_by_the_options_validation()
+    {
+        // Un plafond ou un délai nul couperait toutes les lectures INPI : refusé dès la résolution des options
+        // (ValidateOnStart le fait au démarrage de l'API).
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Inpi:MaxDocumentBytes"] = "0" })
+            .Build();
+        ServiceProvider services = new ServiceCollection().AddInpiInfrastructure(configuration).BuildServiceProvider();
+
+        Action resolve = () => _ = services.GetRequiredService<IOptions<InpiOptions>>().Value;
+
+        resolve.Should().Throw<OptionsValidationException>().WithMessage("*MaxDocumentBytes*");
     }
 
     private ServiceProvider BuildServices(int timeoutSeconds)

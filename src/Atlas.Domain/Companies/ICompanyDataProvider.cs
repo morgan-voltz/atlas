@@ -34,7 +34,9 @@ public interface ICompanyDataProvider
     /// Téléchargement binaire d'une pièce obtenue par <see cref="GetAttachmentsAsync"/> (F-013). Sa famille
     /// (<see cref="CompanyAttachment.Type"/>) détermine la source : actes et bilans ont des routes INPI
     /// distinctes. Une pièce confidentielle n'est jamais téléchargée
-    /// (<see cref="AttachmentErrors.Confidential"/>). Le caller doit disposer le <see cref="AttachmentContent.Stream"/>.
+    /// (<see cref="AttachmentErrors.Confidential"/>). Le caller doit disposer le
+    /// <see cref="AttachmentContent.Stream"/>, remis dès que le début du document est vérifié : sa lecture peut encore
+    /// échouer (<see cref="IOException"/>).
     /// </summary>
     Task<Result<AttachmentContent>> DownloadAttachmentAsync(
         Siren siren,

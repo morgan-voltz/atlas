@@ -496,7 +496,7 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
         new(CreateHttpClient(), Options.Create(new InpiOptions()), _tokenCache, _authLog);
 
     private RneCompanyProvider CreateCompanyProvider() =>
-        new(CreateHttpClient(), CreateAuthProvider(), _tokenCache, _rneLog);
+        new(CreateHttpClient(), CreateAuthProvider(), _tokenCache, Options.Create(new InpiOptions()), _rneLog);
 
     private void StubLogin(
         int statusCode = 200,

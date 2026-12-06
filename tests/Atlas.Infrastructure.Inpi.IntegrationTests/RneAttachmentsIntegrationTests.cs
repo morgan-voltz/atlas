@@ -375,8 +375,11 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
 
     private static Siren ParseSiren(string value) => Atlas.Domain.Companies.Siren.Create(value).Value!;
 
-    /// <summary>Provider contre le WireMock ; <paramref name="rneHandler"/> remplace le transport RNE (pas sso/login).</summary>
-    private RneCompanyProvider CreateProvider(HttpMessageHandler? rneHandler = null)
+    /// <summary>
+    /// Provider contre le WireMock ; <paramref name="rneHandler"/> remplace le transport RNE (pas sso/login),
+    /// <paramref name="options"/> les bornes par défaut.
+    /// </summary>
+    private RneCompanyProvider CreateProvider(HttpMessageHandler? rneHandler = null, InpiOptions? options = null)
     {
         var baseAddress = new Uri(_server.Url! + "/");
         var authClient = new HttpClient { BaseAddress = baseAddress };
@@ -384,12 +387,13 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
             ? new HttpClient { BaseAddress = baseAddress }
             : new HttpClient(rneHandler) { BaseAddress = baseAddress };
         var tokenCache = new InpiTokenCache(new MemoryCache(new MemoryCacheOptions()));
+        IOptions<InpiOptions> inpiOptions = Options.Create(options ?? new InpiOptions());
         var authProvider = new InpiAuthenticationProvider(
             authClient,
-            Options.Create(new InpiOptions()),
+            inpiOptions,
             tokenCache,
             NullLogger<InpiAuthenticationProvider>.Instance);
-        return new RneCompanyProvider(rneClient, authProvider, tokenCache, _log);
+        return new RneCompanyProvider(rneClient, authProvider, tokenCache, inpiOptions, _log);
     }
 
     private void StubLogin() =>
