@@ -43,10 +43,11 @@ L'API démarre en environnement `Development` :
   fin de dossier (`DELETE /account` : la cascade RGPD efface favoris, abonnements, packs, likes,
   signalements, credentials INPI…). Un dossier passe seul, dans n'importe quelle combinaison et
   deux fois de suite. **Aucune étape manuelle.**
-- **Aucune fuite de session entre dossiers.** En début de dossier, `accessToken` est vidé et le
-  cookie de refresh `atlas_refresh` du dossier précédent est retiré du cookie jar. Le jeton est
-  capturé uniquement sur succès et vidé en cas d'échec : une étape ratée fait échouer la suite du
-  dossier en 401, jamais avec le jeton d'un autre compte ni un `Bearer {{accessToken}}` littéral.
+- **Aucune fuite de session entre dossiers.** En début de dossier, `accessToken` est vidé ; à chaque
+  création de compte jetable, le cookie de refresh `atlas_refresh` du compte précédent est retiré
+  du cookie jar. Le jeton est capturé uniquement sur succès et vidé en cas d'échec : une étape
+  ratée fait échouer la suite du dossier en 401, jamais avec le jeton d'un autre compte ni un
+  `Bearer {{accessToken}}` littéral.
 - **Nettoyage même après un échec.** Si une étape intermédiaire ratée (refresh, défi 2FA) a vidé
   `accessToken`, le nettoyage supprime quand même le compte avec son dernier jeton valide
   (`cleanupToken`, tenu à jour par le post-script de collection). Les gardes INPI ne bloquent
@@ -60,8 +61,8 @@ Le script de collection [`collection.bru`](collection.bru) s'exécute avant celu
 
 | Aide | Rôle |
 |---|---|
-| `atlas.createVerifiedAccount(emailVar, prefix, tokenVar)` | Compte jetable vérifié (inscription → token de dev → vérification) ; vide `tokenVar` d'abord (pour `accessToken` : `atlas.resetSession()`), pose l'email dans `emailVar`. La requête qui l'appelle (`POST /auth/login`) se connecte et capture le jeton. |
-| `atlas.resetSession()` | Début de dossier : vide `accessToken` et `cleanupToken`, retire `atlas_refresh` du cookie jar (dossiers qui s'inscrivent eux-mêmes : `01-Auth`, `09-Flows`, `10-2FA-Flow`, `90-INPI-E2E-CI`). |
+| `atlas.createVerifiedAccount(emailVar, prefix, tokenVar)` | Compte jetable vérifié (inscription → token de dev → vérification) ; vide `tokenVar` d'abord (pour `accessToken` : `atlas.resetSession()`) et retire toujours le cookie de refresh du compte précédent, pose l'email dans `emailVar`. La requête qui l'appelle (`POST /auth/login`) se connecte et capture le jeton. |
+| `atlas.resetSession()` | Début de dossier : vide `accessToken` et `cleanupToken`, retire `atlas_refresh` du cookie jar (`atlas.forgetRefreshCookie()`) ; appelée aussi par les dossiers qui s'inscrivent eux-mêmes (`01-Auth`, `09-Flows`, `10-2FA-Flow`, `90-INPI-E2E-CI`). |
 | `atlas.prepareCleanup()` | Pré-script des nettoyages du compte principal : jeton courant, sinon `cleanupToken` ; sautée si le compte n'a jamais été connecté. |
 | `atlas.skip(message)` | Saute la requête : `bru.runner.skipRequest()` dans le Runner et le CLI, erreur qui annule l'envoi pour un « Send » isolé de l'app. |
 | `atlas.verifyAccount(email)` / `atlas.login(email, tokenVar)` | Vérifie / connecte un compte existant (nettoyage d'un compte laissé non vérifié). |

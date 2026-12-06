@@ -71,13 +71,9 @@ script:pre-request {
       return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000000)}@atlas.test`;
     },
 
-    // Début de dossier : rien n'est hérité d'un dossier précédent. Vide le jeton du compte principal
-    // (`accessToken`) et son jeton de nettoyage (`cleanupToken`), et retire du cookie jar le cookie
-    // de refresh `atlas_refresh` du dernier compte connecté (sinon il part avec les requêtes du
-    // dossier suivant, avant son propre login).
-    async resetSession() {
-      bru.setVar("accessToken", "");
-      bru.setVar("cleanupToken", "");
+    // Retire du cookie jar le cookie de refresh `atlas_refresh` du dernier compte connecté : sinon
+    // il part avec les requêtes suivantes, avant le login du compte suivant (session étrangère).
+    async forgetRefreshCookie() {
       try {
         const jar = bru.cookies && typeof bru.cookies.jar === "function" ? bru.cookies.jar() : null;
         if (jar && typeof jar.deleteCookie === "function") {
@@ -86,6 +82,14 @@ script:pre-request {
       } catch (error) {
         console.log(`[atlas] cookie atlas_refresh non purgé : ${error && error.message ? error.message : error}`);
       }
+    },
+
+    // Début de dossier : rien n'est hérité d'un dossier précédent. Vide le jeton du compte principal
+    // (`accessToken`) et son jeton de nettoyage (`cleanupToken`), et retire le cookie de refresh.
+    async resetSession() {
+      bru.setVar("accessToken", "");
+      bru.setVar("cleanupToken", "");
+      await this.forgetRefreshCookie();
     },
 
     // Confirme l'email d'un compte en attente : GET /dev/verification-token (Development
@@ -108,15 +112,17 @@ script:pre-request {
 
     // Crée un compte jetable VÉRIFIÉ (inscription → token de dev → vérification) et pose son
     // email dans la variable runtime `emailVar` (mot de passe : {{password}}). Vide d'abord
-    // `tokenVar` (pour le compte principal `accessToken` : toute la session, cf. resetSession) :
-    // si une étape échoue, la suite du dossier part sans jeton (401) au lieu de réutiliser celui
-    // d'un autre compte. La requête appelante (POST /auth/login) se connecte ensuite et capture le
-    // jeton.
+    // `tokenVar` (pour le compte principal `accessToken` : toute la session, cf. resetSession) et,
+    // dans tous les cas, le cookie de refresh du compte précédent (un sous-dossier comme
+    // `08-Scenarios/Lockout` peut être joué avant le premier compte de son dossier) : si une étape
+    // échoue, la suite du dossier part sans jeton (401) au lieu de réutiliser celui d'un autre
+    // compte. La requête appelante (POST /auth/login) se connecte ensuite et capture le jeton.
     async createVerifiedAccount(emailVar, prefix, tokenVar = "accessToken") {
       if (tokenVar === "accessToken") {
         await this.resetSession();
       } else {
         bru.setVar(tokenVar, "");
+        await this.forgetRefreshCookie();
       }
       bru.setVar(emailVar, "");
       if (this.skipped) return null;
@@ -251,6 +257,7 @@ docs {
   - **`atlas.createVerifiedAccount(emailVar, prefix, tokenVar)`** : compte jetable vérifié
     (inscription → `GET /dev/verification-token` → vérification), session préalablement remise à
     zéro.
-  - **`atlas.resetSession()`**, **`atlas.prepareCleanup()`**, **`atlas.skip(message)`**,
-    **`atlas.verifyAccount(email)`**, **`atlas.login(email, tokenVar)`**, **`atlas.totp(secret)`**.
+  - **`atlas.resetSession()`**, **`atlas.forgetRefreshCookie()`**, **`atlas.prepareCleanup()`**,
+    **`atlas.skip(message)`**, **`atlas.verifyAccount(email)`**, **`atlas.login(email, tokenVar)`**,
+    **`atlas.totp(secret)`**.
 }
