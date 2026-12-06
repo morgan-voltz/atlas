@@ -16,15 +16,12 @@ internal sealed class DeleteFeedRuleHandler(
         var userId = new UserId(request.UserId);
         var ruleId = new FeedRuleId(request.RuleId);
 
+        // La règle d'un autre utilisateur est traitée comme inexistante (même principe que F-049) : même réponse
+        // qu'un identifiant inconnu, pour ne pas confirmer qu'un id de règle existe.
         FeedRule? rule = await rules.GetByIdAsync(ruleId, cancellationToken);
-        if (rule is null)
+        if (rule is null || rule.UserId != userId)
         {
             return Result.Fail(VeilleErrors.FeedRuleNotFound);
-        }
-
-        if (!rule.UserId.Equals(userId))
-        {
-            return Result.Fail(VeilleErrors.FeedRuleForbidden);
         }
 
         await rules.RemoveAsync(rule, cancellationToken);

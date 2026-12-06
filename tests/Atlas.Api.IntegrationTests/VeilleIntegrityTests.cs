@@ -12,8 +12,8 @@ namespace Atlas.Api.IntegrationTests;
 
 /// <summary>
 /// Intégrité de la veille, de bout en bout avec des comptes réels : format et espace de noms des codes de packs
-/// utilisateurs, en-tête <c>Location</c> de leur création et compteur de likes maintenu à la suppression d'un
-/// compte.
+/// utilisateurs, en-tête <c>Location</c> de leur création, règles de surveillance d'autrui traitées comme inexistantes
+/// (principe F-049) et compteur de likes maintenu à la suppression d'un compte.
 /// </summary>
 /// <remarks>
 /// Abonnements amorcés directement en base : créer une source par l'API exige un fetch RSS réel (cf.
@@ -63,6 +63,38 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
         (await followed.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()
             .Select(pack => pack.GetProperty("code").GetString())
             .Should().Contain(code);
+    }
+
+    [Fact]
+    public async Task Feed_rule_of_another_user_is_indistinguishable_from_an_unknown_one()
+    {
+        TestUser owner = await RegisterAsync("proprietaire");
+        TestUser other = await RegisterAsync("tiers");
+        HttpResponseMessage created = await owner.Client.PostAsJsonAsync(
+            "/feed/rules",
+            new { name = "Règle privée", keywordPattern = "atlas", notifyEmail = true, notifyPush = false });
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        Guid ruleId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        Guid unknownId = Guid.NewGuid();
+        var update = new { name = "Détournée", keywordPattern = "x", notifyEmail = true, notifyPush = false, isActive = false };
+
+        Problem patchOwned = await ProblemAsync(await other.Client.PatchAsJsonAsync($"/feed/rules/{ruleId}", update));
+        Problem patchUnknown = await ProblemAsync(await other.Client.PatchAsJsonAsync($"/feed/rules/{unknownId}", update));
+        Problem deleteOwned = await ProblemAsync(await other.Client.DeleteAsync($"/feed/rules/{ruleId}"));
+        Problem deleteUnknown = await ProblemAsync(await other.Client.DeleteAsync($"/feed/rules/{unknownId}"));
+
+        // 404 identique à un identifiant inconnu (statut, code, message) : plus de 403 révélant que l'id existe.
+        patchOwned.Status.Should().Be(HttpStatusCode.NotFound);
+        patchOwned.Code.Should().Be("veille.feed_rule_not_found");
+        patchOwned.Should().Be(patchUnknown);
+        deleteOwned.Status.Should().Be(HttpStatusCode.NotFound);
+        deleteOwned.Should().Be(deleteUnknown);
+
+        // La règle du propriétaire est intacte.
+        JsonElement rules = await (await owner.Client.GetAsync("/feed/rules")).Content.ReadFromJsonAsync<JsonElement>();
+        JsonElement rule = rules.EnumerateArray().Single(candidate => candidate.GetProperty("id").GetGuid() == ruleId);
+        rule.GetProperty("name").GetString().Should().Be("Règle privée");
+        rule.GetProperty("isActive").GetBoolean().Should().BeTrue();
     }
 
     [Fact]
@@ -152,5 +184,23 @@ public sealed class VeilleIntegrityTests(AtlasApiFactory factory)
             .Single(pack => pack.GetProperty("code").GetString() == code)
             .GetProperty("likesCount").GetInt32();
 
+    private static async Task<Problem> ProblemAsync(HttpResponseMessage response)
+    {
+        string raw = await response.Content.ReadAsStringAsync();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return new Problem(response.StatusCode, Code: null, Detail: null);
+        }
+
+        using JsonDocument document = JsonDocument.Parse(raw);
+        JsonElement body = document.RootElement;
+        return new Problem(
+            response.StatusCode,
+            body.TryGetProperty("code", out JsonElement code) ? code.GetString() : null,
+            body.TryGetProperty("detail", out JsonElement detail) ? detail.GetString() : null);
+    }
+
     private sealed record TestUser(HttpClient Client, Guid Id);
+
+    private sealed record Problem(HttpStatusCode Status, string? Code, string? Detail);
 }

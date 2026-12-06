@@ -46,7 +46,7 @@ public sealed class DeleteFeedRuleHandlerTests
     }
 
     [Fact]
-    public async Task Handle_returns_forbidden_when_caller_is_not_owner()
+    public async Task Handle_returns_not_found_when_rule_belongs_to_another_user()
     {
         var ownerId = new UserId(Guid.NewGuid());
         FeedRule rule = FeedRule.Create(ownerId, "Privée", "X", null, null, true, false, Now).Value!;
@@ -55,8 +55,11 @@ public sealed class DeleteFeedRuleHandlerTests
         Result result = await CreateHandler().Handle(
             new DeleteFeedRuleCommand(Guid.NewGuid(), rule.Id.Value), CancellationToken.None);
 
+        // La règle d'autrui est traitée comme inexistante (principe F-049) : même erreur qu'un id inconnu, pas de 403
+        // qui confirmerait que l'identifiant existe.
         result.IsFailure.Should().BeTrue();
-        result.Error!.Code.Should().Be("veille.feed_rule_forbidden");
+        result.Error.Should().Be(VeilleErrors.FeedRuleNotFound);
         await _rules.DidNotReceive().RemoveAsync(Arg.Any<FeedRule>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 }

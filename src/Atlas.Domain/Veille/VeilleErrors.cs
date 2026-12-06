@@ -30,8 +30,6 @@ public static class VeilleErrors
 
     public static readonly DomainError FeedRuleNotFound = new FeedRuleNotFoundError();
 
-    public static readonly DomainError FeedRuleForbidden = new FeedRuleForbiddenError();
-
     public static readonly DomainError VeillePackImmutable = new VeillePackImmutableError();
 
     public static readonly DomainError VeillePackForbidden = new VeillePackForbiddenError();
@@ -80,9 +78,6 @@ public static class VeilleErrors
 
     private sealed record FeedRuleNotFoundError()
         : DomainError("veille.feed_rule_not_found", "Règle de surveillance introuvable.");
-
-    private sealed record FeedRuleForbiddenError()
-        : DomainError("veille.feed_rule_forbidden", "Vous n'êtes pas autorisé à modifier cette règle.");
 
     private sealed record VeillePackImmutableError()
         : DomainError("veille.veille_pack_immutable", "Un pack système ne peut pas être modifié par l'utilisateur.");

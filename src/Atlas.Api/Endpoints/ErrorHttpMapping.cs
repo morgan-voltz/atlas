@@ -82,7 +82,6 @@ internal static class ErrorHttpMapping
         "veille.veille_pack_immutable" => StatusCodes.Status409Conflict,
         "veille.veille_pack_code_already_used" => StatusCodes.Status409Conflict,
         "veille.source_blocked" => StatusCodes.Status403Forbidden,
-        "veille.feed_rule_forbidden" => StatusCodes.Status403Forbidden,
         "veille.veille_pack_forbidden" => StatusCodes.Status403Forbidden,
         "veille.fetch_failed" => StatusCodes.Status502BadGateway,
         "favorites.company_already_favorite" => StatusCodes.Status409Conflict,
