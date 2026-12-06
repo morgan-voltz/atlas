@@ -155,7 +155,7 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
     [MemberData(nameof(UndecodableInpiBodies.Variants), MemberType = typeof(UndecodableInpiBodies))]
     public async Task Authenticate_returns_unavailable_when_the_sso_login_token_is_undecodable(string variant)
     {
-        // DTO typé : le désérialiseur signale lui-même la chaîne non décodable (JsonException), comme le RNE.
+        // DTO typé : le désérialiseur signale lui-même la chaîne non décodable (JsonException) — même issue que le RNE.
         StubUndecodable(Request.Create().WithPath("/sso/login").UsingPost(), variant, """{"token":"%VALEUR%"}""");
 
         Result<InpiSession> result = await CreateAuthProvider()
