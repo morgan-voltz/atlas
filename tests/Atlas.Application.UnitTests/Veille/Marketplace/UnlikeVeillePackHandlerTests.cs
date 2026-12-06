@@ -70,4 +70,61 @@ public sealed class UnlikeVeillePackHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.veille_pack_not_found");
     }
+
+    // ---- F-049 : visibilité ----
+
+    [Theory]
+    [InlineData(PackAccessCase.System)]
+    [InlineData(PackAccessCase.PublicOfOther)]
+    [InlineData(PackAccessCase.OwnPrivate)]
+    public async Task Handle_is_idempotent_without_like_on_pack_visible_to_caller(PackAccessCase accessCase)
+    {
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "p");
+        _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
+        _likes.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>()).Returns((VeillePackLike?)null);
+
+        Result result = await CreateHandler().Handle(
+            new UnlikeVeillePackCommand(caller.Value, "p"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(PackAccessCase.PrivateOfOther)]
+    [InlineData(PackAccessCase.InactiveSystem)]
+    [InlineData(PackAccessCase.InactivePublicOfOther)]
+    public async Task Handle_returns_not_found_without_like_on_pack_invisible_to_caller(PackAccessCase accessCase)
+    {
+        // Un 204 « idempotent » sur le brouillon d'autrui le distinguerait d'un code inconnu (404).
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "p");
+        _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
+        _likes.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>()).Returns((VeillePackLike?)null);
+
+        Result result = await CreateHandler().Handle(
+            new UnlikeVeillePackCommand(caller.Value, "p"), CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
+        await _likes.DidNotReceive().RemoveAsync(Arg.Any<VeillePackLike>(), Arg.Any<CancellationToken>());
+        await _packs.DidNotReceive().DecrementLikesAsync(Arg.Any<VeillePackId>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_removes_own_like_even_after_author_unpublished_the_pack()
+    {
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(PackAccessCase.PublicOfOther, caller, code: "p");
+        _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
+        _likes.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>())
+            .Returns(VeillePackLike.Create(pack.Id, caller, Now));
+        pack.Unpublish(); // liké quand il était public, repassé en brouillon depuis
+
+        Result result = await CreateHandler().Handle(
+            new UnlikeVeillePackCommand(caller.Value, "p"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue("retirer sa propre donnée ne révèle rien que l'appelant ne sache déjà");
+        await _likes.Received(1).RemoveAsync(Arg.Any<VeillePackLike>(), Arg.Any<CancellationToken>());
+        await _packs.Received(1).DecrementLikesAsync(pack.Id, Arg.Any<CancellationToken>());
+    }
 }

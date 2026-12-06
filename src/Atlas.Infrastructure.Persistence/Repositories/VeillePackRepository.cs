@@ -8,9 +8,11 @@ namespace Atlas.Infrastructure.Persistence.Repositories;
 internal sealed class VeillePackRepository(AtlasDbContext dbContext) : IVeillePackRepository
 {
     // Les Items sont une collection possédée : EF Core les charge automatiquement avec le pack.
-    public async Task<IReadOnlyList<VeillePack>> GetActiveAsync(CancellationToken ct = default) =>
+    // Catalogue F-042 : packs système uniquement. Filtrer sur IsActive seul exposait au catalogue les
+    // brouillons (Private) et les packs publiés de tous les utilisateurs (F-049).
+    public async Task<IReadOnlyList<VeillePack>> GetActiveSystemPacksAsync(CancellationToken ct = default) =>
         await dbContext.VeillePacks
-            .Where(pack => pack.IsActive)
+            .Where(pack => pack.IsActive && pack.Visibility == VeillePackVisibility.System)
             .OrderBy(pack => pack.Name)
             .ToListAsync(ct);
 

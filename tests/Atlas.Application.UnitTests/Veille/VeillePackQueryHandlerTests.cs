@@ -25,7 +25,7 @@ public sealed class VeillePackQueryHandlerTests
     [Fact]
     public async Task GetVeilleCatalog_maps_packs_with_source_count()
     {
-        _packRepo.GetActiveAsync(Arg.Any<CancellationToken>()).Returns(new[] { Pack("cabinet-pi", 3) });
+        _packRepo.GetActiveSystemPacksAsync(Arg.Any<CancellationToken>()).Returns(new[] { Pack("cabinet-pi", 3) });
 
         Result<IReadOnlyList<VeillePackDto>> result =
             await new GetVeilleCatalogHandler(_packRepo).Handle(new GetVeilleCatalogQuery(), CancellationToken.None);
@@ -34,6 +34,64 @@ public sealed class VeillePackQueryHandlerTests
         result.Value.Should().ContainSingle();
         result.Value![0].Code.Should().Be("cabinet-pi");
         result.Value![0].SourceCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task GetVeilleCatalog_exposes_only_active_system_packs_even_if_repository_returns_others()
+    {
+        // F-049 : le catalogue F-042 listait les brouillons de tous les utilisateurs. La requête est désormais
+        // restreinte aux packs système ; le handler refiltre en défense en profondeur.
+        var someone = UserId.New();
+        VeillePack[] allCases = Enum.GetValues<PackAccessCase>()
+            .Select(accessCase => VeillePackFixtures.Build(accessCase, someone, code: accessCase.ToString()))
+            .ToArray();
+        _packRepo.GetActiveSystemPacksAsync(Arg.Any<CancellationToken>()).Returns(allCases);
+
+        Result<IReadOnlyList<VeillePackDto>> result =
+            await new GetVeilleCatalogHandler(_packRepo).Handle(new GetVeilleCatalogQuery(), CancellationToken.None);
+
+        result.Value!.Select(dto => dto.Code).Should().Equal("system");
+    }
+
+    [Fact]
+    public async Task GetMyVeillePacks_lists_only_enrolled_packs_still_visible_to_the_user()
+    {
+        var userId = UserId.New();
+        var packs = Enum.GetValues<PackAccessCase>()
+            .Select(accessCase => VeillePackFixtures.Build(accessCase, userId, code: accessCase.ToString()))
+            .ToList();
+        var enrollments = packs.Select(pack => VeillePackEnrollment.Create(userId, pack.Id, 1, Now)).ToList();
+        _enrollmentRepo.GetByUserAsync(userId, Arg.Any<CancellationToken>()).Returns(enrollments);
+        foreach (VeillePack pack in packs)
+        {
+            _packRepo.GetByIdAsync(pack.Id, Arg.Any<CancellationToken>()).Returns(pack);
+        }
+
+        Result<IReadOnlyList<MyVeillePackDto>> result =
+            await new GetMyVeillePacksHandler(_enrollmentRepo, _packRepo).Handle(
+                new GetMyVeillePacksQuery(userId.Value), CancellationToken.None);
+
+        result.Value!.Select(dto => dto.Code).Should().BeEquivalentTo("system", "publicofother", "ownprivate");
+    }
+
+    [Fact]
+    public async Task GetMyVeillePacks_hides_pack_from_third_party_adherent_once_author_unpublishes()
+    {
+        var adherent = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(PackAccessCase.PublicOfOther, adherent, code: "communautaire");
+        _enrollmentRepo.GetByUserAsync(adherent, Arg.Any<CancellationToken>())
+            .Returns(new[] { VeillePackEnrollment.Create(adherent, pack.Id, 1, Now) });
+        _packRepo.GetByIdAsync(pack.Id, Arg.Any<CancellationToken>()).Returns(pack);
+        var handler = new GetMyVeillePacksHandler(_enrollmentRepo, _packRepo);
+
+        Result<IReadOnlyList<MyVeillePackDto>> beforeUnpublish =
+            await handler.Handle(new GetMyVeillePacksQuery(adherent.Value), CancellationToken.None);
+        pack.Unpublish();
+        Result<IReadOnlyList<MyVeillePackDto>> afterUnpublish =
+            await handler.Handle(new GetMyVeillePacksQuery(adherent.Value), CancellationToken.None);
+
+        beforeUnpublish.Value.Should().ContainSingle();
+        afterUnpublish.Value.Should().BeEmpty("le brouillon d'autrui n'est plus exposé, même à un ancien adhérent");
     }
 
     [Fact]

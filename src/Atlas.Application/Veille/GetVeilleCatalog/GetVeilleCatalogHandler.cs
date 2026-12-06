@@ -11,9 +11,13 @@ internal sealed class GetVeilleCatalogHandler(IVeillePackRepository packReposito
         GetVeilleCatalogQuery request,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<VeillePack> packs = await packRepository.GetActiveAsync(cancellationToken);
+        IReadOnlyList<VeillePack> packs = await packRepository.GetActiveSystemPacksAsync(cancellationToken);
 
+        // Défense en profondeur : le catalogue F-042 n'expose que les packs système actifs, même si le
+        // repository en renvoyait d'autres. Les packs utilisateurs publiés ont leur propre catalogue
+        // (GET /veille/packs/community) et un brouillon n'est visible que de son auteur (/mine/authored).
         IReadOnlyList<VeillePackDto> dtos = packs
+            .Where(pack => pack.IsSystemPack && pack.IsActive)
             .Select(pack => new VeillePackDto(pack.Code, pack.Name, pack.Description, pack.Version, pack.SourceIds.Count))
             .ToList();
 

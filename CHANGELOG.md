@@ -956,6 +956,15 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `Atlas.Infrastructure.Storage.UnitTests` ; le nightly `bruno-inpi-e2e` expose Postgres sur 5433
   (port de la factory design-time et du harness `docs/13` — il n'avait jamais passé l'étape de
   migration). Détail : `docs/17` §9.
+- **Contrôle d'accès des packs de veille (F-049, 6 décembre 2026)** : le catalogue F-042
+  `GET /veille/packs` listait les brouillons (`Private`) de tous les utilisateurs et `apply` / `sync`
+  permettaient d'adopter le brouillon d'autrui. Règle de visibilité unique dans le domaine
+  (`VeillePack.IsVisibleTo` : pack actif et système, publié, ou brouillon de l'appelant) appliquée à
+  toute la surface : catalogue F-042 restreint aux packs système (`GetActiveSystemPacksAsync`) ;
+  `apply`, `sync`, `/mine`, `like`, `unlike`, `report`, `publish`, `unpublish` traitent un pack non
+  visible comme inexistant (`404 veille.veille_pack_not_found`, sans `403` ni `not_public` révélant un
+  brouillon). Un adhérent dont le pack est dépublié perd l'accès au pack mais garde ses abonnements.
+  Détail : fiche F-049 § « Règles de visibilité », `docs/11`.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de
