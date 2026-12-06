@@ -403,7 +403,7 @@ public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
 
         public Task<Result<AttachmentContent>> DownloadAttachmentAsync(
             Siren siren,
-            string attachmentId,
+            CompanyAttachment attachment,
             InpiAccessCredentials credentials,
             CancellationToken ct = default) =>
             throw new NotSupportedException();
