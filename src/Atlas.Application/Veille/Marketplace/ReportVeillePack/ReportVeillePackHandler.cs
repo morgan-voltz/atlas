@@ -18,12 +18,15 @@ internal sealed class ReportVeillePackHandler(
         var userId = new UserId(request.UserId);
         string normalizedCode = (request.Code ?? string.Empty).Trim().ToLowerInvariant();
 
+        // Visibilité d'abord (F-049) : le brouillon d'un autre utilisateur ou un pack désactivé reçoit la même
+        // réponse qu'un code inconnu — « not_public » révélerait l'existence du brouillon.
         VeillePack? pack = await packRepository.GetByCodeAsync(normalizedCode, cancellationToken);
-        if (pack is null)
+        if (pack is null || !pack.IsVisibleTo(userId))
         {
             return Result.Fail(VeilleErrors.VeillePackNotFound);
         }
 
+        // Pack visible mais hors marketplace (pack système, ou brouillon de l'appelant) : rien à modérer.
         if (pack.Visibility != VeillePackVisibility.Public)
         {
             return Result.Fail(VeilleErrors.VeillePackNotPublic);

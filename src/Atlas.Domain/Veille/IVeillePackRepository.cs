@@ -5,10 +5,20 @@ namespace Atlas.Domain.Veille;
 
 public interface IVeillePackRepository
 {
-    Task<IReadOnlyList<VeillePack>> GetActiveAsync(CancellationToken ct = default);
+    /// <summary>
+    /// Catalogue F-042 — packs <b>système</b> actifs uniquement, triés par nom. Ne renvoie jamais de pack
+    /// utilisateur (F-049), quelle que soit sa visibilité : les packs publiés ont leur propre catalogue
+    /// (<see cref="GetPublicMarketplaceAsync"/>) et un brouillon n'est visible que de son auteur.
+    /// </summary>
+    Task<IReadOnlyList<VeillePack>> GetActiveSystemPacksAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// Lecture brute par code, <b>sans contrôle de visibilité</b> : avant d'exposer ou d'utiliser le pack pour
+    /// le compte d'un utilisateur, l'appelant applique <see cref="VeillePack.IsVisibleTo"/>.
+    /// </summary>
     Task<VeillePack?> GetByCodeAsync(string code, CancellationToken ct = default);
 
+    /// <summary>Lecture brute par identifiant, <b>sans contrôle de visibilité</b> (cf. <see cref="GetByCodeAsync"/>).</summary>
     Task<VeillePack?> GetByIdAsync(VeillePackId id, CancellationToken ct = default);
 
     Task<bool> ExistsByCodeAsync(string code, CancellationToken ct = default);
