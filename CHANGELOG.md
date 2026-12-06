@@ -1129,6 +1129,30 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
     supprimé.
   Détail : `docs/17` §13, `docs/11` (« Codes de pack », `/feed/rules`).
+- **Lectures INPI bornées et contenu servi (7 décembre 2026)** :
+  - **Corps lus sans délai ni plafond** : le délai du pipeline de résilience ne couvrait que l'attente des
+    en-têtes ; `HttpClient` lisait ensuite le corps sans délai (`Timeout` infini) et jusqu'à 2 Gio — un INPI qui
+    cale après ses en-têtes bloquait la requête, ou un job (F-014, F-019), jusqu'à son annulation. Les adapters
+    RNE, `sso/login` et PI n'attendent plus que les en-têtes (`ResponseHeadersRead`) ; chaque corps est lu par
+    `InpiBodyStream` sous des bornes configurables (`Inpi:MaxJsonBodyBytes` 64 Mio, `MaxImageBytes` 10 Mio,
+    `MaxDocumentBytes` 100 Mio ; inactivité `TimeoutSeconds`, attente cumulée d'une pièce
+    `DocumentTimeoutSeconds` 300 s ; valeurs validées au démarrage). Au-delà : `502 inpi.unavailable`, `Warning`
+    sans contenu.
+  - **Streaming des PDF (F-013/F-014)** : la pièce n'est plus chargée en mémoire ; elle est remise dès son premier
+    Kio vérifié (`%PDF-`), puis lue à la demande. Un téléchargement unitaire répond 502 tant que rien n'est servi ;
+    une coupure de l'INPI au-delà interrompt la réponse (téléchargement incomplet côté client, jamais un fichier
+    tronqué présenté comme complet). Le bulk F-014 recopie chaque pièce dans un tampon disque avant de l'archiver :
+    une coupure n'écarte qu'elle, l'archive reste intacte. Un bilan de RENAULT (6,4 Mo) passe avec les bornes par
+    défaut.
+  - **Image de marque (F-007)** : le `Content-Type` INPI était relayé sans contrôle (une page HTML de WAF aurait été
+    servie en `text/html`). Seuls JPEG, PNG, GIF, WebP, BMP et TIFF sont acceptés — type annoncé **et** signature —,
+    servis sous le type de leur signature ; sinon `502 inpi.unavailable`. Un 204 donne `404
+    trademarks.image_not_found`. La requête d'image demande ces seuls types (`Accept`).
+  - **Noms d'entrées ZIP (F-014)** : assainis par liste blanche (`[A-Za-z0-9._-]`, sans point de tête ni de queue,
+    100 caractères au plus) au lieu de `Path.GetInvalidFileNameChars()`, qui sous Linux laissait passer `\` et `:`.
+  - **Rejets Polly côté PI** : délai dépassé ou circuit ouvert remontaient en exception (HTTP 500 sur `/trademarks`
+    et `/patents`) ; désormais `502 inpi.unavailable`, comme côté RNE.
+  Détail, bornes et limites : `docs/17` §17, `docs/11`, `docs/04` §5.10.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

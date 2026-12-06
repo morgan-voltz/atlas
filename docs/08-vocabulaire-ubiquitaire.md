@@ -811,6 +811,8 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Lien (URL) | `Uri` natif .NET | Pas de wrapper custom |
 | Abandon des écritures en attente | `IUnitOfWork.DiscardPendingChanges` | Après un enregistrement en échec qu'un traitement par lots choisit d'écarter : les écritures en attente ne sont plus suivies, donc plus retentées (`docs/17` §12) |
 | Enregistrement par compte dans un job de fond | `PerUserSaver` | Enregistre les écritures d'un compte ; compte supprimé entre-temps → écritures abandonnées, job poursuivi ; compte toujours présent → exception relancée (`docs/17` §12) |
+| Lecture bornée d'un corps de réponse INPI | `InpiBodyStream` (bornes : `InpiReadLimits`) | Corps lu en flux sous plafond de taille, délai d'inactivité et budget d'attente cumulée de l'INPI (temps du consommateur exclu) ; borne atteinte ou transport coupé → `InpiBodyReadException` (une `IOException`), journalisée une fois sans contenu (`docs/17` §17) |
+| Format d'image de marque accepté | `TrademarkImageFormat` | Liste blanche JPEG, PNG, GIF, WebP, BMP, TIFF : type annoncé par l'INPI **et** signature (nombre magique) vérifiés ; type servi = celui de la signature (`docs/17` §17) |
 
 ### 12.3 Conventions d'audit
 
@@ -1098,6 +1100,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `FormeJuridique` | §5.4 |
 | `GraphEdge` | §12.12 |
 | `IDocumentFactExtractor` (port) | §12.11 |
+| `InpiBodyStream` | §12.2 |
 | `InpiCredentials` | §4.4 |
 | `Integrity` | §12.9 |
 | `IntellectualPropertyAsset` | §6.1 |
@@ -1125,6 +1128,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Timeline` | §9.6 |
 | `TraversalPolicy` | §12.12 |
 | `Trademark` | §6.2 |
+| `TrademarkImageFormat` | §12.2 |
 | `TvaNumber` | §3.6 |
 | `UniteLegale` | §5.2 |
 | `User` | §4.1 |

@@ -118,7 +118,7 @@ Cf. [`InpiEndpoints.cs`](../src/Atlas.Api/Endpoints/InpiEndpoints.cs).
 |---|---|---|
 | `inpi.invalid_credentials` | 400 | Test `/sso/login` refusé |
 | `inpi.api_access_not_allowed` | 403 | Compte INPI sans droit API |
-| `inpi.unavailable` | 502 | RNE injoignable, en erreur ou trop lent (budget du pipeline de résilience dépassé) ; réponse `/sso/login` illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ou sans jeton — jamais une 500 |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur ou trop lent (budget du pipeline de résilience dépassé) ; réponse `/sso/login` illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7), sans jeton, au-delà du plafond JSON (64 Mio) ou pas reçue en entier dans `Inpi:TimeoutSeconds` (docs/17 §17) — jamais une 500 |
 | `inpi.not_connected` | 409 | Aucun compte INPI lié (pour les endpoints qui en ont besoin) |
 
 ---
@@ -132,7 +132,7 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 | `GET` | `/companies?name=&page=&pageSize=` | 🔐 | Recherche par dénomination. Pagination. |
 | `GET` | `/companies/{siren}` | 🔐 | Fiche complète (identité, NAF, adresse, dirigeants…). Publie `SearchPerformedNotification`. |
 | `GET` | `/companies/{siren}/attachments` | 🔐 | F-013 — liste des actes et bilans (`{ id, type, name, depositedAt?, sizeBytes?, isConfidential }`), `type` ∈ `Acte` / `Bilan`. Pièces supprimées à la source exclues ; `isConfidential` = confidentialité INPI différente de `Public` (fail-safe : valeur absente ou inconnue comprise). |
-| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, toujours `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf` ; un corps INPI sans signature `%PDF-` n'est jamais relayé). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 2 appels INPI (liste + téléchargement), d'où la politique de rate limiting **`expensive`** (20 req/min/compte, M3 ; `429` au-delà). |
+| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, toujours `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf` ; un corps INPI sans signature `%PDF-` n'est jamais relayé). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 2 appels INPI (liste + téléchargement), d'où la politique de rate limiting **`expensive`** (20 req/min/compte, M3 ; `429` au-delà). **Servi en flux** (`Transfer-Encoding: chunked`, sans `Content-Length`), au fil de la lecture INPI, dès le premier Kio vérifié ; pièce de 100 Mio au plus (`Inpi:MaxDocumentBytes`). Une fois le `200` parti, une coupure de l'INPI (muet `Inpi:TimeoutSeconds`, attente cumulée au-delà de `Inpi:DocumentTimeoutSeconds`, plafond franchi) **interrompt la réponse** : le client doit traiter un téléchargement incomplet comme un échec (docs/17 §17). |
 | `GET` | `/companies/{siren}/report.pdf` | 🔐 | F-022 — rapport PDF (identité, NAF, adresse, dirigeants, documents). Rate limiting `expensive`. |
 
 | Code | HTTP | Sens |
@@ -142,7 +142,7 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 | `companies.attachment_not_found` | 404 | Id absent de la liste des pièces de ce SIREN (inconnu, supprimé à la source ou d'une autre entreprise), ou inconnu de l'INPI au téléchargement |
 | `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, fail-safe) : refus décidé par Atlas, sans appel de téléchargement INPI (seule la liste est relue) |
 | `inpi.api_access_not_allowed` | 403 | L'INPI refuse la liste ou le téléchargement d'une pièce listée `Public` (403 : « l'utilisateur authentifié n'a pas les habilitations nécessaires ») — compte INPI non habilité |
-| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse illisible — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu ou non pris en charge (UTF-7), chaîne lue non décodable (UTF-8 invalide, surrogate UTF-16 isolé : toute la fiche, la page de recherche ou la liste est alors indisponible) — de la fiche, de la recherche, de la liste ou de `/sso/login` ; fiche qui n'est pas un objet JSON ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse illisible — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu ou non pris en charge (UTF-7), chaîne lue non décodable (UTF-8 invalide, surrogate UTF-16 isolé : toute la fiche, la page de recherche ou la liste est alors indisponible) — de la fiche, de la recherche, de la liste ou de `/sso/login` ; fiche qui n'est pas un objet JSON ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF ; corps au-delà de son plafond (JSON 64 Mio ; pièce 100 Mio annoncée par `Content-Length` ou franchie avant le premier Kio) ou trop lent (JSON pas reçu en entier dans `Inpi:TimeoutSeconds` ; pièce muette avant son premier Kio) — docs/17 §17 |
 
 ---
 
@@ -154,13 +154,13 @@ Cf. [`TrademarksEndpoints.cs`](../src/Atlas.Api/Endpoints/TrademarksEndpoints.cs
 |---|---|---|---|
 | `GET` | `/trademarks?name=&page=&pageSize=` | 🔐 | Recherche par dénomination (INPI PI). |
 | `GET` | `/trademarks/{depositNumber}` | 🔐 | Notice détaillée (classes de Nice, dates, statut). |
-| `GET` | `/trademarks/{depositNumber}/image` | 🔐 | Proxy binaire de l'image/logo. |
+| `GET` | `/trademarks/{depositNumber}/image` | 🔐 | Proxy binaire de l'image/logo : **JPEG, PNG, GIF, WebP, BMP ou TIFF** seulement — type annoncé par l'INPI **et** signature du fichier vérifiés —, servie sous le type de sa signature (jamais l'en-tête INPI), 10 Mio au plus (`Inpi:MaxImageBytes`). Une page HTML, un SVG, un JSON… reçus en 200 donnent `502 inpi.unavailable` (docs/17 §17). |
 
 | Code | HTTP | Sens |
 |---|---|---|
 | `trademarks.not_found` | 404 | Numéro de dépôt inconnu |
-| `trademarks.image_not_found` | 404 | Pas d'image associée |
-| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable ou en erreur (statut non 2xx) ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ; notice `null` |
+| `trademarks.image_not_found` | 404 | Pas d'image associée (404 ou 204 de l'INPI) |
+| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable, en erreur (statut non 2xx), trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7), au-delà de son plafond (JSON 64 Mio, image 10 Mio) ou pas reçue en entier dans `Inpi:TimeoutSeconds` ; notice `null` ; image d'un type ou d'une signature non acceptés (docs/17 §17) |
 | `inpi.pi_unavailable` | 502 | **Prévu par l'ADR-018, pas encore émis par le code** (`inpi.unavailable` en attendant) : source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
 
 ---
@@ -179,7 +179,7 @@ Cf. [`PatentsEndpoints.cs`](../src/Atlas.Api/Endpoints/PatentsEndpoints.cs). �
 | `patents.invalid_publication_number` | 400 | Format invalide (longueur 4-32, lettres/chiffres/`-`/`.`/`/`) |
 | `patents.not_found` | 404 | Numéro de publication inconnu |
 | `patents.empty_search` | 400 | Aucun critère de recherche fourni |
-| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable ou en erreur (statut non 2xx) ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ; notice `null` |
+| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable, en erreur (statut non 2xx), trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7), au-delà de son plafond (JSON 64 Mio, image 10 Mio) ou pas reçue en entier dans `Inpi:TimeoutSeconds` ; notice `null` ; image d'un type ou d'une signature non acceptés (docs/17 §17) |
 | `inpi.pi_unavailable` | 502 | **Prévu par l'ADR-018, pas encore émis par le code** (`inpi.unavailable` en attendant) : source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
 
 ---
@@ -426,7 +426,7 @@ Cf. [`DownloadsEndpoints.cs`](../src/Atlas.Api/Endpoints/DownloadsEndpoints.cs).
 
 **TTL d'archive** : 24 h à compter de la création du job. Après expiration, `GET /archive` renvoie `410 Gone`.
 
-**Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Une pièce ou un SIREN qui échoue — erreur INPI, délai dépassé, exception inattendue — n'arrête pas les autres (best-effort, échecs journalisés côté serveur). Si les échecs ne laissent **aucune** pièce à archiver, le job passe `Failed` (`errorMessage` : nombre d'échecs + première erreur INPI) au lieu de livrer une archive vide.
+**Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Noms d'entrées assainis par **liste blanche**, quel que soit l'OS du serveur : `[A-Za-z0-9._-]`, tout autre caractère devient `_`, sans point de tête ni de queue, 100 caractères au plus (docs/17 §17). Une pièce ou un SIREN qui échoue — erreur INPI, délai dépassé, exception inattendue, **lecture de la pièce interrompue** (INPI muet, trop lent, plafond franchi : chaque pièce est lue en entier avant d'entrer dans l'archive, jamais tronquée) — n'arrête pas les autres (best-effort, échecs journalisés côté serveur). Si les échecs ne laissent **aucune** pièce à archiver, le job passe `Failed` (`errorMessage` : nombre d'échecs + première erreur INPI) au lieu de livrer une archive vide.
 
 | Code | HTTP | Sens |
 |---|---|---|
