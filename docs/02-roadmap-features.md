@@ -33,8 +33,9 @@ Légende : ✅ livré & vérifié · 🟡 livré, vérification partielle (cf. s
 ✅ via Bruno `90-INPI-E2E-CI` ; nightly rejoué le 25/09 avec les secrets du dépôt : 11/14 étapes
 vertes). ⚠️ **6 décembre 2026** : pour F-013/F-014, seule la *liste* des pièces était couverte — le
 *téléchargement* répondait 404 (route INPI inexistante) ; corrigé selon la doc INPI (routes
-`actes/{id}/download` et `bilans/{id}/download`, mapping fail-safe), revalidation réelle à faire :
-F-013 et F-014 repassent en 🟡 jusque-là. La **PI** (marques F-006/F-007, brevets F-015/F-016) reste **🟡 / bloquée**, et le blocage
+`actes/{id}/download` et `bilans/{id}/download`, mapping fail-safe) et **revalidé contre l'INPI réel
+le 6 décembre 2026** (un acte et un bilan de RENAULT téléchargés en PDF, harness Bruno `16`).
+F-014 (en masse) reste 🟡 tant qu'un job réel n'a pas été rejoué. La **PI** (marques F-006/F-007, brevets F-015/F-016) reste **🟡 / bloquée**, et le blocage
 a changé de nature : en mai, `search` répondait `405` (auth OK) ; depuis le **redéploiement de la
 passerelle `api-gateway.inpi.fr` le 29 juin**, **`auth/login` refuse le compte web** (`401 Invalid
 credentials`) alors que le même compte passe sur le RNE et sur le portail, dont le login est
@@ -57,7 +58,7 @@ Légende identique au tableau MVP 1.
 
 | Feature | Statut |
 |---|:--:|
-| F-013 Téléchargement individuel d'actes et bilans | 🟡 |
+| F-013 Téléchargement individuel d'actes et bilans | ✅ |
 | F-014 Téléchargement en masse de documents | 🟡 |
 | F-015 Recherche brevet par numéro | 🟡 |
 | F-016 Recherche brevet avancée (titre / inventeur / déposant) | 🟡 |
@@ -160,8 +161,8 @@ Pour chaque feature, on documente :
 
 > **Le MVP 2 intègre également le Cluster Veille (F-041 à F-050)**, qui est documenté dans une section dédiée plus bas. Le cluster veille est une **feature majeure différenciante** (cf. ADR-009) et constitue la moitié du périmètre fonctionnel de ce jalon.
 
-- [**F-013 — Téléchargement individuel d'actes et bilans**](features/F-013-telechargement-individuel-d-actes-et-bi.md) — Statut : 🟡 Backend implémenté (MVP 2, 29 mai 2026) ; téléchargement et mapping corrigés le 6 décembre 2026 (routes INPI actes/bilans), revalidation réelle à faire.
-- [**F-014 — Téléchargement en masse de documents — 🟡 MVP 2 (29 mai 2026)**](features/F-014-telechargement-en-masse-de-documents-mv.md) — Téléchargement corrigé le 6 décembre 2026 (routes INPI actes/bilans, best-effort réel, job `Failed` si rien n'a pu être archivé), revalidation réelle à faire.
+- [**F-013 — Téléchargement individuel d'actes et bilans**](features/F-013-telechargement-individuel-d-actes-et-bi.md) — Statut : 🟡 Backend implémenté (MVP 2, 29 mai 2026) ; téléchargement et mapping corrigés le 6 décembre 2026 (routes INPI actes/bilans), validés contre l'INPI réel le même jour (acte + bilan).
+- [**F-014 — Téléchargement en masse de documents — 🟡 MVP 2 (29 mai 2026)**](features/F-014-telechargement-en-masse-de-documents-mv.md) — Téléchargement corrigé le 6 décembre 2026 (routes INPI actes/bilans, best-effort réel, job `Failed` si rien n'a pu être archivé) ; téléchargement unitaire validé en réel, job en masse pas encore rejoué contre l'INPI réel.
 - [**F-015 — Recherche brevet par numéro**](features/F-015-recherche-brevet-par-numero.md) — Statut : ✅ Backend implémenté (MVP 2, commit `85ae014`).
 - [**F-016 — Recherche brevet par titre / inventeur / déposant**](features/F-016-recherche-brevet-par-titre-inventeur-de.md) — Statut : 🟡 Backend implémenté (MVP 2, 29 mai 2026).
 - [**F-017 — Favoris : suivi d'une entreprise**](features/F-017-favoris-suivi-d-une-entreprise.md) — Statut : ✅ Backend implémenté (MVP 2, 28 mai 2026).
