@@ -243,7 +243,7 @@ n'a aucun document confidentiel).
 | `inpiUsername` / `inpiPassword` | **Identifiants techniques API INPI**, lus dans `bruno/.env` |
 | `feedSourceUrl` | Flux RSS de test (.NET Blog, source seedée : aucun appel réseau à l'ajout) |
 | `packCode` | Pack système pour Apply / Sync (`cabinet-pi`, cf. `src/Atlas.Api/Veille/VeilleCatalog.cs`) |
-| `packSubscriptionId` / `userPackCode` | Abonnement source et code (unique) du pack utilisateur de `22` (runtime) |
+| `packSubscriptionId` / `userPackCode` | Abonnement source et code (unique, préfixe `u-` obligatoire) du pack utilisateur de `22` (runtime, généré par `05 Create user pack`) |
 | `deviceToken` / `devicePlatform` / `deviceId` | `12-Devices` (jeton push régénéré à chaque run, `deviceId` capturé) |
 | `feedItemId` / `subscriptionId` / `feedSourceId` / `ruleId` / `bulkJobId` / `manySirens` / `attachmentId` / `confidentialAttachmentId` | Capturés en cours de dossier (runtime) |
 

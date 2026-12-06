@@ -951,6 +951,17 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   `npx --yes @usebruno/cli@4.4.0 run -r --env Local --exclude-tags inpi-pi,inpi-rne` ; tests de
   non-régression des gardes sans API ni INPI : `tools/bruno-guards/check.sh` (faux serveur
   local) ; `docs/13` réécrit (Docker ou Podman, Testcontainers sous Podman, politique INPI).
+- ⚠️ **Rupture de contrat — packs utilisateurs et règles de surveillance (F-049, F-046 — 6 décembre 2026)**,
+  pour les clients de l'API :
+  - `POST /veille/packs/user` : le `code` doit commencer par `u-` et être bien formé (`[a-z0-9]` et tirets
+    simples, ≤ 64 caractères après normalisation `Trim` + minuscules), sinon `400 validation.failed` (erreur
+    sur `Code`) — y compris pour un code de pack système, qui répondait jusqu'ici `409`. L'en-tête `Location`
+    vaut `/veille/packs/mine/authored` (ancien `/veille/packs/user/{code}`, chemin sans `GET`).
+  - `PATCH` / `DELETE /feed/rules/{id}` sur la règle d'un autre compte : `404 veille.feed_rule_not_found` au
+    lieu de `403 veille.feed_rule_forbidden` (code supprimé).
+  Aucun client du dépôt (`Atlas.App`, `Atlas.Web.Client`) n'appelle ces endpoints ; la collection Bruno
+  autonome est alignée (`22-Veille-Marketplace/05` et `06`, `21-Feed-Rules/04` et `05`). Détail : section
+  « Sécurité » (intégrité de la veille), `docs/11`.
 
 ### Corrigé
 

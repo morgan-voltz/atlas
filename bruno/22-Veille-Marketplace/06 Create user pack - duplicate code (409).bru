@@ -33,7 +33,9 @@ assert {
 }
 
 docs {
-  F-049 — Cas négatif : code déjà utilisé (celui créé par « 05 ») → 409
-  `veille.veille_pack_code_already_used`. Seule couverture HTTP de ce code d'erreur (le test
-  d'intégration correspondant a été retiré au profit de Bruno, cf. `VeilleErrorMappingTests`).
+  F-049 — Cas négatif : code déjà utilisé (celui créé par « 05 », bien formé et dans l'espace `u-`)
+  → 409 `veille.veille_pack_code_already_used`. Seule couverture HTTP de ce code d'erreur (le test
+  d'intégration correspondant a été retiré au profit de Bruno, cf. `VeilleErrorMappingTests`). Un
+  code hors de l'espace `u-` ou mal formé est refusé avant tout contrôle d'unicité : 400
+  `validation.failed` (couvert par `VeilleIntegrityTests`).
 }
