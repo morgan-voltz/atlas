@@ -398,7 +398,7 @@ public interface ICompanyRepository
 | Port | Rôle |
 |---|---|
 | `IUserRepository` | CRUD utilisateurs ; anti-rejeu TOTP : consommation atomique du pas d'un code 2FA (`TryAcceptTwoFactorStepAsync`, compare-and-set, cf. `docs/17` §11.1) |
-| `ITwoFactorRecoveryCodeRepository` | Codes de secours 2FA (hashés) : génération, suppression, et consommation **atomique** d'un code (`TryConsumeAsync`, compare-and-set sur `used_at` — aucune lecture d'un code encore valable n'est offerte). Pour **accepter** un code, passer par `RecoveryCodeVerifier` (Application), seul appelant de la consommation (règle verrouillée par `DependencyRuleTests`, cf. `docs/17` §15) |
+| `ITwoFactorRecoveryCodeRepository` | Codes de secours 2FA (hashés) : génération, suppression, et consommation **atomique** d'un code (`TryConsumeAsync`, compare-and-set sur `used_at` — aucune lecture d'un code encore valable n'est offerte). Pour **accepter** un code, passer par `RecoveryCodeVerifier` (Application), seul appelant de la consommation dans tout le code exécuté par l'API, domaine et adapters compris (règle verrouillée par `DependencyRuleTests`, cf. `docs/17` §15) |
 | `IAccountRepository` | CRUD comptes |
 | `ICompanyRepository` | CRUD entreprises (cache local des fiches consultées) |
 | `ITrademarkRepository` | CRUD marques |
