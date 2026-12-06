@@ -65,6 +65,11 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
     ]
     """;
 
+    // Fiche minimale dont la dénomination, lue par le mapper, est remplacée par une chaîne non décodable
+    // (cf. UndecodableInpiBodies).
+    private const string SheetTemplate =
+        """{"siren":"552032534","formality":{"content":{"personneMorale":{"identite":{"denomination":"%VALEUR%"}}}}}""";
+
     private readonly WireMockServer _server = WireMockServer.Start();
 
     // Un cache de jetons par test (xUnit instancie la classe pour chaque test), partagé comme en DI.
@@ -144,6 +149,22 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
             .And.NotContain("eyJ")
             .And.NotContain(Credentials.Username)
             .And.NotContain(Credentials.Password);
+    }
+
+    [Theory]
+    [MemberData(nameof(UndecodableInpiBodies.Variants), MemberType = typeof(UndecodableInpiBodies))]
+    public async Task Authenticate_returns_unavailable_when_the_sso_login_token_is_undecodable(string variant)
+    {
+        // DTO typé : le désérialiseur signale lui-même la chaîne non décodable (JsonException), comme le RNE.
+        StubUndecodable(Request.Create().WithPath("/sso/login").UsingPost(), variant, """{"token":"%VALEUR%"}""");
+
+        Result<InpiSession> result = await CreateAuthProvider()
+            .AuthenticateAsync(Credentials.Username, Credentials.Password, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        _tokenCache.TryGet(Credentials.Username, out _).Should().BeFalse();
+        AssertSingleWarningWithoutContent(_authLog, "POST sso/login")
+            .AllText.Should().NotContain(Credentials.Username).And.NotContain(Credentials.Password);
     }
 
     [Fact]
@@ -278,6 +299,41 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
         warning.AllText.Should().NotContain("Dupont").And.NotContain(Siren);
     }
 
+    [Theory]
+    [MemberData(nameof(UndecodableInpiBodies.Variants), MemberType = typeof(UndecodableInpiBodies))]
+    public async Task GetBySiren_returns_unavailable_when_a_string_of_the_sheet_is_undecodable(string variant)
+    {
+        // Un JsonElement ne décode ses chaînes qu'au mapping : avant correctif, GetString levait une
+        // InvalidOperationException hors de toute capture (500, job de rafraîchissement des favoris interrompu).
+        StubLogin();
+        StubUndecodable(Request.Create().WithPath($"/companies/{Siren}").UsingGet(), variant, SheetTemplate);
+
+        Result<UniteLegale> result = await CreateCompanyProvider()
+            .GetBySirenAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarningWithoutContent(_rneLog, "GET companies/{siren}")
+            .Message.Should().Contain("non décodable");
+    }
+
+    [Fact]
+    public async Task GetBySiren_returns_unavailable_when_a_property_name_of_the_sheet_is_undecodable()
+    {
+        // Un nom échappé n'est décodé que lorsque TryGetProperty le compare à « denomination » : l'échec survient
+        // hors de GetString, d'où une capture autour de tout le mapping.
+        StubLogin();
+        const string sheet = """
+            {"siren":"552032534","formality":{"content":{"personneMorale":{"identite":{"denominatio\ud800":"X"}}}}}
+            """;
+        StubFiche(Siren, 200, sheet);
+
+        Result<UniteLegale> result = await CreateCompanyProvider()
+            .GetBySirenAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarningWithoutContent(_rneLog, "GET companies/{siren}");
+    }
+
     [Fact]
     public async Task GetBySiren_returns_not_found_on_404()
     {
@@ -395,6 +451,41 @@ public sealed class RneAdaptersIntegrationTests : IDisposable
         CapturedLogEntry warning = _rneLog.Warnings.Should().ContainSingle().Subject;
         warning.Properties["Operation"].Should().Be("GET companies?companyName={terme}");
         warning.AllText.Should().NotContain("renault", "le terme recherché peut être le nom d'une personne");
+    }
+
+    [Theory]
+    [MemberData(nameof(UndecodableInpiBodies.Variants), MemberType = typeof(UndecodableInpiBodies))]
+    public async Task SearchByName_returns_unavailable_when_a_string_of_a_result_is_undecodable(string variant)
+    {
+        // Toute la page est indisponible, comme pour la recherche PI (DTO typé), plutôt qu'un résultat écarté.
+        StubLogin();
+        StubUndecodable(Request.Create().WithPath("/companies").UsingGet(), variant, $"[{SheetTemplate}]");
+
+        Result<PagedResult<CompanySummary>> result = await CreateCompanyProvider()
+            .SearchByNameAsync(new CompanySearchQuery("renault", 1, 20), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarningWithoutContent(_rneLog, "GET companies?companyName={terme}")
+            .AllText.Should().NotContain("renault");
+    }
+
+    /// <summary>Un seul Warning, sur l'opération attendue, sans exception, contenu du corps ni SIREN.</summary>
+    private static CapturedLogEntry AssertSingleWarningWithoutContent<T>(CapturingLogger<T> log, string operation)
+    {
+        CapturedLogEntry warning = log.Warnings.Should().ContainSingle().Subject;
+        warning.Properties["Operation"].Should().Be(operation);
+        warning.Exception.Should().BeNull("le message de l'exception peut citer un extrait du corps");
+        warning.AllText.Should().NotContain("Soci").And.NotContain("ACME").And.NotContain(Siren);
+        return warning;
+    }
+
+    /// <summary>Réponse 200 dont une chaîne n'est pas décodable (cf. <see cref="UndecodableInpiBodies"/>).</summary>
+    private void StubUndecodable(IRequestBuilder request, string variant, string jsonTemplate)
+    {
+        (byte[] body, string contentType) = UndecodableInpiBodies.Build(variant, jsonTemplate);
+        _server
+            .Given(request)
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", contentType).WithBody(body));
     }
 
     private static Siren ParseSiren(string value) => Atlas.Domain.Companies.Siren.Create(value).Value!;

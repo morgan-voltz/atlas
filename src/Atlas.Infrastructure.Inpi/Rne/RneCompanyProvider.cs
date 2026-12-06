@@ -21,8 +21,8 @@ namespace Atlas.Infrastructure.Inpi.Rne;
 /// se listent par une route commune (<see cref="RneAttachmentMapper"/>) mais se téléchargent par des routes
 /// distinctes (<see cref="DownloadRoute(AttachmentType, string)"/>). Toute défaillance de transport — y compris un
 /// rejet du pipeline de résilience (délai dépassé, circuit ouvert) — devient <see cref="InpiErrors.Unavailable"/>,
-/// jamais une exception ; de même pour une réponse 2xx inexploitable (corps illisible — vide, HTML, JSON tronqué —
-/// ou hors contrat), journalisée sans son contenu (<see cref="InpiResponseReader"/>).
+/// jamais une exception ; de même pour une réponse 2xx inexploitable (corps illisible — vide, HTML, JSON tronqué,
+/// chaîne non décodable — ou hors contrat), journalisée sans son contenu (<see cref="InpiResponseReader"/>).
 /// </summary>
 internal sealed class RneCompanyProvider(
     HttpClient httpClient,
@@ -144,7 +144,14 @@ internal sealed class RneCompanyProvider(
                 return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
             }
 
-            return (Result<UniteLegale>.Ok(RneCompanyMapper.Map(siren, body)), false);
+            (bool mapped, UniteLegale? company) = InpiResponseReader.TryMap(
+                response, logger, FicheOperation, () => RneCompanyMapper.Map(siren, body));
+            if (!mapped)
+            {
+                return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            return (Result<UniteLegale>.Ok(company!), false);
         }
     }
 
@@ -182,24 +189,40 @@ internal sealed class RneCompanyProvider(
                 return (Result<PagedResult<CompanySummary>>.Fail(InpiErrors.Unavailable), false);
             }
 
-            var summaries = new List<CompanySummary>();
-            if (body.ValueKind == JsonValueKind.Array)
+            (bool mapped, List<CompanySummary>? summaries) =
+                InpiResponseReader.TryMap(response, logger, SearchOperation, () => MapSummaries(body));
+            if (!mapped)
             {
-                foreach (JsonElement item in body.EnumerateArray())
-                {
-                    if (RneCompanyMapper.MapSummary(item) is { } summary)
-                    {
-                        summaries.Add(summary);
-                    }
-                }
+                return (Result<PagedResult<CompanySummary>>.Fail(InpiErrors.Unavailable), false);
             }
 
-            var page = new PagedResult<CompanySummary>(summaries, query.Page, query.PageSize, summaries.Count);
+            var page = new PagedResult<CompanySummary>(summaries!, query.Page, query.PageSize, summaries!.Count);
             return (Ok(page), false);
         }
 
         static Result<PagedResult<CompanySummary>> Ok(PagedResult<CompanySummary> value) =>
             Result<PagedResult<CompanySummary>>.Ok(value);
+    }
+
+    /// <summary>
+    /// Entreprises d'une page de recherche ; les éléments inexploitables (sans SIREN valide) sont écartés, et un JSON
+    /// qui n'est pas un tableau donne une page vide (limite connue, cf. F-005).
+    /// </summary>
+    private static List<CompanySummary> MapSummaries(JsonElement body)
+    {
+        var summaries = new List<CompanySummary>();
+        if (body.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in body.EnumerateArray())
+            {
+                if (RneCompanyMapper.MapSummary(item) is { } summary)
+                {
+                    summaries.Add(summary);
+                }
+            }
+        }
+
+        return summaries;
     }
 
     private static PagedResult<CompanySummary> EmptyPage(CompanySearchQuery query) =>
@@ -246,8 +269,14 @@ internal sealed class RneCompanyProvider(
                 return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
             }
 
+            (bool mapped, List<CompanyAttachment>? attachments) =
+                InpiResponseReader.TryMap(response, logger, AttachmentsOperation, () => RneAttachmentMapper.Map(body));
+            if (!mapped)
+            {
+                return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
+            }
+
             // Structure hors contrat documenté → indisponibilité plutôt qu'une liste vide trompeuse.
-            List<CompanyAttachment>? attachments = RneAttachmentMapper.Map(body);
             if (attachments is null)
             {
                 InpiResponseReader.LogUnexpectedBody(

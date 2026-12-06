@@ -109,6 +109,31 @@ public sealed class RneAttachmentsIntegrationTests : IDisposable
         warning.AllText.Should().NotContain(Siren);
     }
 
+    [Theory]
+    [MemberData(nameof(UndecodableInpiBodies.Variants), MemberType = typeof(UndecodableInpiBodies))]
+    public async Task GetAttachments_returns_unavailable_when_a_string_of_the_list_is_undecodable(string variant)
+    {
+        // Le libellé n'est décodé qu'au mapping (JsonElement) : avant correctif, InvalidOperationException → 500.
+        // Toute la liste est indisponible (fail-safe), plutôt qu'une pièce écartée ou mal libellée.
+        (byte[] body, string contentType) = UndecodableInpiBodies.Build(
+            variant,
+            """{"actes":[{"id":"acte-1","confidentiality":"Public","libelle":"%VALEUR%"}],"bilans":[]}""");
+        StubLogin();
+        _server
+            .Given(Request.Create().WithPath($"/companies/{Siren}/attachments").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", contentType).WithBody(body));
+
+        Result<IReadOnlyList<CompanyAttachment>> result = await CreateProvider()
+            .GetAttachmentsAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        CapturedLogEntry warning = _log.Warnings.Should().ContainSingle().Subject;
+        warning.Properties["Operation"].Should().Be("GET companies/{siren}/attachments");
+        warning.Exception.Should().BeNull();
+        warning.AllText.Should().NotContain(Siren).And.NotContain("acte-1")
+            .And.NotContain("Soci").And.NotContain("ACME");
+    }
+
     [Fact]
     public async Task GetAttachments_returns_api_access_not_allowed_on_403()
     {

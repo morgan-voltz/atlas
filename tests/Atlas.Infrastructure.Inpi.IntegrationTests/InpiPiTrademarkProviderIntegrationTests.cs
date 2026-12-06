@@ -227,6 +227,26 @@ public sealed class InpiPiTrademarkProviderIntegrationTests : IDisposable
         AssertSingleWarning("POST services/apidiffusion/api/brevets/search", "batterie");
     }
 
+    [Theory]
+    [MemberData(nameof(UndecodableInpiBodies.Variants), MemberType = typeof(UndecodableInpiBodies))]
+    public async Task SearchTrademarks_returns_unavailable_when_a_string_of_a_result_is_undecodable(string variant)
+    {
+        // DTO typé : la chaîne non décodable est une JsonException dès la lecture — même issue que pour le RNE.
+        (byte[] body, string contentType) = UndecodableInpiBodies.Build(
+            variant, """{ "results": [ { "marque": "%VALEUR%", "numeroDepot": "4001234" } ], "total": 1 }""");
+        StubLogin();
+        _server
+            .Given(Request.Create().WithPath(TrademarkSearchPath).UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", contentType).WithBody(body));
+
+        Result<PagedResult<TrademarkSummary>> result = await CreateProvider()
+            .SearchTrademarksAsync(new TrademarkSearchQuery("nike", 1, 20), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("inpi.unavailable");
+        AssertSingleWarning("POST services/apidiffusion/api/marques/search", "nike");
+        _log.Warnings[0].AllText.Should().NotContain("Soci").And.NotContain("ACME").And.NotContain("4001234");
+    }
+
     [Fact]
     public async Task A_null_notice_returns_unavailable_and_is_logged()
     {

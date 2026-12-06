@@ -18,5 +18,8 @@ internal static class UnreadableInpiBodies
         { "application/json", """{"siren":"552032534","formality":{"content":{"personneMorale":""" },
         // Jeu de caractères inconnu de .NET : System.Net.Http.Json ne peut pas décoder le corps.
         { "application/json; charset=x-inconnu", "{}" },
+        // UTF-7, connu mais désactivé depuis .NET 5 : NotSupportedException et non InvalidOperationException.
+        { "application/json; charset=utf-7", "{}" },
+        { "application/json; charset=\"utf-7\"", "{}" },
     };
 }
