@@ -10,7 +10,8 @@ namespace Atlas.Api.Endpoints;
 /// <summary>
 /// Endpoints d'enregistrement des devices pour le push (F-020).
 /// Le token plateforme (FCM/APNs/WNS) est envoyé par le client à chaque démarrage / refresh
-/// de token. Le backend déduplique par token.
+/// de token. Le backend déduplique par token ; un token encore enregistré par un autre compte (autre compte
+/// connecté sur l'appareil) est réattribué au compte courant.
 /// </summary>
 internal static class DevicesEndpoints
 {

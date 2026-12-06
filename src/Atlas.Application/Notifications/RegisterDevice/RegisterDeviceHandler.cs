@@ -35,6 +35,16 @@ internal sealed class RegisterDeviceHandler(
             return Result<Guid>.Ok(existing.Id.Value);
         }
 
+        if (existing is not null)
+        {
+            // Token encore enregistré par un AUTRE compte : un autre compte s'est connecté sur cet appareil depuis.
+            // Le token appartient au compte connecté (unicité globale) : l'ancien enregistrement est retiré —
+            // l'appareil ne reçoit plus les notifications de l'ancien compte — et un enregistrement neuf est créé,
+            // sans rien reprendre de l'ancien (identifiant, étiquette, dates). Réponse identique à un premier
+            // enregistrement : rien ne révèle au compte courant que ce token était connu, ni de quel compte.
+            await devices.RemoveAsync(existing, cancellationToken);
+        }
+
         var registration = DeviceRegistration.Register(userId, platform, request.Token, request.Label, now);
         await devices.AddAsync(registration, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
