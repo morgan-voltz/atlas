@@ -34,18 +34,37 @@ public sealed class PublishVeillePackHandlerTests
     }
 
     [Fact]
-    public async Task Handle_returns_forbidden_when_caller_not_author()
+    public async Task Handle_returns_forbidden_when_caller_is_not_author_of_a_visible_pack()
     {
-        VeillePack pack = VeillePack.CreateUserPack(
-            new UserId(Guid.NewGuid()), "p", "P", string.Empty, Now).Value!;
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(PackAccessCase.PublicOfOther, caller, code: "p");
         _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
 
         Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
-            new PublishVeillePackCommand(Guid.NewGuid(), "p"), CancellationToken.None);
+            new PublishVeillePackCommand(caller.Value, "p"), CancellationToken.None);
 
-        result.IsFailure.Should().BeTrue();
-        result.Error!.Code.Should().Be("veille.veille_pack_forbidden");
-        pack.Visibility.Should().Be(VeillePackVisibility.Private, "non publié quand caller refusé");
+        result.Error.Should().Be(VeilleErrors.VeillePackForbidden);
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(PackAccessCase.PrivateOfOther)]
+    [InlineData(PackAccessCase.InactiveSystem)]
+    [InlineData(PackAccessCase.InactivePublicOfOther)]
+    public async Task Handle_returns_not_found_when_pack_is_invisible_to_caller(PackAccessCase accessCase)
+    {
+        // Avant F-049 (correctif) : 403 sur le brouillon d'autrui, ce qui confirmait son existence.
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "p");
+        VeillePackVisibility visibilityBefore = pack.Visibility;
+        _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
+
+        Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
+            new PublishVeillePackCommand(caller.Value, "p"), CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
+        pack.Visibility.Should().Be(visibilityBefore, "non publié quand l'appelant est refusé");
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

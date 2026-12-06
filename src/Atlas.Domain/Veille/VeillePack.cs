@@ -79,6 +79,40 @@ public sealed class VeillePack : Entity<VeillePackId>
 
     public bool IsUserPack => AuthorUserId.HasValue && !IsSystemPack;
 
+    /// <summary>Vrai si <paramref name="userId"/> est l'auteur du pack. Toujours faux pour un pack système (sans auteur).</summary>
+    public bool IsAuthoredBy(UserId userId) => AuthorUserId == userId;
+
+    /// <summary>
+    /// Règle de visibilité unique des packs (F-042 / F-049) : un pack est visible par <paramref name="viewer"/>
+    /// s'il est actif <b>et</b> système, ou publié (<see cref="VeillePackVisibility.Public"/>), ou brouillon
+    /// (<see cref="VeillePackVisibility.Private"/>) dont <paramref name="viewer"/> est l'auteur.
+    /// Un pack non visible doit être traité comme <b>inexistant</b> (<see cref="VeilleErrors.VeillePackNotFound"/>) :
+    /// même réponse qu'un code inconnu, pour ne pas révéler l'existence du brouillon d'un autre utilisateur.
+    /// </summary>
+    public bool IsVisibleTo(UserId viewer) =>
+        IsActive && Visibility switch
+        {
+            VeillePackVisibility.System or VeillePackVisibility.Public => true,
+            VeillePackVisibility.Private => IsAuthoredBy(viewer),
+            _ => false,
+        };
+
+    /// <summary>
+    /// Garde des actions réservées à l'auteur (publier / dépublier, F-049). Succès si <paramref name="userId"/> est
+    /// l'auteur. Sinon : <see cref="VeilleErrors.VeillePackForbidden"/> si le pack lui est visible (pack système, ou
+    /// publié par un autre — son existence est publique), <see cref="VeilleErrors.VeillePackNotFound"/> s'il ne
+    /// l'est pas (brouillon d'un autre utilisateur, pack désactivé) — pour ne pas révéler son existence.
+    /// </summary>
+    public Result EnsureAuthoredBy(UserId userId)
+    {
+        if (IsAuthoredBy(userId))
+        {
+            return Result.Ok();
+        }
+
+        return Result.Fail(IsVisibleTo(userId) ? VeilleErrors.VeillePackForbidden : VeilleErrors.VeillePackNotFound);
+    }
+
     /// <summary>Crée un pack **système** (F-042) — pré-curé par l'équipe.</summary>
     public static Result<VeillePack> Create(string code, string name, string description, DateTimeOffset now) =>
         CreateInternal(code, name, description, authorUserId: null, VeillePackVisibility.System, now);

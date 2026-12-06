@@ -88,4 +88,82 @@ public sealed class SyncVeillePackHandlerTests
         _enrollmentRepo.Received(1).Update(enrollment);
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
+
+    // ---- F-049 : visibilité, vérifiée AVANT l'inscription ----
+
+    [Theory]
+    [InlineData(PackAccessCase.System)]
+    [InlineData(PackAccessCase.PublicOfOther)]
+    [InlineData(PackAccessCase.OwnPrivate)]
+    public async Task Handle_syncs_enrolled_pack_visible_to_caller(PackAccessCase accessCase)
+    {
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "pack", sourceCount: 2);
+        VeillePackEnrollment enrollment = VeillePackEnrollment.Create(caller, pack.Id, pack.Version, Now);
+        _packRepo.GetByCodeAsync("pack", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>()).Returns(enrollment);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), Arg.Any<FeedSourceId>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new SyncVeillePackCommand(caller.Value, "pack"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SubscriptionsAdded.Should().Be(2);
+        _enrollmentRepo.Received(1).Update(enrollment);
+    }
+
+    [Theory]
+    [InlineData(PackAccessCase.PrivateOfOther)]
+    [InlineData(PackAccessCase.InactiveSystem)]
+    [InlineData(PackAccessCase.InactivePublicOfOther)]
+    public async Task Handle_returns_not_found_for_pack_invisible_to_caller_even_when_enrolled(PackAccessCase accessCase)
+    {
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(accessCase, caller, code: "pack");
+        VeillePackEnrollment enrollment = VeillePackEnrollment.Create(caller, pack.Id, pack.Version, Now);
+        _packRepo.GetByCodeAsync("pack", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>()).Returns(enrollment);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new SyncVeillePackCommand(caller.Value, "pack"), CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
+        await _subscriptionRepo.DidNotReceive().AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
+        _enrollmentRepo.DidNotReceive().Update(Arg.Any<VeillePackEnrollment>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_returns_not_found_rather_than_not_enrolled_for_private_draft_of_another_user()
+    {
+        // Sans cet ordre (visibilité puis inscription), un 409 not_enrolled confirmerait l'existence du brouillon.
+        var caller = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(PackAccessCase.PrivateOfOther, caller, code: "pack");
+        _packRepo.GetByCodeAsync("pack", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(caller, pack.Id, Arg.Any<CancellationToken>()).Returns((VeillePackEnrollment?)null);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new SyncVeillePackCommand(caller.Value, "pack"), CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
+    }
+
+    [Fact]
+    public async Task Handle_returns_not_found_to_third_party_adherent_once_author_unpublishes()
+    {
+        var adherent = UserId.New();
+        VeillePack pack = VeillePackFixtures.Build(PackAccessCase.PublicOfOther, adherent, code: "pack");
+        VeillePackEnrollment enrollment = VeillePackEnrollment.Create(adherent, pack.Id, pack.Version, Now);
+        _packRepo.GetByCodeAsync("pack", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(adherent, pack.Id, Arg.Any<CancellationToken>()).Returns(enrollment);
+
+        pack.Unpublish(); // l'auteur repasse son pack en brouillon après l'adhésion
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new SyncVeillePackCommand(adherent.Value, "pack"), CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
+        enrollment.AppliedVersion.Should().Be(1, "l'inscription n'est pas touchée (dormante)");
+        await _subscriptionRepo.DidNotReceive().AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
+    }
 }

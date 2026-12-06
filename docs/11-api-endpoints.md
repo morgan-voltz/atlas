@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès).
 
 ---
 
@@ -323,22 +323,69 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 
 ---
 
-## Packs de veille — `/veille/packs` (F-042)
+## Packs de veille — `/veille/packs` (F-042, F-049)
 
-Cf. [`VeillePackEndpoints.cs`](../src/Atlas.Api/Endpoints/VeillePackEndpoints.cs).
+Cf. [`VeillePackEndpoints.cs`](../src/Atlas.Api/Endpoints/VeillePackEndpoints.cs). Deux familles de packs partagent le même espace de codes (`code` unique, normalisé en minuscules) :
+
+- les **packs système** (F-042) — curés par l'équipe (`visibility = System`, sans auteur) ;
+- les **packs utilisateurs** (F-049) — créés en **brouillon** (`Private`) à partir des abonnements de leur auteur, puis publiables au catalogue communautaire (`Public`).
+
+### Règles de visibilité (F-049)
+
+Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** publié (`Public`), **ou** brouillon (`Private`) dont l'appelant est l'auteur — règle unique `VeillePack.IsVisibleTo`, appliquée par tous les handlers. Correctif du 6 décembre 2026 : auparavant le catalogue F-042 listait les brouillons de tous les utilisateurs et `apply` / `sync` permettaient d'adopter le brouillon d'autrui.
+
+| Règle | Effet |
+|---|---|
+| Pack **non visible** (brouillon d'un autre utilisateur, pack désactivé) | Traité comme **inexistant** : toute opération par code répond `404 veille.veille_pack_not_found`, **exactement** comme un code inconnu (même code, même message) — jamais `403` ni `not_public`, qui révéleraient son existence. |
+| Catalogue F-042 (`GET /veille/packs`) | Packs **système** actifs uniquement — jamais de pack utilisateur, même publié (ceux-ci sont sur `/community`). |
+| `apply` / `sync` | Autorisés sur un pack visible : système, publié, ou brouillon **de l'appelant**. La visibilité est vérifiée **avant** l'inscription (`sync` sur un pack invisible → 404, pas 409). |
+| `like` / `report` | Pack visible mais non publié (pack système, ou brouillon de l'appelant) → `404 veille.veille_pack_not_public`. |
+| `publish` / `unpublish` | Réservés à l'auteur. Pack **visible** d'autrui (système, publié par un autre) → `403 veille.veille_pack_forbidden` ; pack invisible → `404 veille.veille_pack_not_found`. |
+| L'auteur repasse son pack en brouillon (`unpublish`) | Pour les **adhérents tiers** : le pack disparaît de `/community` et de leur `/mine` ; `apply`, `sync`, `like`, `report` → 404. **Rien n'est supprimé chez eux** : leurs abonnements (`GET /feed/subscriptions`) restent les leurs, leur inscription est conservée (dormante) et redevient visible si le pack est republié, et ils peuvent toujours retirer **leur** like (`DELETE …/like` → 204). |
+
+> **Limite connue** : l'espace de codes est global. `POST /veille/packs/user` répond `409 veille.veille_pack_code_already_used` si **n'importe quel** pack — brouillon d'autrui compris — porte déjà ce code : cela révèle qu'un code est pris (ni le contenu, ni l'auteur). C'est le compromis habituel d'un identifiant choisi par l'utilisateur.
+
+### F-042 — catalogue système et inscriptions
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/veille/packs` | 🔐 | Catalogue des packs disponibles (avec version courante). |
-| `GET` | `/veille/packs/mine` | 🔐 | Mes inscriptions (avec version snapshot par pack). |
-| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack (les sources du pack **ignorent la limite** F-043). |
-| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack après upgrade de version. |
+| `GET` | `/veille/packs` | 🔐 | Catalogue des packs **système** actifs, triés par nom : `[{ code, name, description, version, sourceCount }]`. |
+| `GET` | `/veille/packs/mine` | 🔐 | Mes inscriptions aux packs **encore visibles** : `[{ code, name, appliedVersion, currentVersion, updateAvailable, appliedAt }]`. |
+| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack visible (système, publié, ou mon brouillon) : abonne à toutes ses sources (qui **ignorent la limite** F-043). Idempotent. `200 { code, name, subscriptionsAdded, version }`. |
+| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack visible déjà appliqué sur sa version courante. `200 { code, name, subscriptionsAdded, version }`. |
 
 | Code | HTTP | Sens |
 |---|---|---|
-| `veille.veille_pack_not_found` | 404 | Code de pack inconnu |
-| `veille.veille_pack_not_enrolled` | 409 | Tentative de sync sans inscription préalable |
-| `veille.invalid_veille_pack` | 400 | Code mal formé |
+| `veille.veille_pack_not_found` | 404 | Code inconnu **ou pack non visible** (brouillon d'autrui, pack désactivé) |
+| `veille.veille_pack_not_enrolled` | 409 | `sync` d'un pack visible sans inscription préalable |
+| `validation.failed` | 400 | Code de plus de 64 caractères |
+
+### F-049 — marketplace communautaire
+
+| Méthode | Path | Auth | Succès | Description |
+|---|---|---|---|---|
+| `GET` | `/veille/packs/community?page=&pageSize=` | 🔐 | 200 | Packs **publiés** actifs, triés `likesCount` desc puis `createdAt` desc. `PagedResult<VeillePackMarketplaceDto>` = `{ items, page, pageSize, totalCount }`. `page` < 1 → 1 ; `pageSize` ≤ 0 → 20, > 100 → 100. |
+| `POST` | `/veille/packs/user` | 🔐 | 201 | Crée un pack utilisateur en **brouillon** (`Private`) à partir de **mes** abonnements. Body `{ code, name, description?, subscriptionIds }` — les `subscriptionIds` qui ne m'appartiennent pas sont ignorés. En-tête `Location: /veille/packs/user/{code}` (aucun `GET` n'est exposé sur ce chemin à ce jour). |
+| `GET` | `/veille/packs/mine/authored` | 🔐 | 200 | Mes packs (brouillons et publiés, désactivés compris), du plus récent au plus ancien : `[VeillePackMarketplaceDto]`. |
+| `PATCH` | `/veille/packs/user/{code}/publish` | 🔐 | 200 | Publie mon pack (`Private` → `Public`). Idempotent. Renvoie le `VeillePackMarketplaceDto`. |
+| `PATCH` | `/veille/packs/user/{code}/unpublish` | 🔐 | 200 | Repasse mon pack en brouillon (`Public` → `Private`) — effet sur les adhérents : cf. règles ci-dessus. Idempotent. |
+| `POST` | `/veille/packs/{code}/like` | 🔐 | 204 | Like d'un pack publié. Idempotent (pas de double comptage). |
+| `DELETE` | `/veille/packs/{code}/like` | 🔐 | 204 | Retire mon like. Idempotent sur un pack visible ; toujours possible si j'ai un like sur ce pack, même dépublié depuis. |
+| `POST` | `/veille/packs/{code}/report` | 🔐 | 202 | Signale un pack publié (modération *report & review*, sans action automatique). Body `{ reason }` (1 à 500 caractères). Idempotent tant que mon signalement précédent est `Pending`. |
+
+`VeillePackMarketplaceDto` = `{ code, name, description, version, sourceCount, authorUserId, likesCount, visibility, createdAt }`, avec `visibility` ∈ `"System"` / `"Private"` / `"Public"`.
+
+| Code | HTTP | Endpoints | Sens |
+|---|---|---|---|
+| `validation.failed` | 400 | `POST /user` | `code` vide ou > 64 caractères, `name` vide ou > 200, `description` > 1000, `subscriptionIds` vide |
+| `veille.invalid_veille_pack` | 400 | `POST /user` | Aucun des `subscriptionIds` n'est un de mes abonnements, ou invariant du domaine non respecté |
+| `veille.veille_pack_code_already_used` | 409 | `POST /user` | Code déjà pris par un pack (système ou utilisateur, quelle que soit sa visibilité) |
+| `veille.veille_pack_not_found` | 404 | `publish`, `unpublish`, `like`, `unlike`, `report` | Code inconnu **ou pack non visible** — réponse identique (pour `unlike` : sauf si j'ai un like sur ce pack) |
+| `veille.veille_pack_forbidden` | 403 | `publish`, `unpublish` | Pack visible dont je ne suis pas l'auteur (pack système, pack publié par un autre) |
+| `veille.veille_pack_not_public` | 404 | `like`, `report` | Pack visible mais non publié (pack système, mon propre brouillon) |
+| `veille.invalid_veille_pack_report` | 400 | `report` | Motif vide ou > 500 caractères |
+
+> `veille.veille_pack_immutable` (409) figure dans le mapping mais n'est pas atteignable par ces endpoints : un pack système n'ayant pas d'auteur, `publish` / `unpublish` y répondent 403 avant toute transition.
 
 ---
 

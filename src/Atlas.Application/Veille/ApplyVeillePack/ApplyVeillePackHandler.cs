@@ -21,8 +21,10 @@ internal sealed class ApplyVeillePackHandler(
         var userId = new UserId(request.UserId);
         string code = (request.PackCode ?? string.Empty).Trim().ToLowerInvariant();
 
+        // Applicable : pack système, pack publié, ou brouillon dont l'appelant est l'auteur (F-049). Le brouillon
+        // d'un autre utilisateur ou un pack désactivé reçoit la même réponse qu'un code inconnu.
         VeillePack? pack = await packRepository.GetByCodeAsync(code, cancellationToken);
-        if (pack is null || !pack.IsActive)
+        if (pack is null || !pack.IsVisibleTo(userId))
         {
             return Result<ApplyVeillePackResult>.Fail(VeilleErrors.VeillePackNotFound);
         }
