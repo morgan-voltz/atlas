@@ -3,9 +3,9 @@
 > Rapport d'audit de fond de l'API Atlas (`Atlas.Api` et les couches qu'elle mobilise), couvrant la **sécurité**, la **résilience**, la **performance** et la **maintenabilité**. Ce document trace les constats, les correctifs livrés (avec leur PR), et les rares items volontairement écartés ou différés avec leur justification.
 > Il sert de **référence d'état** : avant de retoucher l'un des composants cités, vérifier ici si un correctif récent s'y applique.
 
-**Version** : 1.2
+**Version** : 1.3
 **Date de l'audit** : 1ᵉʳ juin 2026
-**Date de dernière mise à jour** : 6 décembre 2026 (addendum §10)
+**Date de dernière mise à jour** : 6 décembre 2026 (addenda §10 et §11)
 
 ---
 
@@ -26,6 +26,7 @@
 - [8. État final & recommandations](#8-état-final--recommandations)
 - [9. Addendum du 25 septembre 2026 — dépendances vulnérables (NuGet Audit)](#9-addendum-du-25-septembre-2026--dépendances-vulnérables-nuget-audit)
 - [10. Addendum du 6 décembre 2026 — jeton d'accès d'un compte supprimé (500 → 401)](#10-addendum-du-6-décembre-2026--jeton-daccès-dun-compte-supprimé-500--401)
+- [11. Addendum du 6 décembre 2026 — intégrité de la veille (packs F-049, règles F-046)](#11-addendum-du-6-décembre-2026--intégrité-de-la-veille-packs-f-049-règles-f-046)
 
 ---
 
@@ -235,3 +236,20 @@ Le contrôle strict double les allers-retours SQL des endpoints les plus légers
 
 **Tests.** `RevokedSessionTests` (intégration, 13 tests) : compte supprimé → 401 sur 27 endpoints protégés, dont une lecture juste après l'effacement (invalidation du cache) ; challenge `invalid_token` ; refresh refusé ; compte actif inchangé ; compte suspendu (access token et refresh refusés) ; lockout sans effet sur les sessions ; compte supprimé hors de l'instance, cache chaud (filet → 401, puis cache assaini) ; compte supprimé pendant la requête (course simulée par un `IPipelineBehavior`) → 401 ; compte effacé (vraie `DeleteAccountCommand`) juste avant l'enregistrement d'une **mise à jour** — ligne `users` (`PUT /user/preferences/accessibility`) et ligne fille (`POST /devices` avec un token déjà enregistré) → 401 ; garde-fou : clé étrangère ou `DbUpdateConcurrencyException` simulées pour un compte **actif** → 500 (pas de maquillage en 401) ; jeton bien signé sans `sub` exploitable → 401 (témoin forgé de la même façon accepté). Contre-épreuves : sans le filet, les scénarios de course renvoient 500 (`DbUpdateConcurrencyException` pour les mises à jour, avant extension du filet) ; un filet qui ne revérifie pas la session fait échouer le garde-fou ; sans l'invalidation, la lecture post-effacement renvoie 200. Unitaires : `ValidateSessionHandlerTests`, `RefreshTokenHandlerTests` (compte non actif, lockout), `VerifyTwoFactorHandlerTests` (compte suspendu depuis le login), `PrivacyHandlersTests` (invalidation après suppression), `UserStatusTests`, `InMemoryUserStatusCacheTests` (8 tests, dont une invalidation pendant un chargement en vol et une juste avant l'écriture de l'entrée ; nouveau projet `Atlas.Infrastructure.Cache.UnitTests`, ajouté à `ci.yml`) ; persistance : `UserStatusQueryTests`. Bruno : `09-Flows/10 Access token after delete (401)`. Course réelle (API locale en Release, base de dev, comptes jetables effacés par le scénario) : 8 tours de `DELETE /account` pendant que 8 workers martèlent `PUT /user/preferences/accessibility` et `POST /devices` (token déjà enregistré) → 19 570 réponses, **aucune 5xx** (204/200 avant l'effacement, 401 après), filet déclenché 64 fois ; la revue avait relevé 32 × 500 par endpoint sur ce scénario avant l'extension du filet.
 
+---
+
+## 11. Addendum du 6 décembre 2026 — intégrité de la veille (packs F-049, règles F-046)
+
+> Revue de la surface veille à la suite du correctif de visibilité des packs F-049 ([#199](https://github.com/morgan-voltz/atlas/pull/199)), livrée sur la branche `fix/veille-integrite-packs`, **sans migration**. Codes `V` (veille) propres à cet addendum ; sévérités selon la convention du §1.
+
+| Réf. | Sévérité | Constat | Correctif | Statut |
+|---|---|---|---|---|
+| **V1** | Moyenne | **Squat de code système** : `VeillePackSeeder` lisait le pack par code sans vérifier qu'il était système, puis lui appliquait `BumpVersion` / `SetSources`. Un utilisateur qui créait un pack au code d'un pack (futur) du catalogue en bloquait la création et voyait son pack réécrit par l'amorçage dès que le catalogue montait de version. | Le seeder ne modifie **jamais** un pack non système : erreur journalisée, passage au pack suivant. En amont, **espaces de noms disjoints** : le code d'un pack utilisateur commence par `u-`, celui d'un pack système jamais (invariant de `VeillePack`, repris par le validateur). Contrairement à une liste de codes réservés, qui ne couvrirait que les codes connus au déploiement, le préfixe protège aussi les packs **futurs** du catalogue. | ✅ |
+| **V2** | Faible | **Format des codes** : `CreateUserVeillePackValidator` n'imposait que `NotEmpty` / `MaximumLength` ; un code contenant `/`, une espace, `?` ou `#` était accepté puis inadressable par `/veille/packs/{code}/…`. | Format sûr vérifié sur le code normalisé (`Trim` + minuscules, comme les handlers) : segments `[a-z0-9]` séparés par un tiret simple, ≤ 64 caractères. Règle du domaine (`VeillePack.IsWellFormedCode`) réutilisée par le validateur (`400 validation.failed`). | ✅ |
+| **V3** | Faible | `POST /veille/packs/user` renvoyait `Location: /veille/packs/user/{code}`, chemin sans `GET` (404). | `Location: /veille/packs/mine/authored`, ressource existante qui liste le pack créé (représentation complète dans le corps de la réponse 201). | ✅ |
+| **V4** | Moyenne | **Compteur de likes gonflé** : la suppression d'un compte efface ses `veille_pack_like` par cascade FK, mais `veille_pack.likes_count` n'était maintenu que par Like / Unlike — le classement du catalogue communautaire gardait les likes des comptes effacés. Prolonge **M7** (§4.3). | `UserRepository.DeleteAsync` décrémente côté serveur (`GREATEST(likes_count - 1, 0)`, sans read-modify-write) les packs aimés par le compte, **dans la même transaction** que l'effacement. Testé contre PostgreSQL réel, y compris l'annulation du décrément quand l'effacement échoue. | ✅ |
+| **V5** | Faible | **Divulgation d'existence** : `PATCH` / `DELETE /feed/rules/{id}` répondaient `403 veille.feed_rule_forbidden` pour la règle d'un autre utilisateur, contre 404 pour un id inconnu : la réponse confirmait qu'un id de règle existe. | Règle d'autrui traitée comme **inexistante** : `404 veille.feed_rule_not_found`, identique à un id inconnu (principe F-049, déjà appliqué par `devices` et `downloads`). Le code `veille.feed_rule_forbidden` est supprimé. | ✅ |
+
+**Limite résiduelle (V4).** Le décrément et l'effacement sont deux instructions de la même transaction, sans verrou préalable sur la ligne `users` : un like ou un unlike émis **par le compte en cours de suppression** entre les deux peut encore décaler le compteur d'une unité (borné à 0). Seul le compte supprimé peut le provoquer, sur ses propres likes. Fermer cette fenêtre exigerait du SQL brut (`SELECT … FOR UPDATE`, `DELETE … RETURNING`), alors que toute la persistance passe par LINQ (§2).
+
+**Packs utilisateurs hérités (V1, V2).** Faute de migration, les packs créés avant le 6 décembre 2026 gardent leur code, éventuellement hors de l'espace `u-` ou mal formé. Le seeder ne les modifie jamais ; un conflit avec un code du catalogue se lit dans le journal au démarrage (`Catalogue de veille : le code « … » est déjà porté par un pack non système`).

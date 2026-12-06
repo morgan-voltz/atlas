@@ -1024,6 +1024,22 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   visible comme inexistant (`404 veille.veille_pack_not_found`, sans `403` ni `not_public` révélant un
   brouillon). Un adhérent dont le pack est dépublié perd l'accès au pack mais garde ses abonnements.
   Détail : fiche F-049 § « Règles de visibilité », `docs/11`.
+- **Intégrité de la veille (packs F-049, règles F-046 — 6 décembre 2026)** :
+  - **Squat de code système** : l'amorçage du catalogue (`VeillePackSeeder`) appliquait `BumpVersion` /
+    `SetSources` au pack trouvé par code, même créé par un utilisateur ; il ne modifie plus jamais un pack non
+    système (erreur journalisée, pack suivant). En amont, le code d'un pack utilisateur doit commencer par `u-`
+    et celui d'un pack système jamais (invariant `VeillePack`) : les codes du catalogue, actuels et futurs, ne
+    sont plus réservables par un utilisateur.
+  - **Format des codes** : `POST /veille/packs/user` exige un code sûr (`[a-z0-9]` et tirets simples, ≤ 64,
+    vérifié sur la valeur normalisée) — un `/` ou une espace rendait le pack inadressable.
+  - **`Location`** de `POST /veille/packs/user` : `/veille/packs/mine/authored` (l'ancien chemin
+    `/veille/packs/user/{code}` n'avait pas de `GET`).
+  - **Compteur de likes** : la suppression d'un compte décrémente le `likesCount` des packs qu'il aimait, dans
+    la même transaction que l'effacement (la cascade FK ne maintenait pas ce compteur dénormalisé).
+  - **Règles de surveillance** : `PATCH` / `DELETE /feed/rules/{id}` sur la règle d'un autre utilisateur
+    répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
+    supprimé.
+  Détail : `docs/17` §11, `docs/11` (« Codes de pack », `/feed/rules`).
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de
