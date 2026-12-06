@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404) ; requêtes concurrentes : plus de `500` sur les courses « vérifier puis insérer » (409, succès idempotent ou nouvel essai, cf. « Requêtes concurrentes »).
 
 ---
 
@@ -40,6 +40,10 @@ Toutes les erreurs métier respectent **RFC 7807 ProblemDetails** :
 
 Mapping `code métier → status HTTP` centralisé dans [`ErrorHttpMapping.cs`](../src/Atlas.Api/Endpoints/ErrorHttpMapping.cs).
 
+### Requêtes concurrentes (courses « vérifier puis insérer »)
+
+Deux requêtes simultanées qui créent la **même valeur unique** (double clic, rejeu client, deux onglets, deux comptes) reçoivent la réponse qu'elles auraient obtenue l'une après l'autre — jamais `500` : l'index unique de la base tranche, et la perdante reçoit selon l'endpoint le **409** de son contrôle préalable (`users.email_already_in_use`, `favorites.*_already_favorite`, `veille.veille_pack_code_already_used`, `veille.already_subscribed`), un **succès idempotent** (like) ou est **rejouée** sur l'état laissé par la gagnante (`apply` / `sync` de pack, `POST /feed/sources` sur une URL nouvelle, `PATCH /feed/items/{id}/state`, `POST /devices`, `POST /inpi/connection`). Détail par endpoint et limites : `docs/17` §16.
+
 ### Sécurité transverse (Lots 2a + 2b)
 
 - **CORS** : seules les origines listées dans `Cors:AllowedOrigins` sont autorisées (jamais `*`).
@@ -64,7 +68,7 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). |
+| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). Email déjà inscrit → `409 users.email_already_in_use`, y compris entre deux inscriptions simultanées (une seule crée le compte et reçoit l'email). |
 | `GET` | `/auth/verify-email?userId=&token=` | 🔓 | Active le compte à partir du lien email. |
 | `POST` | `/auth/resend-verification` | 🔓 🚦 | Renvoie un lien de vérification neuf (valable 24 h). Body `{ email }`. **Réponse uniforme** (anti-énumération) : 200 même si l'email est inconnu ou déjà vérifié. |
 | `POST` | `/auth/forgot-password` | 🔓 🚦 | Demande de réinitialisation. Body `{ email }`. **Réponse uniforme** : 200 même si l'email est inconnu. Envoie un lien (expire sous 1 h). |
@@ -110,7 +114,7 @@ Cf. [`InpiEndpoints.cs`](../src/Atlas.Api/Endpoints/InpiEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/inpi/connection` | 🔐 | Stocke les identifiants INPI chiffrés (AES-256-GCM) après test de connexion `/sso/login`. Body `{ username, password }`. |
+| `POST` | `/inpi/connection` | 🔐 | Stocke les identifiants INPI chiffrés (AES-256-GCM) après test de connexion `/sso/login`. Body `{ username, password }`. Remplace les identifiants déjà liés ; deux connexions simultanées d'un compte encore sans identifiants répondent toutes deux `204`, la dernière enregistrée l'emporte. |
 | `GET` | `/inpi/connection` | 🔐 | Statut du compte INPI (`Active`, `Invalid`, `NotConfigured`). Jamais les credentials. |
 | `DELETE` | `/inpi/connection` | 🔐 | Supprime les credentials chiffrés. |
 
@@ -277,11 +281,11 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/feed/items?page=&pageSize=` | 🔐 | Items RSS récents (toutes sources confondues, non personnalisé). |
-| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). |
+| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). Déjà abonné → `409 veille.already_subscribed`, y compris entre deux ajouts simultanés ; la même URL nouvelle ajoutée au même instant par deux comptes n'est stockée qu'une fois et les deux y sont abonnés (`201` chacun). |
 | `GET` | `/feed/subscriptions` | 🔐 | Mes abonnements de veille. |
 | `DELETE` | `/feed/subscriptions/{id}` | 🔐 | Désabonnement. |
 | `GET` | `/feed/timeline?…` | 🔐 | Timeline mixte personnalisée (RSS + RNE + BODACC). Voir paramètres ci-dessous. |
-| `PATCH` | `/feed/items/{id}/state` | 🔐 | Marque un item lu/favori/archivé. Body `{ isRead?, isFavorite?, isArchived? }`. |
+| `PATCH` | `/feed/items/{id}/state` | 🔐 | Marque un item lu/favori/archivé. Body `{ isRead?, isFavorite?, isArchived? }`. Deux premiers PATCH simultanés sur un item encore sans état créent un seul état portant les drapeaux des deux (`200` chacun). |
 | `POST` | `/feed/rules` | 🔐 | F-046 — crée une règle de surveillance. Body `{ name, keywordPattern?, sourceId?, mentionedSiren?, notifyEmail, notifyPush }` (au moins un critère et un canal). `201` + `FeedRuleDto`. |
 | `GET` | `/feed/rules` | 🔐 | Mes règles de surveillance (`FeedRuleDto[]`). |
 | `PATCH` | `/feed/rules/{id}` | 🔐 | Met à jour **ma** règle (body complet + `isActive`). La règle d'un autre utilisateur est traitée comme inexistante : `404 veille.feed_rule_not_found`, comme un id inconnu. |
@@ -376,8 +380,8 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 |---|---|---|---|
 | `GET` | `/veille/packs` | 🔐 | Catalogue des packs **système** actifs, triés par nom : `[{ code, name, description, version, sourceCount }]`. |
 | `GET` | `/veille/packs/mine` | 🔐 | Mes inscriptions aux packs **encore visibles** : `[{ code, name, appliedVersion, currentVersion, updateAvailable, appliedAt }]`. |
-| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack visible (système, publié, ou mon brouillon) : abonne à toutes ses sources (qui **ignorent la limite** F-043). Idempotent. `200 { code, name, subscriptionsAdded, version }`. |
-| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack visible déjà appliqué sur sa version courante. `200 { code, name, subscriptionsAdded, version }`. |
+| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack visible (système, publié, ou mon brouillon) : abonne à toutes ses sources (qui **ignorent la limite** F-043). Idempotent, y compris entre requêtes simultanées. `200 { code, name, subscriptionsAdded, version }`. |
+| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack visible déjà appliqué sur sa version courante. Idempotent, y compris entre requêtes simultanées. `200 { code, name, subscriptionsAdded, version }`. |
 
 | Code | HTTP | Sens |
 |---|---|---|
@@ -394,7 +398,7 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 | `GET` | `/veille/packs/mine/authored` | 🔐 | 200 | Mes packs (brouillons et publiés, désactivés compris), du plus récent au plus ancien : `[VeillePackMarketplaceDto]`. |
 | `PATCH` | `/veille/packs/user/{code}/publish` | 🔐 | 200 | Publie mon pack (`Private` → `Public`). Idempotent. Renvoie le `VeillePackMarketplaceDto`. |
 | `PATCH` | `/veille/packs/user/{code}/unpublish` | 🔐 | 200 | Repasse mon pack en brouillon (`Public` → `Private`) — effet sur les adhérents : cf. règles ci-dessus. Idempotent. |
-| `POST` | `/veille/packs/{code}/like` | 🔐 | 204 | Like d'un pack publié. Idempotent (pas de double comptage). |
+| `POST` | `/veille/packs/{code}/like` | 🔐 | 204 | Like d'un pack publié. Idempotent (pas de double comptage), y compris entre likes simultanés. |
 | `DELETE` | `/veille/packs/{code}/like` | 🔐 | 204 | Retire mon like. Idempotent sur un pack visible ; toujours possible si j'ai un like sur ce pack, même dépublié depuis. |
 | `POST` | `/veille/packs/{code}/report` | 🔐 | 202 | Signale un pack publié (modération *report & review*, sans action automatique). Body `{ reason }` (1 à 500 caractères). Idempotent tant que mon signalement précédent est `Pending`. |
 

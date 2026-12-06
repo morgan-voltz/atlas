@@ -811,6 +811,9 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Lien (URL) | `Uri` natif .NET | Pas de wrapper custom |
 | Abandon des écritures en attente | `IUnitOfWork.DiscardPendingChanges` | Après un enregistrement en échec qu'un traitement par lots choisit d'écarter : les écritures en attente ne sont plus suivies, donc plus retentées (`docs/17` §12) |
 | Enregistrement par compte dans un job de fond | `PerUserSaver` | Enregistre les écritures d'un compte ; compte supprimé entre-temps → écritures abandonnées, job poursuivi ; compte toujours présent → exception relancée (`docs/17` §12) |
+| Règle d'unicité | `UniqueConstraint` | Enum du domaine (`Atlas.Domain.Common`) : une valeur par index unique de la base, nommée d'après l'entité et sa clé (`UserEmail`, `VeillePackCode`, `CompanyFavoriteUserSiren`…). Correspondance avec les noms d'index tenue par la persistance (`UniqueConstraintViolations`), exhaustive et verrouillée par test (`docs/17` §16) |
+| Course « vérifier puis insérer » | *check-then-insert race* | Deux requêtes passent le même contrôle d'absence puis insèrent la même valeur unique : l'index unique tranche à l'enregistrement. La perdante reçoit la réponse de son contrôle (409), un succès idempotent ou est rejouée sur l'état relu — jamais 500 (`docs/17` §16) |
+| Enregistrement traduisant une course perdue | `IUnitOfWork.TrySaveChangesAsync` | Enregistre ; si la base refuse l'écriture sur une `UniqueConstraint` **attendue** par l'appelant, rien n'est écrit, les écritures en attente sont abandonnées et la règle violée est rendue (`null` = enregistré). Toute autre erreur est relancée telle quelle (`docs/17` §16) |
 
 ### 12.3 Conventions d'audit
 
@@ -1126,6 +1129,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `TraversalPolicy` | §12.12 |
 | `Trademark` | §6.2 |
 | `TvaNumber` | §3.6 |
+| `UniqueConstraint` | §12.2 |
 | `UniteLegale` | §5.2 |
 | `User` | §4.1 |
 | `VeillePack` | §9.4 |

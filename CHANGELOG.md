@@ -1042,6 +1042,23 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     entre deux insertions concurrentes d'une même valeur unique, et l'échec de tout le
     `feed-polling` quand une règle est supprimée pendant son évaluation (préexistant). Détail :
     `docs/17` §12.
+- **Courses « vérifier puis insérer » (6 décembre 2026)** : deux requêtes simultanées qui créaient la
+  même valeur unique passaient toutes deux le contrôle préalable et la seconde répondait **500**
+  (violation d'index unique, SQLSTATE 23505) — constat d'origine : deux `POST /veille/packs/user` au
+  même code → 201 et 500. Traitement uniforme : nouveau port `IUnitOfWork.TrySaveChangesAsync`, qui
+  rend la règle d'unicité violée (`UniqueConstraint`, une valeur par index unique, table exhaustive
+  verrouillée par test contre le schéma migré) quand l'appelant l'attendait — rien d'écrit, écritures
+  abandonnées — et relance toute autre erreur (violation inattendue → 500 journalisé). Npgsql reste
+  confiné à la persistance. La perdante reçoit désormais : `409` de son contrôle pour
+  `POST /auth/register` (aucun email envoyé), `POST /favorites/companies` · `/trademarks` · `/patents`,
+  `POST /veille/packs/user`, `POST /feed/sources` (source déjà suivie) ; `204` idempotent pour
+  `POST /veille/packs/{code}/like` (compté une fois) ; un nouvel essai sur l'état relu pour
+  `POST /veille/packs/{code}/apply` · `/sync`, `PATCH /feed/items/{id}/state` (drapeaux cumulés),
+  `POST /devices` (« touch » ou transfert), `POST /inpi/connection` (sans second appel à l'INPI) et
+  `POST /feed/sources` sur une URL nouvelle (abonnement à la source enregistrée par l'autre requête,
+  sans second fetch). Les conflits traduits sont journalisés en `Information` (index et règle, sans
+  valeur). Restent non traduites : les exécutions concurrentes d'un même job de fond (rejouées par
+  Hangfire) et l'amorçage multi-instance. Détail, inventaire des 18 index et limites : `docs/17` §16.
 
 ### Sécurité
 
