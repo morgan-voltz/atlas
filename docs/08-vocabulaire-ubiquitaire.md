@@ -627,6 +627,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Langue | FR (concept produit spécifique à Atlas) |
 | Définition | Pack pré-curé de sources de veille destiné à un segment professionnel (Cabinet PI, Expert-comptable, etc.). L'utilisateur peut s'abonner en un clic. |
 | Note | Cf. doc 02 F-042 et doc 07 (catalogue des packs) |
+| Visibilité (`VeillePackVisibility`) | `System` : pack curé par l'équipe (F-042), sans auteur. `Private` : **brouillon** d'un utilisateur (F-049), visible de son seul auteur. `Public` : pack utilisateur **publié** au catalogue communautaire. Un pack est **visible** par un utilisateur s'il est actif et système, publié, ou brouillon dont il est l'auteur (`VeillePack.IsVisibleTo`) ; un pack non visible est traité comme inexistant. Cf. F-049 § « Règles de visibilité ». |
 | Choix linguistique | "Veille" est un terme français riche difficilement traduisible (les anglais utilisent "monitoring", "watch", "intelligence" qui couvrent chacun une partie du sens). On garde le français. |
 
 ### 9.5 VeilleSubscription
