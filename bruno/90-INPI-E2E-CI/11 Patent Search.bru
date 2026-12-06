@@ -16,15 +16,6 @@ auth:bearer {
   token: {{accessToken}}
 }
 
-script:post-response {
-  if (res.getStatus() === 200) {
-    const items = (res.getBody() && res.getBody().items) || [];
-    if (items.length > 0 && items[0].publicationNumber) {
-      bru.setVar("publicationNumber", items[0].publicationNumber);
-    }
-  }
-}
-
 tests {
   test("statut 200", function () {
     expect(res.getStatus()).to.equal(200);
@@ -37,6 +28,6 @@ tests {
 }
 
 docs {
-  Lot 10 — Étape 11/14 (F-016). Recherche brevet multi-critères (déposant = RENAULT).
-  Capture publicationNumber pour l'étape suivante.
+  Lot 10 — Étape 11/14 (F-016). Recherche brevet multi-critères (déposant = RENAULT). Aucune
+  capture : aucune étape suivante n'utilise de numéro de brevet.
 }

@@ -17,13 +17,13 @@ auth:bearer {
 }
 
 script:post-response {
-  // Capture runtime : premier publicationNumber → réutilisable par Detail.
-  if (res.getStatus() === 200) {
-    const items = (res.getBody() && res.getBody().items) || [];
-    if (items.length > 0 && items[0].publicationNumber) {
-      bru.setVar("publicationNumber", items[0].publicationNumber);
-    }
-  }
+  // Numéro propre au dossier (`patentDetailNumber`, pour « 05 Detail ») : premier résultat de la
+  // recherche, sinon le brevet de test de l'environnement. Jamais `publicationNumber`, que 18 et 19
+  // lisent tel quel depuis l'environnement : aucun état ne passe d'un dossier à l'autre.
+  const items = res.getStatus() === 200 && res.getBody() && Array.isArray(res.getBody().items) ? res.getBody().items : [];
+  bru.setVar("patentDetailNumber", items.length > 0 && items[0].publicationNumber
+    ? items[0].publicationNumber
+    : bru.getEnvVar("publicationNumber"));
 }
 
 tests {

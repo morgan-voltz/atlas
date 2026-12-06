@@ -13,17 +13,46 @@ auth:bearer {
   token: {{communityAccessToken}}
 }
 
+script:post-response {
+  // Le catalogue est trié par likes décroissants : dans la base partagée (runs concurrents, packs
+  // orphelins), un pack à 0 like peut tomber après la page 1. On parcourt les pages suivantes
+  // (même taille de page) tant que le pack n'est pas trouvé.
+  const code = bru.getVar("userPackCode");
+  let body = res.getStatus() === 200 ? res.getBody() : null;
+  let found = body && Array.isArray(body.items) ? body.items.find(p => p.code === code) : undefined;
+  const pageSize = (body && body.pageSize) || 100;
+  let page = 1;
+  while (!found && code && body && body.hasNextPage === true && page < 50) {
+    page += 1;
+    try {
+      const next = await bru.sendRequest({
+        method: "GET",
+        url: `${bru.interpolate("{{baseUrl}}")}/veille/packs/community`,
+        params: { page, pageSize },
+        headers: { Authorization: `Bearer ${bru.getVar("communityAccessToken")}` }
+      });
+      body = next.data;
+      found = body && Array.isArray(body.items) ? body.items.find(p => p.code === code) : undefined;
+    } catch (error) {
+      body = null;
+    }
+  }
+  bru.setVar("communityPackVisibility", found ? String(found.visibility) : "");
+  bru.setVar("communityPagesScanned", String(page));
+}
+
 tests {
   test("statut 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
   test("le pack publié est au catalogue communautaire", function () {
-    const pack = (res.getBody().items || []).find(p => p.code === bru.getVar("userPackCode"));
-    expect(pack, "pack publié absent de /veille/packs/community").to.not.be.undefined;
-    expect(pack.visibility).to.equal("Public");
+    expect(bru.getVar("userPackCode"), "pack non créé par « 05 Create user pack »").to.be.a("string").and.not.equal("");
+    expect(bru.getVar("communityPackVisibility"), `pack publié absent de /veille/packs/community (${bru.getVar("communityPagesScanned")} page(s) parcourue(s))`).to.equal("Public");
   });
 }
 
 docs {
-  F-049 — Après « 10 Publish », la COMMUNAUTÉ voit le pack dans `/veille/packs/community`.
+  F-049 — Après « 10 Publish », la COMMUNAUTÉ voit le pack dans `/veille/packs/community`. Le
+  catalogue étant trié par likes décroissants, le post-script parcourt les pages suivantes
+  (`hasNextPage`) si le pack n'est pas en page 1.
 }

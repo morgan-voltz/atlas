@@ -17,15 +17,15 @@ tests {
   test("statut 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("la règle supprimée n'apparaît plus", function () {
-    const ruleId = bru.getVar("ruleId");
-    const list = res.getBody();
-    const found = list.find(r => r.id === ruleId);
-    expect(found, `règle ${ruleId} devrait avoir disparu`).to.be.undefined;
+  test("la règle supprimée n'apparaît plus (liste vide)", function () {
+    // Compte neuf, une seule règle créée puis supprimée : la liste est exactement vide. Ne pas se
+    // contenter de « ruleId absent », qui passerait à vide si « 02 Create rule » avait échoué.
+    expect(res.getBody(), `règle ${bru.getVar("ruleId")} devrait avoir disparu`).to.be.an("array").that.is.empty;
   });
 }
 
 docs {
   E2E Rules — étape 5/5. Confirme que la règle supprimée à l'étape 4 a bien
-  disparu de la liste (cycle complet : create → list → patch → delete → list).
+  disparu de la liste (cycle complet : create → list → patch → delete → list). Le compte jetable
+  n'ayant que cette règle, la liste doit être exactement vide.
 }

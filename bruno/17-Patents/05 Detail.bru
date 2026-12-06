@@ -8,12 +8,19 @@ meta {
 }
 
 get {
-  url: {{baseUrl}}/patents/{{publicationNumber}}
+  url: {{baseUrl}}/patents/{{patentDetailNumber}}
   auth: bearer
 }
 
 auth:bearer {
   token: {{accessToken}}
+}
+
+script:pre-request {
+  // Jouée seule (sans « 04 Search ») : brevet de test de l'environnement.
+  if (!bru.getVar("patentDetailNumber")) {
+    bru.setVar("patentDetailNumber", bru.getEnvVar("publicationNumber"));
+  }
 }
 
 tests {
@@ -32,5 +39,6 @@ docs {
   Réponse : PatentDetailDto = `{ publicationNumber, title?, applicants?, inventors?,
   filingDate?, publicationDate?, status?, classifications?, abstract? }`.
 
-  `publicationNumber` : capturé par « 04 Search » (défaut Local.bru : EP2937234A1).
+  `patentDetailNumber` : capturé par « 04 Search » (premier résultat), sinon `publicationNumber` de
+  l'environnement (Local.bru : EP2937234A1), lu sans jamais être recapturé.
 }
