@@ -1129,6 +1129,30 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
     supprimé.
   Détail : `docs/17` §13, `docs/11` (« Codes de pack », `/feed/rules`).
+- **Notifications push (F-020 — 6 décembre 2026)** :
+  - **SSRF et fuite du jeton d'accès WNS** : le token d'un appareil `WindowsWns` n'était vérifié que comme URI
+    absolue, puis recevait le toast avec `Authorization: Bearer <jeton d'accès WNS du serveur>` — tout compte
+    pouvait y mettre une adresse interne, les métadonnées cloud (`169.254.169.254`) ou son propre serveur. Un
+    ChannelUri doit désormais être en `https`, sur le port par défaut, sans identifiants ni fragment, sur
+    `notify.windows.com` ou l'un de ses sous-domaines (règle documentée par Microsoft), jamais une IP littérale :
+    vérifié à l'enregistrement (`POST /devices` → `400 validation.failed`), à l'envoi (ligne antérieure non
+    conforme supprimée sans requête ni demande de jeton) et par le client HTTP WNS, qui refuse toute autre
+    destination. Le token APNs doit être hexadécimal (il est inséré dans le chemin de l'envoi), et une plateforme
+    numérique non définie (« 42 ») est refusée (`devices.invalid_platform`).
+  - **Clients HTTP du push** : un client nommé par usage. Enregistrés sous le même nom, les dispatchers
+    partageaient leur configuration : avec FCM et APNs configurés, l'envoi FCM était adressé à `api.push.apple.com`
+    avec le jeton OAuth Google — aucun push Android n'aboutissait, et une réponse 404 était lue comme un token mort
+    (appareil Android supprimé, observé avec un service simulé). Chaque client d'envoi n'émet que vers
+    les hôtes de son service ; aucun client du push ne suit de redirection (un 307/308 réémet le corps : toast,
+    assertion signée, secret client) ni ne garde de cookies.
+  - **Diffusion séquentielle** : les dispatchers, lancés en parallèle sur le même `DbContext`, levaient
+    l'exception de concurrence d'EF Core dès deux plateformes configurées (seule la première était servie).
+  - **Journaux** : la journalisation HTTP par défaut d'`IHttpClientFactory` écrivait l'URI des envois, dont le
+    token d'appareil APNs (`/3/device/{token}`) et l'URL WNS ; remplacée, pour les clients du push, par un journal
+    de l'hôte, du statut et de la durée.
+  Rupture de contrat (`POST /devices`) pour les tokens WNS / APNs mal formés : aucun client du dépôt ne l'appelle
+  encore (client MAUI à venir), la collection Bruno enregistre un appareil FCM. Détail : `docs/17` §14,
+  `docs/11` (« Forme du token selon la plateforme »).
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de
