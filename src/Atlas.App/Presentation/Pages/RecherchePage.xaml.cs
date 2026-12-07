@@ -7,7 +7,6 @@ using Atlas.App.Models;
 using Atlas.App.Presentation.Controls;
 using Atlas.App.Services;
 using Atlas.Shared.Result;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -190,7 +189,7 @@ public sealed partial class RecherchePage : Page
     {
         ClearSelection();
         Control target = DirectAccess.Visibility == Visibility.Visible ? DirectAccess : Query;
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => target.Focus(FocusState.Programmatic));
+        ListDetailView.MoveFocus(target);
     }
 
     private void OnResultTapped(object sender, TappedRoutedEventArgs e)
