@@ -1,7 +1,9 @@
 # ADR-024 — Graphe d'écosystème : généralisation multi-arêtes de F-034 (descriptif, borné, entité-niveau)
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 31 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Une entité en diffusion restreinte n'entre dans le graphe que par son **SIREN**, quels que soient le mode et le type de personne. Détail en fin de document.
 
 ## Contexte
 
@@ -65,6 +67,7 @@ public sealed record TraversalPolicy(int MaxHops, int HubDegreeThreshold);
 
 ### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
 
-Une entité en diffusion restreinte n'entre dans le graphe que par son **SIREN** : ni dénomination d'entrepreneur
-individuel, ni adresse, ni dirigeants (mode minimal, personne physique) — et rien au-delà du SIREN en mode strict. Les
-arêtes calculées depuis l'identité d'une entité restreinte (homonymie, adresse partagée) sont interdites.
+Une entité en diffusion restreinte n'entre dans le graphe que par son **SIREN**, **quels que soient le mode et le type
+de personne** : ni dénomination, ni adresse, ni dirigeants — le graphe est une donnée conservée, soumise à la part
+conservable de la politique (ADR-030 §3), pas à la vue affichée. Les arêtes calculées depuis l'identité d'une entité
+restreinte (homonymie, adresse partagée) sont interdites.

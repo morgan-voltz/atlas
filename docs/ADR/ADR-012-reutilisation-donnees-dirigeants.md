@@ -1,8 +1,10 @@
 # ADR-012 — Réutilisation des données de dirigeants & cadre du graphe relationnel
 
-**Statut** : ✅ Accepté — **mise en œuvre conditionnée à la réalisation préalable d'une DPIA** (gating, voir Décision §3).
+**Statut** : ✅ Accepté — **mise en œuvre conditionnée à la réalisation préalable d'une DPIA** (gating, voir Décision §3) — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 29 mai 2026
 **Lié à** : F-034 (graphe de co-mandats), ADR-004 (architecture hexagonale), `04-securite-rgpd.md` (DPIA, réutilisation open data), F-019 (dirigeants déjà récupérés, aujourd'hui stockés en hash).
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Licence applicable : **licence RNE de l'INPI**, pas la Licence Ouverte Etalab (point 2). Statut de diffusion lu fail-closed (seul « O » est diffusible). Les dirigeants d'une entité en diffusion restreinte ne sont **jamais conservés ni intégrés au graphe**, quels que soient le mode et le type de personne. Détail en fin de document.
 
 ## Contexte
 
@@ -26,7 +28,7 @@ Options pesées :
 Atlas adopte une doctrine **descriptive, bornée et conditionnée à une DPIA** pour toute réutilisation des données de dirigeants et pour le graphe relationnel.
 
 1. **Reframe descriptif.** Atlas expose des **faits du registre** : « cette personne détient des mandats dans A, B, C » ; « ces entreprises partagent un dirigeant ». Atlas **ne qualifie jamais** (« société écran », « conflit d'intérêt ») et **n'attribue aucun score de risque à une personne**. L'utilisateur tire ses propres conclusions.
-2. **Base légale.** Intérêt légitime (réutilisation d'open data, cadre CNIL), documenté par un **test de mise en balance (LIA)**. Respect de la licence Etalab du RNE, de l'`autorisation d'utilisation commerciale = false` et de la `diffusionINSEE = N` (non rediffusion). **Jamais** de bénéficiaires effectifs (régime restreint, CJUE Sovim).
+2. **Base légale.** Intérêt légitime (réutilisation d'open data, cadre CNIL), documenté par un **test de mise en balance (LIA)**. Respect de la licence RNE de l'INPI (*amendement ADR-030 : ce n'est pas la Licence Ouverte Etalab*), de l'`autorisation d'utilisation commerciale = false` et du statut de diffusion (*ADR-030 : toute valeur autre que « O », absence comprise, vaut diffusion restreinte*). **Jamais** de bénéficiaires effectifs (régime restreint, CJUE Sovim).
 3. **DPIA = prérequis de mise en service.** La feature **ne peut pas être greenlightée** tant que la DPIA n'est pas réalisée et ses conclusions implémentées. Gating dur.
 4. **Droits des personnes.** Mécanisme de **droit d'opposition / d'effacement** : une personne physique peut demander à être retirée du graphe ; information par **note publique de transparence** (art. 14).
 5. **Exactitude (homonymes).** Résolution d'identité **conservatrice** : on ne relie une personne entre deux entreprises qu'avec une **confiance élevée** (ex. nom + date de naissance). En cas de doute, on **n'affiche pas le lien** plutôt que d'en afficher un faux. *Pas de lien vaut mieux qu'un lien erroné.*
@@ -61,6 +63,10 @@ Atlas adopte une doctrine **descriptive, bornée et conditionnée à une DPIA** 
   critères de recherche de l'art. A. 123-69 C. com.).
 - Le statut de diffusion n'est plus seulement `diffusionINSEE = N` : seul « O » est diffusible ; « P », « N », une
   valeur inconnue ou un champ absent valent **diffusion restreinte** (fail-closed). Les dirigeants d'une entité
-  restreinte ne sont ni affichés ni conservés en mode minimal (personne physique) ou strict, ni intégrés au graphe.
+  restreinte ne sont **jamais conservés ni intégrés au graphe**, quels que soient le mode et le type de personne (part
+  conservable, ADR-030 §3) ; ils ne sont **affichés** (fiche) que pour une personne morale restreinte en mode minimal
+  (niveau `AdresseMasquee`).
 - L'opposition à la prospection est lue du champ `diffusionCommerciale` (`false`) et exposée comme
-  `OppositionProspection` ; toute finalité de prospection exclut ces entités (inconnu = opposition présumée).
+  `OppositionProspection` ; aucune finalité de prospection n'est présumée permise (engagement de la doc INPI soumis à
+  l'avis juridique, doc 04 §12.6-i) et, a minima, toute finalité de prospection exclut ces entités (inconnu =
+  opposition présumée).

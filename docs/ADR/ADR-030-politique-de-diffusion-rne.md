@@ -59,7 +59,16 @@ les champs masqués et les capacités (liste des pièces, téléchargement, rapp
 **3. Données conservées indépendantes du mode.** Seule une entité **diffusible** garde son identité dans ce qui est
 stocké (nom de favori, cliché F-019, titres d'événements, mentions de veille) ; pour une entité restreinte, quel que
 soit le mode ou le type, rien d'identifiant n'est conservé (forme juridique et activité restent suivies, sans valeurs
-dans les alertes). Une bascule Minimale ↔ Stricte ne laisse donc **rien à purger** et ne crée pas d'alerte parasite.
+dans les alertes — et sans alerte du tout pour une entité réduite à son SIREN, mode strict). Une bascule Minimale ↔
+Stricte ne laisse donc **rien à purger** et ne crée pas d'alerte parasite.
+
+**3 bis. Une évaluation « restreinte » vaut pour tous les suiveurs.** Le lecteur unique note chaque SIREN dont il produit
+une fiche restreinte (« SIREN observés restreints ») ; en fin de requête ou de job (comportement MediatR), ces SIREN
+sont retenus pour **tous** leurs suiveurs : nom validé retiré, identité du cliché retenue, événements neutralisés,
+mentions supprimées (`StoredIdentityWithholder`, enregistrement suiveur par suiveur). Un passage « O » → « P » vu par
+une fiche, par le job nocturne d'un autre utilisateur ou par un téléchargement en masse n'attend ni 03:00, ni la
+réévaluation de chaque suiveur avec son propre compte INPI. Un échec de cette retenue ne fait jamais échouer la
+lecture : le job nocturne la refait.
 
 **4. Nom de favori validé côté serveur.** Jamais un nom envoyé par le client ; relu à l'ajout, réévalué chaque nuit
 (`FavoriteDiffusionReconciler`) ; `null` pour une entité restreinte ou **non réévaluable** (compte INPI absent ou
@@ -74,8 +83,11 @@ pendant laquelle une donnée héritée serait prise pour validée.
 (Accueil, puces, règles F-046) ; événement d'un SIREN sans nom validé affiché neutre dans la timeline.
 
 **7. Liste d'opposition locale** (`Diffusion:SirensRestreints`, variable d'environnement, jamais commitée) : force la
-diffusion partielle (personne physique) d'un SIREN quel que soit le JSON — relais RNE en retard sur Sirene, opposition
-adressée directement à Atlas.
+diffusion partielle d'un SIREN, au niveau d'une personne physique, quel que soit le JSON — relais RNE en retard sur
+Sirene, opposition adressée directement à Atlas ; le type de personne exposé reste celui lu au registre. Appliquée aux
+données conservées **au démarrage**, avant toute requête et tout job (un échec empêche le démarrage) ; en défense en
+profondeur, un SIREN de la liste n'a jamais de nom validé à la lecture. Son contenu n'est jamais journalisé (sa
+taille seulement).
 
 **8. Mode configurable, fail-safe.** `Diffusion:Mode` = `Minimale` (défaut) | `Stricte` ; toute autre valeur (vide,
 numérique, combinée, faute de frappe) **bloque le démarrage** ; le mode est journalisé au démarrage.
@@ -92,17 +104,27 @@ admis (identifiant que la loi laisse diffuser). Enrichisseur de masquage étendu
   statut. Remplacés par la politique, le lecteur unique et les tests d'architecture.
 - **Colonnes de statut sur le favori** (niveau, date d'évaluation) : inutiles une fois les données conservées rendues
   indépendantes du mode ; seule la date d'évaluation est portée par le cliché (borne des échecs transitoires).
-- **Remise à zéro manuelle** (déclenchement Hangfire à la main) : oubliable ; remplacée par la migration.
+- **Remise à zéro manuelle** (déclenchement Hangfire à la main) : oubliable ; remplacée par la migration. Le tableau de
+  bord Hangfire n'est d'ailleurs exposé qu'en développement.
+- **Attendre le job nocturne** pour appliquer une restriction aux données conservées : jusqu'à 24 h d'exposition d'une
+  opposition (7 jours si l'INPI d'un suiveur est indisponible) ; remplacé par la retenue de fin de requête (3 bis) et
+  l'application de la liste d'opposition au démarrage.
+- **Ensemble en mémoire de « SIREN restreints observés » avec durée de vie**, consulté par chaque lecture : perdu au
+  redémarrage, propre à chaque instance, et laisse l'identité en base ; écarté au profit d'une retenue persistée.
 
 ### Conséquences
 
 - Contrat HTTP : `denomination` nullable, bloc `diffusion`, `statutDiffusion` des résultats, `isDiffusible` déprécié,
   `isDownloadable` par pièce, nom de favori ignoré, nouveau code `companies.diffusion_restreinte` (403) ; liste des
   pièces précédée de la fiche (404 sur SIREN inconnu, 2 appels INPI) ; téléchargement unitaire = 3 appels INPI.
+- Une lecture de fiche restreinte (`GET /companies/{siren}`, rapport, pièces, ajout de favori) **écrit** en fin de
+  requête : retrait des noms et identités conservés des suiveurs (3 bis). Effet de bord voulu, idempotent, borné aux
+  SIREN effectivement restreints.
 - Toute **nouvelle sortie** (MCP F-052, API publique F-028, exports F-021/F-066, CRM F-037, webhooks F-038, watchlists
   F-053, vue 360 F-056, présence de nom F-060/F-061, Sirene F-024, historique ADR-022, cache ADR-027, extraction
-  ADR-023, graphe ADR-024) passe par la vue de la politique ; toute finalité de prospection exclut les entités en
-  opposition (inconnu = opposition présumée).
+  ADR-023, graphe ADR-024) passe par la vue de la politique ; aucune finalité de prospection n'est présumée permise
+  (engagement de la doc INPI soumis à l'avis juridique, docs/04 §12.6-i) et, a minima, les entités en opposition en
+  sont exclues (inconnu = opposition présumée).
 - **Statut par établissement** (Sirene) : non lu aujourd'hui ; le jour où Atlas affiche des établissements, le statut
   de l'établissement s'applique en plus de celui de l'unité légale (le plus restrictif l'emporte).
 - Dette : date de dernière mise à jour INPI non affichée (licence art. 2.4) ; pagination de la recherche approximative

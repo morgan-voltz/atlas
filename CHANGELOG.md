@@ -1152,8 +1152,25 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     purge horaire des archives F-014 expirées (`bulk-archive-purge`).
   - **Contrat HTTP** : bloc `diffusion`, `denomination` nullable, `isDiffusible` déprécié,
     `statutDiffusion` des résultats, `isDownloadable` des pièces, code `companies.diffusion_restreinte`
-    (403), `Cache-Control: no-store`. Clients Uno et Blazor : fiche masquée avec mention du statut,
-    note de couverture de la recherche, favoris « Nom non affiché ».
+    (403), `Cache-Control: no-store` ; `maskedFields` = catégories retenues par le niveau, qu'une valeur
+    existe ou non au registre. Clients Uno et Blazor : fiche masquée avec mention du statut, note de
+    couverture de la recherche (vraie dans les deux modes), favoris « Nom non affiché » ; la tête Uno
+    détecte un SIREN saisi (9 chiffres, Luhn) et propose l'accès direct à sa fiche.
+  - **Changements de comportement** :
+    - `GET /companies/{siren}/attachments` lit d'abord la fiche : SIREN inconnu → `404 companies.not_found`
+      (au lieu de `200 []`) ; l'endpoint entre dans le quota `expensive` (20 req/min/compte, partagé avec le
+      rapport PDF, le téléchargement unitaire et le téléchargement en masse) ;
+    - `POST /favorites/companies` consomme un appel INPI (nom relu côté serveur) ;
+    - `DELETE /favorites/companies/{siren}` supprime aussi, sans retour possible, le cliché F-019, les
+      événements de timeline et les mentions de veille du favori (aucun client ne prévient encore
+      l'utilisateur) ;
+    - une fiche lue restreinte (fiche, rapport, pièces, ajout de favori, job nocturne, téléchargement en
+      masse) retire, en fin de requête, les noms et identités conservés de **tous** ses suiveurs
+      (événements neutralisés, mentions supprimées) ; la liste d'opposition locale est appliquée aux
+      données conservées au démarrage de l'API, avant toute requête et tout job ;
+    - mode strict : aucune alerte F-019 pour une entreprise réduite à son SIREN ;
+    - `LISEZMOI.txt` (F-014) : « documents non inclus — diffusion restreinte (…) », sans affirmer ce qui
+      est diffusé.
   - Licence applicable corrigée : **licence RNE de l'INPI** (homologuée), pas la Licence Ouverte
     Etalab. Avis juridique requis (doc 04 §12.6) ; vérification du JSON réel de l'INPI avant fusion.
   Détail : `docs/04` §1.3 et §12.5, ADR-030, `docs/11`.

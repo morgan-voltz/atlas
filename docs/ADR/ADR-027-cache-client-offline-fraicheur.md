@@ -1,7 +1,9 @@
 # ADR-027 — Cache client hors-ligne : fraîcheur datée & grammaire d'états honnêtes
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 31 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Le cache ne mémorise que la vue masquée servie par l'API et purge l'entrée d'une entité devenue restreinte au prochain contact réseau. Détail en fin de document.
 
 ## Contexte
 

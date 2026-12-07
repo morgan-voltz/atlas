@@ -60,11 +60,18 @@ Si le 2FA est activé, la connexion renvoie un défi à confirmer via `/auth/2fa
     Atlas respecte le **statut de diffusion** des entreprises (art. R. 123-232-1 du code de commerce) :
     seul le statut « O » du registre est diffusible ; une diffusion partielle (« P ») ou un statut non
     communiqué est traité comme restreint. La fiche d'une entreprise restreinte est **masquée par le
-    serveur** (identité, adresse précise et dirigeants d'un entrepreneur individuel ; adresse précise
-    d'une personne morale), un entrepreneur individuel restreint n'apparaît **jamais** dans la
-    recherche par nom, et ses documents ne sont pas téléchargeables (`403`
-    `companies.diffusion_restreinte`). Un champ masqué vaut `null` et figure dans
-    `diffusion.maskedFields`. Les réponses portent `Cache-Control: no-store`.
+    serveur** et ses documents ne sont pas téléchargeables (`403` `companies.diffusion_restreinte`).
+    Deux variantes, choisies par l'exploitant de l'instance :
+
+    - **minimale** (par défaut) : identité, adresse précise et dirigeants d'un entrepreneur
+      individuel masqués ; adresse précise d'une personne morale masquée ; un entrepreneur individuel
+      restreint n'apparaît **jamais** dans la recherche par nom ;
+    - **stricte** : seuls le SIREN et le statut sont servis ; aucune entreprise restreinte n'apparaît
+      dans la recherche par nom ; liste des pièces et rapport PDF refusés (`403`).
+
+    Une entreprise restreinte reste accessible par son SIREN. `diffusion.maskedFields` liste les
+    catégories retenues par le niveau appliqué, qu'une valeur existe ou non au registre (un champ
+    retenu vaut `null`). Les réponses portent `Cache-Control: no-store`.
 
 **`GET /companies/{siren}`** :
 

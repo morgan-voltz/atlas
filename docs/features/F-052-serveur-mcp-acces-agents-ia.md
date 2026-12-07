@@ -29,14 +29,14 @@
 
 ---
 
-## V3+ — Won't have (yet)
-
-Features identifiées comme valables mais explicitement reportées hors du périmètre actuel. À reconsidérer en fonction de la traction.
-
----
-
 ### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
 
 - Prérequis : chaque outil MCP (fiche, recherche, pièces, favoris) appelle les **mêmes use cases** que l'API, donc la
   même vue de la politique de diffusion ; aucun outil ne lit `ICompanyDataProvider` directement (test d'architecture).
   La doctrine inline (ADR-016) mentionne le statut de diffusion d'une fiche masquée.
+
+---
+
+## V3+ — Won't have (yet)
+
+Features identifiées comme valables mais explicitement reportées hors du périmètre actuel. À reconsidérer en fonction de la traction.

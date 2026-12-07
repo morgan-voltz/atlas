@@ -18,14 +18,6 @@
 
 ---
 
-## MVP 2 — Should have (mois 4–8)
-
-**Objectif** : étoffer le produit avec les fonctions qui en font un vrai outil utilisable au quotidien. Le repo est public, on cherche les premiers feedbacks utilisateurs.
-
-> **Le MVP 2 intègre également le Cluster Veille (F-041 à F-050)**, qui est documenté dans une section dédiée plus bas. Le cluster veille est une **feature majeure différenciante** (cf. ADR-009) et constitue la moitié du périmètre fonctionnel de ce jalon.
-
----
-
 ### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
 
 - Respect du **statut de diffusion** (INSEE, R. 123-232-1) et de l'**opposition à la prospection** (R. 123-320) :
@@ -33,4 +25,14 @@
   remise à zéro des données héritées par migration (`ApplyDiffusionPolicyToStoredData`). Licence applicable : licence
   RNE de l'INPI (pas Etalab). **Avis juridique requis** : doc 04 §12.6.
 - Opposition adressée directement à Atlas : liste d'opposition locale `Diffusion:SirensRestreints` (variable
-  d'environnement, jamais commitée).
+  d'environnement, jamais commitée), appliquée aux données conservées de tous les suiveurs **au démarrage** de l'API,
+  avant toute requête et tout job ; une évaluation « restreinte » observée par une lecture de fiche vaut aussi pour
+  tous les suiveurs (doc 04 §12.5.4).
+
+---
+
+## MVP 2 — Should have (mois 4–8)
+
+**Objectif** : étoffer le produit avec les fonctions qui en font un vrai outil utilisable au quotidien. Le repo est public, on cherche les premiers feedbacks utilisateurs.
+
+> **Le MVP 2 intègre également le Cluster Veille (F-041 à F-050)**, qui est documenté dans une section dédiée plus bas. Le cluster veille est une **feature majeure différenciante** (cf. ADR-009) et constitue la moitié du périmètre fonctionnel de ce jalon.

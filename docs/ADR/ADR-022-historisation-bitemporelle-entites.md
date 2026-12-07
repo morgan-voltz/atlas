@@ -1,7 +1,9 @@
 # ADR-022 — Historisation des entités : journal bi-temporel append-only & reconstruction « état à une date »
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 31 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Le journal n'historise que la **part conservable** de la politique de diffusion (`UniteLegaleConservable`, indépendante du mode) : aucune identité d'une entité restreinte n'y entre ; entrées antérieures neutralisées quand elle le devient. Détail en fin de document.
 
 ## Contexte
 
@@ -74,8 +76,10 @@ public enum SectionState { Available, Stale, Unavailable, NotApplicable, Restric
 
 ### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
 
-Le journal bi-temporel n'historise **que la vue filtrée** par la politique de diffusion (jamais `UniteLegale` brute) :
-pour une entité en diffusion restreinte, aucune identité n'y entre. Le journal, append-only par principe, doit rester
+Le journal bi-temporel n'historise **que la part conservable** de la politique de diffusion (`UniteLegaleConservable`,
+jamais `UniteLegale` brute ni la vue affichée, qui dépend du mode) : pour une entité en diffusion restreinte, **quels
+que soient le mode et le type de personne**, aucune identité (dénomination, adresse, dirigeants) n'y entre — une
+bascule Minimale ↔ Stricte ne laisse donc rien à purger (ADR-030 §3). Le journal, append-only par principe, doit rester
 **rédigeable** : quand une entité devient restreinte (ou sur opposition adressée à Atlas), les entrées antérieures qui
 portent son identité sont neutralisées (même principe que `FavoriteEvent.Neutralize`), la trajectoire des champs non
 identifiants étant conservée. « Le statut le plus récent » (INSEE) s'applique aussi à la reconstruction d'un état passé.

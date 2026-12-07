@@ -1,7 +1,9 @@
 # ADR-023 — Extraction documentaire souveraine (actes) : faits candidats ancrés à la page
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 31 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Aucun acte d'une entreprise hors fiche complète n'est téléchargé, donc extrait ; un fait extrait portant une identité n'est conservé que pour une entité diffusible. Détail en fin de document.
 
 ## Contexte
 

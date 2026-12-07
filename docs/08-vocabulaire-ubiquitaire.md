@@ -428,7 +428,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Nom canonique | `UniteLegaleDiffusable` (+ `NiveauDiffusion`, `MaskedFields`, `UniteLegaleConservable`, `CompanySummaryDiffusable`) |
 | Type | Read-model de l'Application (internal) |
 | Langue | FR |
-| Définition | Seule vue d'une `UniteLegale` qu'Atlas peut afficher, exporter, notifier ou conserver, produite par `DiffusionPolicy` **par liste blanche**. `NiveauDiffusion` : `FicheComplete`, `AdresseMasquee` (personne morale restreinte, mode minimal), `IdentiteMasquee` (personne physique ou type inconnu restreint, mode minimal), `SirenSeul` (toute entité restreinte, mode strict). `MaskedFields` distingue un champ masqué d'un champ absent. `UniteLegaleConservable` = part qu'une donnée dérivée peut garder, **indépendante du mode** (identité seulement si diffusible). `CompanySummaryDiffusable` = résultat de recherche autorisé. |
+| Définition | Seule vue d'une `UniteLegale` qu'Atlas peut afficher, exporter, notifier ou conserver, produite par `DiffusionPolicy` **par liste blanche**. `NiveauDiffusion` : `FicheComplete`, `AdresseMasquee` (personne morale restreinte, mode minimal), `IdentiteMasquee` (personne physique ou type inconnu restreint, mode minimal), `SirenSeul` (toute entité restreinte, mode strict). `MaskedFields` liste les catégories **retenues par le niveau**, qu'une valeur existe ou non au registre (leur existence n'est pas révélée) ; un champ vide hors de cette liste est absent du registre. `UniteLegaleConservable` = part qu'une donnée dérivée peut garder, **indépendante du mode** (identité seulement si diffusible). `CompanySummaryDiffusable` = résultat de recherche autorisé. |
 | Pièges | Ne jamais exposer `UniteLegale` ni `CompanySummary` directement : seuls `DiffusionPolicy` et `DiffusableCompanyReader` les voient (test d'architecture). |
 
 ---
@@ -1013,16 +1013,20 @@ Deux usages génératifs bâtis sur ADR-016 : **règles en langage naturel** (F-
 
 | Terme | Définition | Côté |
 |---|---|---|
-| **`DiffusionPolicy`** | Politique **unique** de diffusion des données RNE : niveau (`NiveauFor`), vue par liste blanche (`Apply`), résultats de recherche (`ApplyToSummary`), alertes sans valeurs (`ForAlert`), libellés de pièces neutres (`AttachmentLabel`). | Application |
+| **`DiffusionPolicy`** | Politique **unique** de diffusion des données RNE : niveau (`NiveauFor`), vue par liste blanche (`Apply`), résultats de recherche (`ApplyToSummary`), alertes sans valeurs ou absentes (`ForAlert`), libellés de pièces neutres (`AttachmentLabel`), nom validé servable (`ValidatedName`), liste d'opposition locale (`IsLocallyOpposed`). | Application |
 | **`DiffusionMode`** | `Minimale` (défaut, lecture de l'art. R. 123-232-1) ou `Stricte` (lecture littérale de la doc INPI : SIREN seul). Configuration `Diffusion:Mode` ; toute autre valeur bloque le démarrage. | Application / Api |
 | **`DiffusionSettings`** | Réglages validés de la politique : mode et liste d'opposition locale. | Application |
-| **Liste d'opposition locale** (`SirensRestreints`) | SIREN forcés en diffusion partielle (personne physique) quel que soit le JSON du RNE ; `Diffusion:SirensRestreints`, jamais commitée. | Configuration |
+| **Liste d'opposition locale** (`SirensRestreints`) | SIREN forcés en diffusion partielle, au niveau d'une personne physique (le type **exposé** reste celui lu au registre), quel que soit le JSON du RNE ; `Diffusion:SirensRestreints`, jamais commitée ni journalisée (taille seulement). Appliquée aux données conservées au démarrage (`ApplyLocalOppositionListCommand`). | Configuration |
+| **`ApplyLocalOppositionListCommand`** | Application de la liste d'opposition locale aux données conservées, envoyée par l'API à son démarrage, avant toute requête et tout job : retenue de l'identité conservée de chaque SIREN listé pour tous ses suiveurs ; bilan en compteurs (`LocalOppositionListSummary`). | Application / Api |
 | **`DiffusableCompanyReader`** | **Lecteur unique** du RNE dans l'Application : ne renvoie que des vues de la politique et applique leurs capacités (pièces, téléchargement). | Application |
-| **Nom validé** | `CompanyFavorite.NameSnapshot` non nul : dénomination d'une entité diffusible à sa dernière évaluation par le serveur ; jamais un nom fourni par le client. | Domaine / Application |
+| **Nom validé** | `CompanyFavorite.NameSnapshot` non nul : dénomination d'une entité diffusible à sa dernière évaluation par le serveur ; jamais un nom fourni par le client. Servi ou réutilisé via `DiffusionPolicy.ValidatedName` (jamais pour un SIREN de la liste d'opposition locale). | Domaine / Application |
 | **Identité retenue** (`IdentityWithheld`) | Cliché F-019 sans dénomination, ligne d'adresse ni dirigeants (entité restreinte ou non réévaluable) ; ces champs ne sont jamais comparés. | Domaine |
 | **`CompanyFavoriteSnapshotValues`** | Valeurs qu'un cliché peut conserver (`Complete` ou `WithIdentityWithheld`), préparées par la politique. | Domaine |
 | **Neutralisation** (`FavoriteEvent.Neutralize`) | Remplacement du titre et du résumé d'un événement par des libellés neutres (SIREN, type d'annonce, extrait retiré) ; rédigés par `FavoriteEventTexts`. | Domaine / Application |
-| **`FavoriteDiffusionReconciler`** | Réévaluation nocturne des données conservées d'un favori (nom, cliché, événements, mentions) ; retrait sans destruction quand l'entreprise n'est pas réévaluable. | Application |
+| **`FavoriteDiffusionReconciler`** | Réévaluation nocturne des données conservées d'un favori (nom, cliché, événements, mentions) ; quand l'entreprise n'est pas réévaluable, nom et identité du cliché retirés (ils reviennent sans alerte) et mentions purgées (seules celles des 30 derniers jours reviennent). | Application |
+| **SIREN observés restreints** (`RestrictedSirenObservations`) | SIREN dont le lecteur unique a produit une fiche restreinte pendant la requête ou le job en cours (une instance par portée, sûre en concurrence). | Application |
+| **Retenue de l'identité conservée** (`StoredIdentityWithholder`) | Pour un SIREN évalué restreint, **tous suiveurs** : nom validé retiré, identité du cliché retenue, événements neutralisés, mentions supprimées ; enregistrement suiveur par suiveur. Déclenchée en fin de requête MediatR par `StoredIdentityWithholdingBehavior` (SIREN observés restreints) et au démarrage pour la liste d'opposition locale. | Application |
+| **Valeurs retenues** (`CompanyFavoriteChange.ValuesWithheld`, `Withheld`) | Changement F-019 transmis **sans ses valeurs** (entité restreinte) : l'alerte nomme le champ, avec la mention « valeurs non affichées » ; aucune alerte pour une entité réduite à son SIREN (mode strict). | Domaine |
 | **Non réévaluable** | Statut de diffusion d'un favori impossible à relire : compte INPI absent ou refusé, SIREN introuvable, INPI indisponible au-delà de 7 jours. Traité comme restreint. | Application |
 | **`companies.diffusion_restreinte`** | Code d'erreur (HTTP 403) : contenu refusé pour une entité en diffusion restreinte (pièces, rapport en mode strict, téléchargement hors fiche complète). | Domaine / Api |
 
@@ -1118,10 +1122,12 @@ Cette section liste les **erreurs sémantiques courantes** à éviter.
 - Exemple : `UniteLegale` en code, "Entreprise" dans l'UI
 - Maintenir une **table de mapping** dans les fichiers de localisation (i18n)
 - Politique de diffusion (ADR-030) : `StatutDiffusion.Partielle` → « Diffusion partielle » ; `Inconnu` → « Statut de
-  diffusion inconnu » ; `NiveauDiffusion.SirenSeul` → « Diffusion restreinte » ; dénomination masquée → « Identité non
-  diffusée » ; nom de favori `null` → « Nom non affiché » ; `OppositionProspection` → « Opposition à la
-  prospection ». Les textes ne disent jamais **pourquoi** l'entreprise est restreinte (opposition ou sécurité du
-  siège : Atlas ne le sait pas).
+  diffusion inconnu » (à tous les niveaux, `SirenSeul` compris) ; statut inconnu de l'API antérieure (sans bloc
+  `diffusion`) → « Diffusion restreinte » ; dénomination masquée → « Identité non diffusée » ; nom de favori `null` →
+  « Nom non affiché » ; `OppositionProspection` → « Opposition à la prospection » (référence « art. R. 123-320
+  C. com. » visible) ; `ValuesWithheld` → « valeurs non affichées ». Les textes ne disent jamais **pourquoi**
+  l'entreprise est restreinte (opposition portant sur l'identité — al. 2 de l'art. R. 123-232-1 — ou sur le siège ou
+  un établissement — al. 3 : Atlas ne le sait pas).
 
 ### 14.4 Cohérence avec les commits
 
@@ -1144,22 +1150,23 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 |---|---|
 | `Account` | §4.2 |
 | `Address` | §5.7 |
-| `Ape` | §3.5 |
 | `Alert` | §10.3 |
-| `AuditExport` | §12.9 |
+| `Ape` | §3.5 |
+| `ApplyLocalOppositionListCommand` | §12.14 |
 | `AuditedFact` | §12.9 |
+| `AuditExport` | §12.9 |
 | `BeneficiaireEffectif` | §5.10 |
 | `BopiPublication` | §6.6 |
 | `Company` | §5.1 |
 | `CompanyFavoriteSnapshotValues` | §12.14 |
-| `CompanySummaryDiffusable` | §5.15 |
 | `CompanyStatus` | §5.9 |
+| `CompanySummaryDiffusable` | §5.15 |
 | `Curation` | §12.8 |
+| `Design` | §6.4 |
 | `DiffusableCompanyReader` | §12.14 |
 | `DiffusionMode` | §12.14 |
 | `DiffusionPolicy` | §12.14 |
 | `DiffusionSettings` | §12.14 |
-| `Design` | §6.4 |
 | `Dirigeant` | §5.5 |
 | `Document` | §7.1 |
 | `EdgeKind` | §12.12 |
@@ -1196,6 +1203,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Patent` | §6.3 |
 | `PatentFascicle` | §7.4 |
 | `PerUserSaver` | §12.2 |
+| `RestrictedSirenObservations` (SIREN observés restreints) | §12.14 |
 | `Result<T>` | §12.2 |
 | `SearchQuery` | §8.1 |
 | `SectorMappingRule` | §12.8 |
@@ -1204,16 +1212,18 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Siret` | §3.2 |
 | `SourceScheme` | §12.8 |
 | `StatutDiffusion` | §5.12 |
+| `StoredIdentityWithholder` (retenue de l'identité conservée) | §12.14 |
 | `TimeAxis` | §12.10 |
 | `Timeline` | §9.6 |
-| `TraversalPolicy` | §12.12 |
 | `Trademark` | §6.2 |
+| `TraversalPolicy` | §12.12 |
 | `TvaNumber` | §3.6 |
 | `TypePersonne` | §5.13 |
 | `UniteLegale` | §5.2 |
 | `UniteLegaleConservable` | §5.15 |
 | `UniteLegaleDiffusable` | §5.15 |
 | `User` | §4.1 |
+| `ValuesWithheld` (valeurs retenues) | §12.14 |
 | `VeillePack` | §9.4 |
 | `WatchRule` | §9.8 |
 

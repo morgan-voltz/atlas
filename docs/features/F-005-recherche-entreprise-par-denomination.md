@@ -29,6 +29,8 @@
 - Le filtrage porte sur la page INPI : une page peut être plus courte que `pageSize` (`totalCount` = éléments de la
   page). Résidu signalé (doc 04 §12.5.3, §12.6-k) : avec `pageSize=1`, l'appelant peut déduire qu'un résultat a été
   exclu (sans SIREN ni commune).
-- Note statique des clients sous les résultats (« Les entrepreneurs individuels en diffusion partielle… n'apparaissent
-  pas dans la recherche par nom. Recherchez-les par leur SIREN. »). Journaux : jamais le terme ni un nom, seulement des
-  compteurs.
+- Note statique des clients sous les résultats, vraie dans les deux modes (« Les entreprises en diffusion restreinte —
+  dont les entrepreneurs individuels en diffusion partielle ou au statut de diffusion non communiqué — peuvent ne pas
+  apparaître dans la recherche par nom. Recherchez-les par leur SIREN. »). Les deux têtes détectent un SIREN saisi
+  (9 chiffres ; clé de Luhn vérifiée dans la tête Uno) et proposent l'accès direct à sa fiche. Journaux : jamais le
+  terme ni un nom, seulement des compteurs.

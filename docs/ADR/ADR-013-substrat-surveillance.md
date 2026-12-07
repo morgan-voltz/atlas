@@ -1,7 +1,9 @@
 # ADR-013 — Substrat de surveillance des entités (snapshot/diff + flux d'items)
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 29 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Le snapshot d'un moniteur ne conserve que la **part conservable** de la politique de diffusion (aucune identité d'une entité restreinte, quel que soit le mode) ; diffs sans valeurs pour une entité restreinte, aucun pour une entité réduite au SIREN (mode strict). Détail en fin de document.
 
 ## Contexte
 
@@ -105,7 +107,8 @@ public sealed record MonitoredChange(
 
 Le snapshot d'un moniteur ne conserve que la **part conservable** produite par la politique de diffusion : pour une
 entité en diffusion restreinte, aucune identité (dénomination, ligne d'adresse, dirigeants) — `IdentityWithheld` —, et
-les diffs d'une telle entité sont émis **sans valeurs** (`CompanyFavoriteChange.Withheld`). Un champ retenu n'est jamais
+les diffs d'une telle entité sont émis **sans valeurs** (`CompanyFavoriteChange.Withheld`) — et pas du tout pour une
+entité réduite à son SIREN (mode strict). Un champ retenu n'est jamais
 comparé : son retour (entité redevenue diffusible) ou son retrait n'est pas un événement. Toute nouvelle instance du
 substrat (F-048, F-057, F-031) lit l'entité par le lecteur unique (`DiffusableCompanyReader`) ; un événement émis vers
 la timeline ne nomme une entité que si son nom est validé (sinon SIREN, extrait retiré).
