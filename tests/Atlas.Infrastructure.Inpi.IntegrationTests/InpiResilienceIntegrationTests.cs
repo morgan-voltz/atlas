@@ -163,6 +163,45 @@ public sealed class InpiResilienceIntegrationTests : IDisposable
         resolve.Should().Throw<OptionsValidationException>().WithMessage("*MaxDocumentBytes*");
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("86401")]
+    public void A_document_transfer_duration_outside_one_second_to_a_day_is_refused_by_the_options_validation(
+        string seconds)
+    {
+        // Nulle, elle couperait tout téléchargement ; démesurée, elle ne bornerait plus rien (et au-delà de 49 jours,
+        // le minuteur du transfert lèverait une exception à chaque téléchargement).
+        Action resolve = () => _ = ResolveOptions(new() { ["Inpi:MaxDocumentTransferSeconds"] = seconds });
+
+        resolve.Should().Throw<OptionsValidationException>().WithMessage("*MaxDocumentTransferSeconds*");
+    }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("86400", 86_400)]
+    public void A_document_transfer_duration_of_one_second_to_a_day_is_accepted(string seconds, int expected)
+    {
+        ResolveOptions(new() { ["Inpi:MaxDocumentTransferSeconds"] = seconds }).MaxDocumentTransfer
+            .Should().Be(TimeSpan.FromSeconds(expected));
+    }
+
+    [Fact]
+    public void The_document_transfer_duration_defaults_to_thirty_minutes()
+    {
+        ResolveOptions([]).MaxDocumentTransfer.Should().Be(TimeSpan.FromMinutes(30));
+    }
+
+    private static InpiOptions ResolveOptions(Dictionary<string, string?> settings)
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(settings)
+            .Build();
+        using ServiceProvider services =
+            new ServiceCollection().AddInpiInfrastructure(configuration).BuildServiceProvider();
+        return services.GetRequiredService<IOptions<InpiOptions>>().Value;
+    }
+
     private ServiceProvider BuildServices(int timeoutSeconds)
     {
         IConfiguration configuration = new ConfigurationBuilder()

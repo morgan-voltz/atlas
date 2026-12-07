@@ -6,8 +6,10 @@ using Atlas.Application.Companies.GetCompanyAttachments;
 using Atlas.Application.Companies.GetCompanyBySiren;
 using Atlas.Application.Companies.SearchCompaniesByName;
 using Atlas.Domain.Companies.Attachments;
+using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Shared.Result;
 using MediatR;
+using Microsoft.Extensions.Options;
 
 namespace Atlas.Api.Endpoints;
 
@@ -72,6 +74,8 @@ internal static class CompaniesEndpoints
         CurrentUser user,
         ISender sender,
         HttpContext httpContext,
+        IOptions<InpiOptions> inpiOptions,
+        ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
         Result<AttachmentContent> result =
@@ -82,27 +86,12 @@ internal static class CompaniesEndpoints
             return result.Error!.ToProblem();
         }
 
-        AttachmentContent content = result.Value!;
-        // Streamé vers le client au fil de la lecture INPI (docs/17 §17) : la pièce n'est jamais en mémoire.
-        return Results.Stream(
-            async body =>
-            {
-                await using Stream source = content.Stream;
-                try
-                {
-                    await source.CopyToAsync(body, httpContext.RequestAborted);
-                }
-                catch (Exception exception) when (exception is IOException or OperationCanceledException)
-                {
-                    // Source coupée après le premier Kio (INPI muet, trop lent, plafond franchi), déjà journalisée par
-                    // l'adapter — ou client parti : le 200 est parti, un 502 n'est plus possible. La réponse est
-                    // interrompue (comme Results.Stream sur un flux) : le client voit un téléchargement incomplet,
-                    // jamais un fichier tronqué présenté comme complet.
-                    httpContext.Abort();
-                }
-            },
-            content.ContentType,
-            content.FileName);
+        // Servie en flux au fil de la lecture INPI, transfert borné en durée (docs/17 §17).
+        return AttachmentStreamResult.Create(
+            httpContext,
+            result.Value!,
+            inpiOptions.Value.MaxDocumentTransfer,
+            loggerFactory.CreateLogger(typeof(AttachmentStreamResult)));
     }
 
     private static async Task<IResult> DownloadReportPdfAsync(

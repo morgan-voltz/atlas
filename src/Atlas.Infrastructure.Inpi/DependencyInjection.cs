@@ -19,13 +19,16 @@ public static class DependencyInjection
         IConfiguration configuration)
     {
         // Délais et plafonds de lecture des corps (docs/17 §17) : une valeur nulle ou négative couperait toutes les
-        // lectures INPI — refusée au démarrage plutôt qu'en 502 à chaque appel.
+        // lectures INPI — refusée au démarrage plutôt qu'en 502 à chaque appel. La durée de transfert d'une pièce est
+        // aussi plafonnée (24 h) : une valeur démesurée rendrait la borne illusoire, voire invalide pour le minuteur du
+        // transfert (CancelAfter : 49 jours au plus) — une exception à chaque téléchargement.
         services.AddOptions<InpiOptions>()
             .Bind(configuration.GetSection(InpiOptions.SectionName))
             .Validate(
                 options => options.HasValidReadLimits,
-                "Inpi : TimeoutSeconds, MaxJsonBodyBytes, MaxImageBytes, MaxDocumentBytes et DocumentTimeoutSeconds "
-                + "doivent être strictement positifs.")
+                "Inpi : TimeoutSeconds, MaxJsonBodyBytes, MaxImageBytes, MaxDocumentBytes, DocumentTimeoutSeconds et "
+                + "MaxDocumentTransferSeconds doivent être strictement positifs, MaxDocumentTransferSeconds au plus "
+                + "86400 (24 h).")
             .ValidateOnStart();
         services.AddMemoryCache();
         // Jetons RNE par compte, partagés entre le test de connexion (F-003) et le client RNE.

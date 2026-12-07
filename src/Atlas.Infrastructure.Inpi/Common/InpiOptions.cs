@@ -4,6 +4,9 @@ public sealed class InpiOptions
 {
     public const string SectionName = "Inpi";
 
+    /// <summary>Plafond de <see cref="MaxDocumentTransferSeconds"/> : 24 h.</summary>
+    public const int MaxDocumentTransferSecondsCeiling = 24 * 60 * 60;
+
     /// <summary>URL de base de l'API RNE (les chemins sont relatifs, ex. <c>sso/login</c>).</summary>
     public string RneBaseUrl { get; set; } = "https://registre-national-entreprises.inpi.fr/api/";
 
@@ -39,8 +42,20 @@ public sealed class InpiOptions
     /// </summary>
     public int DocumentTimeoutSeconds { get; set; } = 300;
 
+    /// <summary>
+    /// Durée maximale du transfert d'une pièce servie en flux au client (F-013), en secondes, tout compris — attente de
+    /// l'INPI <b>et</b> temps que met le client à lire : 30 min. <see cref="DocumentTimeoutSeconds"/> exclut le temps
+    /// du client ; sans cette borne, un client qui lit à peine (Kestrel tolère 240 octets/s) garderait la connexion
+    /// INPI et celle du client des heures. Au-delà, le téléchargement est interrompu. À 30 min, une pièce de 100 Mio
+    /// passe au-dessus de 58 Ko/s environ, un bilan de 6,4 Mo au-dessus de 3,6 Ko/s. Au plus 24 h.
+    /// </summary>
+    public int MaxDocumentTransferSeconds { get; set; } = 30 * 60;
+
     /// <summary>Durée de vie supposée du token si le JWT RNE n'expose pas d'expiration exploitable.</summary>
     public TimeSpan TokenLifetimeFallback { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>Durée maximale du transfert d'une pièce au client (<see cref="MaxDocumentTransferSeconds"/>).</summary>
+    public TimeSpan MaxDocumentTransfer => TimeSpan.FromSeconds(MaxDocumentTransferSeconds);
 
     /// <summary>Corps JSON : plafond JSON, lu en entier dans le délai d'une tentative.</summary>
     internal InpiReadLimits JsonReadLimits => new(MaxJsonBodyBytes, Timeout, Timeout);
@@ -52,10 +67,14 @@ public sealed class InpiOptions
     internal InpiReadLimits DocumentReadLimits =>
         new(MaxDocumentBytes, Timeout, TimeSpan.FromSeconds(DocumentTimeoutSeconds));
 
-    /// <summary>Vrai si les délais et plafonds sont exploitables (tous strictement positifs).</summary>
+    /// <summary>
+    /// Vrai si les délais et plafonds sont exploitables : tous strictement positifs, durée de transfert d'une pièce
+    /// d'au plus <see cref="MaxDocumentTransferSecondsCeiling"/>.
+    /// </summary>
     internal bool HasValidReadLimits =>
         TimeoutSeconds > 0 && MaxJsonBodyBytes > 0 && MaxImageBytes > 0 && MaxDocumentBytes > 0
-        && DocumentTimeoutSeconds > 0;
+        && DocumentTimeoutSeconds > 0
+        && MaxDocumentTransferSeconds is > 0 and <= MaxDocumentTransferSecondsCeiling;
 
     private TimeSpan Timeout => TimeSpan.FromSeconds(TimeoutSeconds);
 }

@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using static Atlas.Api.IntegrationTests.StreamedInpiBodies;
@@ -26,8 +27,9 @@ namespace Atlas.Api.IntegrationTests;
 /// d'une pièce ; l'API résout sa famille dans la liste INPI pour appeler la route documentée
 /// (<c>/actes/{id}/download</c> ou <c>/bilans/{id}/download</c>), refuse les pièces non publiques (403) et
 /// les ids absents de la liste du SIREN (404) ; un INPI trop lent donne 502, jamais 500. Lectures bornées
-/// (docs/17 §17) : la pièce est servie en flux, 502 tant que rien n'est servi, téléchargement interrompu au-delà ;
-/// le bulk F-014 n'archive que des pièces complètes.
+/// (docs/17 §17) : la pièce est servie en flux, 502 tant que rien n'est servi, téléchargement interrompu au-delà —
+/// sans exception non gérée — comme à la durée maximale de transfert ; le bulk F-014 n'archive que des pièces
+/// complètes.
 /// </summary>
 [Collection(ApiCollection.Name)]
 public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
@@ -49,6 +51,7 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
     private const string OversizedActeId = "acte-trop-gros";
     private const string SilentActeId = "acte-muet";
     private const string MidwaySilentActeId = "acte-muet-en-route";
+    private const string SlowClientActeId = "acte-client-lent";
     private const string BulkCompleteActeId = "bulk-acte-complet";
     private const string BulkMidwaySilentActeId = "bulk-acte-muet-en-route";
     private const string BulkOversizedActeId = "bulk-acte-trop-gros";
@@ -227,22 +230,58 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
     public async Task A_pdf_falling_silent_after_its_first_kilobyte_interrupts_the_download_instead_of_hanging()
     {
         // La réponse 200 est partie (en-têtes, premier Kio) : un 502 n'est plus possible. Le téléchargement est
-        // interrompu — le client voit une erreur, jamais un fichier tronqué présenté comme complet.
-        await using WebApplicationFactory<Program> api = WithInpiOptions(options => options.TimeoutSeconds = 1);
+        // interrompu — le client voit une erreur, jamais un fichier tronqué présenté comme complet. Côté serveur, une
+        // seule ligne : le Warning de l'adapter. Results.Stream sur le flux brut laissait l'IOException traverser le
+        // pipeline : « An unhandled exception has occurred… » en Error et un journal de requête en 500.
+        var logs = new RecordingLoggerProvider();
+        await using WebApplicationFactory<Program> api = WithInpiOptions(options => options.TimeoutSeconds = 1, logs);
         HttpClient client = await CreateClientWithInpiConnectedAsync(api);
         StubStreamedSirenList();
         factory.Inpi.Given(Request.Create().WithPath($"/actes/{MidwaySilentActeId}/download").UsingGet())
             .RespondWith(Create("application/pdf", Now("%PDF-1.7\n" + new string('a', 2_000)), Silence(LongSilence)));
+        string path = $"/companies/{StreamedSiren}/attachments/{MidwaySilentActeId}/download";
 
         var elapsed = Stopwatch.StartNew();
-        HttpResponseMessage response = await client.GetAsync(
-            $"/companies/{StreamedSiren}/attachments/{MidwaySilentActeId}/download",
-            HttpCompletionOption.ResponseHeadersRead);
+        HttpResponseMessage response = await client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         Func<Task> download = () => response.Content.ReadAsByteArrayAsync();
         await download.Should().ThrowAsync<Exception>("la source s'est tue : réponse interrompue");
         elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
+        IReadOnlyList<RecordedLog> served = await logs.WaitForRequestAsync(path);
+        served.Should().NotContain(entry => entry.Level >= LogLevel.Error, "l'interruption n'est pas une exception non gérée");
+        RecordedLog warning = served.Should().ContainSingle(entry => entry.Level == LogLevel.Warning).Subject;
+        warning.Category.Should().Be("Atlas.Infrastructure.Inpi.Rne.RneCompanyProvider");
+        warning.Message.Should().Contain("aucun octet du corps de réponse reçu").And.NotContain(MidwaySilentActeId);
+    }
+
+    [Fact]
+    public async Task A_client_that_stops_reading_is_cut_at_the_maximum_transfer_duration()
+    {
+        // Le budget de lecture d'une pièce exclut le temps du client, et Kestrel tolère 240 octets/s : sans durée
+        // maximale, un client qui ne lit plus gardait la connexion INPI ouverte des heures. Durée maximale ici de 1 s ;
+        // le client ne lit qu'après 2,5 s — le serveur, lui, attend qu'il lise (contre-pression du TestServer).
+        var logs = new RecordingLoggerProvider();
+        await using WebApplicationFactory<Program> api =
+            WithInpiOptions(options => options.MaxDocumentTransferSeconds = 1, logs);
+        HttpClient client = await CreateClientWithInpiConnectedAsync(api);
+        StubStreamedSirenList();
+        factory.Inpi.Given(Request.Create().WithPath($"/actes/{SlowClientActeId}/download").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/pdf")
+                .WithBody(Pdf(2_000_000)));
+        string path = $"/companies/{StreamedSiren}/attachments/{SlowClientActeId}/download";
+
+        HttpResponseMessage response = await client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await Task.Delay(TimeSpan.FromSeconds(2.5));
+
+        Func<Task> download = () => response.Content.ReadAsByteArrayAsync();
+        await download.Should().ThrowAsync<Exception>("transfert interrompu à la durée maximale");
+        IReadOnlyList<RecordedLog> served = await logs.WaitForRequestAsync(path);
+        served.Should().NotContain(entry => entry.Level >= LogLevel.Error);
+        RecordedLog warning = served.Should().ContainSingle(entry => entry.Level == LogLevel.Warning).Subject;
+        warning.Category.Should().Be("Atlas.Api.Endpoints.AttachmentStreamResult");
+        warning.Message.Should().Contain("durée maximale de transfert de 1 s");
     }
 
     [Fact]
@@ -315,7 +354,7 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
     [InlineData("/companies/{siren}/report.pdf")]
     public void Endpoints_that_spend_the_inpi_quota_carry_the_expensive_rate_limiting_policy(string route)
     {
-        // M3 (docs/17) : téléchargement unitaire = 2 appels INPI (liste + pièce) + un PDF en mémoire.
+        // M3 (docs/17) : téléchargement unitaire = 2 appels INPI (liste + pièce), pièce servie en flux (docs/17 §17).
         RouteEndpoint endpoint = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Single(candidate => candidate.RoutePattern.RawText == route);
@@ -358,9 +397,15 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
     private int InpiRequestCount(string path) =>
         factory.Inpi.LogEntries.Count(entry => entry.RequestMessage?.Path == path);
 
-    private WebApplicationFactory<Program> WithInpiOptions(Action<InpiOptions> configure) =>
+    private WebApplicationFactory<Program> WithInpiOptions(
+        Action<InpiOptions> configure,
+        RecordingLoggerProvider? logs = null) =>
         factory.WithWebHostBuilder(builder =>
-            builder.ConfigureTestServices(services => services.Configure(configure)));
+            builder.ConfigureTestServices(services =>
+            {
+                services.Configure(configure);
+                logs?.InstallIn(services);
+            }));
 
     private static async Task AssertInpiUnavailableAsync(HttpResponseMessage response)
     {
@@ -380,7 +425,8 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
             (RenaultSizedBilanId, "bilans"),
             (OversizedActeId, "actes"),
             (SilentActeId, "actes"),
-            (MidwaySilentActeId, "actes"));
+            (MidwaySilentActeId, "actes"),
+            (SlowClientActeId, "actes"));
 
     /// <summary>Liste INPI du SIREN : pièces publiques, déposées le 13/08/2026, rangées dans leur collection.</summary>
     private void StubSirenList(string siren, params (string Id, string Collection)[] pieces)
