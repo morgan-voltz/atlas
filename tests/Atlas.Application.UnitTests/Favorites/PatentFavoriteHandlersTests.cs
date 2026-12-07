@@ -2,6 +2,7 @@ using Atlas.Application.Favorites;
 using Atlas.Application.Favorites.AddPatentFavorite;
 using Atlas.Application.Favorites.GetMyPatentFavorites;
 using Atlas.Application.Favorites.RemovePatentFavorite;
+using Atlas.Application.UnitTests.Common;
 using Atlas.Domain.Common;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.IntellectualProperty;
@@ -49,6 +50,18 @@ public class PatentFavoriteHandlersTests
             Arg.Is<PatentFavorite>(f =>
                 f.PublicationNumber.Value == Number && f.TitleSnapshot == "Système de freinage"),
             Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.PatentFavoriteUserPublicationNumber);
+    }
+
+    [Fact]
+    public async Task Add_returns_already_favorite_when_a_concurrent_addition_wins_the_race()
+    {
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.PatentFavoriteUserPublicationNumber);
+
+        Result result = await new AddPatentFavoriteHandler(_favorites, _clock, _unitOfWork)
+            .Handle(new AddPatentFavoriteCommand(Guid.NewGuid(), Number, "Freinage"), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("favorites.patent_already_favorite");
     }
 
     [Fact]

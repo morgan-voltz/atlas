@@ -1,4 +1,5 @@
 using Atlas.Application.Inpi.ConnectInpiAccount;
+using Atlas.Application.UnitTests.Common;
 using Atlas.Domain.Common;
 using Atlas.Domain.Inpi;
 using Atlas.Domain.Security;
@@ -39,7 +40,7 @@ public class ConnectInpiAccountHandlerTests
         await _credentials.Received(1).AddAsync(
             Arg.Is<InpiCredentials>(c => c.EncryptedUsername == "enc-user@inpi.fr" && c.EncryptedPassword == "enc-secret"),
             Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.InpiCredentialsUserId);
     }
 
     [Fact]
@@ -54,7 +55,7 @@ public class ConnectInpiAccountHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("inpi.invalid_credentials");
         await _credentials.DidNotReceive().AddAsync(Arg.Any<InpiCredentials>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]
@@ -72,6 +73,30 @@ public class ConnectInpiAccountHandlerTests
         existing.EncryptedUsername.Should().Be("enc-user@inpi.fr");
         _credentials.Received(1).Update(existing);
         await _credentials.DidNotReceive().AddAsync(Arg.Any<InpiCredentials>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_replaces_the_credentials_stored_by_a_concurrent_connection_without_calling_inpi_again()
+    {
+        // Deux connexions simultanées d'un compte encore sans identifiants : l'autre a gagné la course d'insertion
+        // (docs/17 §16). Rejouée sur l'état relu, celle-ci remplace ses identifiants — un seul appel à l'INPI.
+        var concurrent = InpiCredentials.Create(new UserId(Guid.NewGuid()), "enc-other", "enc-other", Now);
+        _authProvider.AuthenticateAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Result<InpiSession>.Ok(new InpiSession("rne-token", Now.AddHours(1))));
+        _credentials.GetByUserIdAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>())
+            .Returns((InpiCredentials?)null, concurrent);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.InpiCredentialsUserId);
+
+        Result result = await CreateHandler()
+            .Handle(new ConnectInpiAccountCommand(Guid.NewGuid(), "user@inpi.fr", "secret"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        concurrent.EncryptedUsername.Should().Be("enc-user@inpi.fr");
+        concurrent.EncryptedPassword.Should().Be("enc-secret");
+        _credentials.Received(1).Update(concurrent);
+        await _authProvider.Received(1).AuthenticateAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     private ConnectInpiAccountHandler CreateHandler() =>

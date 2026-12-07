@@ -349,6 +349,22 @@ public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
     {
         public async Task<int> SaveChangesAsync(CancellationToken ct = default)
         {
+            await DeleteFirstWriterAsync(ct);
+            return await context.SaveChangesAsync(ct);
+        }
+
+        public async Task<UniqueConstraint?> TrySaveChangesAsync(
+            IReadOnlyCollection<UniqueConstraint> expected,
+            CancellationToken ct = default)
+        {
+            await DeleteFirstWriterAsync(ct);
+            return await context.TrySaveChangesAsync(expected, ct);
+        }
+
+        public void DiscardPendingChanges() => context.DiscardPendingChanges();
+
+        private async Task DeleteFirstWriterAsync(CancellationToken ct)
+        {
             if (deletion.TryConsume(context, out UserId target))
             {
                 await using AsyncServiceScope scope = scopes.CreateAsyncScope();
@@ -356,11 +372,7 @@ public sealed class DeletedAccountDuringJobsTests(AtlasApiFactory factory)
                     .Send(new DeleteAccountCommand(target.Value), ct);
                 deleted.IsSuccess.Should().BeTrue();
             }
-
-            return await context.SaveChangesAsync(ct);
         }
-
-        public void DiscardPendingChanges() => context.DiscardPendingChanges();
     }
 
     /// <summary>BODACC simulé : la même annonce pour chacun des SIREN donnés, rien pour les autres.</summary>

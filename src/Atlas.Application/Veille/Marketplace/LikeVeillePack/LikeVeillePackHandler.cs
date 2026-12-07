@@ -40,7 +40,14 @@ internal sealed class LikeVeillePackHandler(
 
         var like = VeillePackLike.Create(pack.Id, userId, clock.UtcNow);
         await likeRepository.AddAsync(like, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Course (double clic) : un like simultané du même compte a passé le même contrôle. L'index unique n'en garde
+        // qu'un, et seule la requête qui l'a enregistré incrémente → même succès idempotent (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.VeillePackLikeUserPack], cancellationToken)
+            is not null)
+        {
+            return Result.Ok();
+        }
 
         // Incrément atomique APRÈS la persistance du like (audit Lot 3, M7) : le compteur ne bouge que
         // si la ligne de like a bien été créée, et sans lost update entre likes concurrents.

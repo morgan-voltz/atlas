@@ -408,7 +408,7 @@ public interface ICompanyRepository
 | `IFeedSourceRepository` | Sources de veille suivies |
 | `IFeedItemRepository` | Items de veille |
 | `IVeilleSubscriptionRepository` | Abonnements à des VeillePacks |
-| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos ; `DiscardPendingChanges` écarte les écritures d'un enregistrement en échec dans un traitement par lots (jobs de fond, `docs/17` §12) |
+| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos ; `DiscardPendingChanges` écarte les écritures d'un enregistrement en échec dans un traitement par lots (jobs de fond, `docs/17` §12) ; `TrySaveChangesAsync` rend la `UniqueConstraint` violée quand l'appelant l'attendait (course « vérifier puis insérer » : 409, succès idempotent ou nouvel essai) — seule la persistance connaît les noms d'index et Npgsql (`docs/17` §16) |
 
 ### 5.2 Sources externes (lecture de données métier)
 

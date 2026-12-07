@@ -62,7 +62,14 @@ internal sealed class CreateUserVeillePackHandler(
         pack.SetSources(sourceIds);
 
         await packRepository.AddAsync(pack, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // 4. Course : un pack au même code créé au même instant (même compte ou autre) a passé le contrôle de
+        //    l'étape 2 ; l'index unique garde le premier enregistré, celui-ci reçoit la réponse du contrôle
+        //    (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.VeillePackCode], cancellationToken) is not null)
+        {
+            return Result<VeillePackMarketplaceDto>.Fail(VeilleErrors.VeillePackCodeAlreadyUsed);
+        }
 
         return Result<VeillePackMarketplaceDto>.Ok(VeillePackMarketplaceDto.From(pack));
     }
