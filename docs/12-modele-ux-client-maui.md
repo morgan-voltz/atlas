@@ -116,6 +116,28 @@ Du plus consulté au plus spécialisé : **Identité → Dirigeants → Bilans/F
 
 > Terme à figer au glossaire (`docs/08-vocabulaire-ubiquitaire.md`) : **« gabarit de fiche »** (vue d'affichage pré-réglée), pour éviter tout synonyme silencieux. Ce mécanisme de recomposition par gabarit est aussi la **graine de la vue 360 / dossier cible** (cf. §16).
 
+### Fiche en diffusion restreinte (amendement du 7 décembre 2026 — ADR-030, doc 04 §12.5)
+
+L'API envoie une fiche **déjà masquée** (bloc `diffusion`, doc 11) : le client n'ajoute ni ne retire aucune donnée, il
+**dit pourquoi une information manque** — c'est un fait de couverture (catégorie 3), toujours montré, jamais repliable.
+
+| Niveau (`diffusion.niveau`) | En-tête | Caveat (toujours visible) | Sections |
+|---|---|---|---|
+| `FicheComplete` | dénomination | — | toutes |
+| `AdresseMasquee` (personne morale) | dénomination + puce « Diffusion partielle » | « l'adresse précise n'est pas diffusée » | adresse = commune, « adresse précise non diffusée » |
+| `IdentiteMasquee` (EI, type inconnu) | « Entrepreneur individuel » / « Entreprise » + « Identité non diffusée » | « ni nom, ni nom commercial, ni adresse précise, ni dirigeants » | « Commune » au lieu de « Siège » ; « Dirigeants non diffusés » |
+| `SirenSeul` (mode strict) | « Entreprise 000 000 018 » + « Diffusion restreinte » | « seul le SIREN est affiché » | aucune (pas de pièces, pas de rapport) |
+
+Règles : un **statut inconnu** se dit comme tel (« Statut de diffusion non communiqué par le registre : par
+précaution… »), dans la puce comme dans la note, à **tous** les niveaux (`SirenSeul` compris) ; le texte **n'affirme
+jamais la cause** (opposition portant sur l'identité — al. 2 de l'art. R. 123-232-1 — ou sur le siège ou un
+établissement — al. 3 : Atlas ne la connaît pas) ; « Entrepreneur individuel » n'est écrit que pour un type de
+personne **lu** comme tel (`diffusion.typePersonne`) ; le titre de page et l'historique du navigateur ne portent
+**jamais** un nom masqué (« Entreprise {SIREN} ») ; la puce de statut est un **texte**, jamais une couleur seule (doc 06) ; pièces : libellés
+neutres et bouton de téléchargement absent quand `isDownloadable` est faux ; opposition à la prospection affichée comme
+fait (« Opposition à la prospection », référence « art. R. 123-320 C. com. » **visible**, jamais dans une seule
+infobulle), jamais exploitée ; les puces passent à la ligne plutôt que d'être coupées.
+
 ---
 
 ## 5. Le flux Accueil (Actu)
@@ -178,7 +200,17 @@ Un seul champ de saisie ; l'app **détecte l'intention** : **9 chiffres validés
 Recherche **réactive pendant la frappe** (debounce 300 ms, déjà prévu côté client — F-009). États **chargement / vide / erreur** = composants déjà spécifiés (§14). Pagination (par page ou curseur `searchAfter`) via « charger plus » / défilement.
 
 ### Garde-fou de couverture (catégorie 3)
-Le flag **`diffusionINSEE = "N"`** (diffusion restreinte) est honoré **dès les résultats** : la ligne indique « Diffusion restreinte (INSEE) » + badge `restreint`, sans masquer l'existence de l'entité. C'est le même principe que « Comptes confidentiels » sur la fiche (§4) : un fait de couverture ne se cache jamais.
+*Amendé le 7 décembre 2026 (ADR-030, doc 04 §12.5).* Le statut de diffusion est honoré **dès les résultats**, mais
+l'API ne liste **jamais** un entrepreneur individuel en diffusion restreinte (ni, en mode strict, aucune entité
+restreinte) : la recherche par nom ne doit pas révéler le lien nom ↔ SIREN que la loi retire (art. R. 123-232-1). Une
+personne morale restreinte listée (mode minimal) porte un **statut texte** « Diffusion partielle » ou « Statut de
+diffusion inconnu », sur sa propre ligne (jamais rogné par l'ellipse de la sous-ligne). Le fait de couverture reste
+affiché, sous forme d'une **note statique** sous les résultats, vraie dans les deux modes et indépendante de la
+requête : *« Les entreprises en diffusion restreinte — dont les entrepreneurs individuels en diffusion partielle ou au
+statut de diffusion non communiqué — peuvent ne pas apparaître dans la recherche par nom. Recherchez-les par leur
+SIREN. »* — jamais « 1 résultat masqué » (qui confirmerait l'existence d'un homonyme). La consigne SIREN suppose la
+détection d'intention ci-dessus : **les deux têtes** (Uno et Blazor transitoire) proposent l'accès direct à la fiche
+d'un SIREN saisi (clé de Luhn vérifiée dans la tête Uno), seul accès à un entrepreneur individuel restreint.
 
 ### Accessibilité (doc 06)
 Le champ annonce l'intention détectée (SIREN vs nom) ; les segments sont un groupe d'onglets navigable au clavier ; la liste réactive met à jour **sans voler le focus** ni interrompre la frappe (même esprit que la mise à jour silencieuse du flux, doc 06 §11.5) ; chaque résultat = carte-aperçu avec son contrat d'accessibilité (§12).
@@ -224,6 +256,12 @@ Par carte : **swipe (raccourci) + kebab ⋮ (filet visible et accessible)** — 
 
 ### Création & import en masse
 Le menu **« + Liste »** propose : *créer une liste vide* / *créer depuis un import de SIREN*. L'import (coller / CSV, jusqu'à plusieurs centaines) est un **job asynchrone** (Hangfire, patron F-014) → il faut un **état « import en cours »** et un **rapport de fin** (N ajoutés / M doublons / K invalides), lisible et pas seulement visuel (doc 06). Mini-parcours à part, non détaillé ici (cf. §16).
+
+### Favori sans nom (amendement du 7 décembre 2026 — ADR-030)
+Le nom d'un favori est **validé par le serveur** (jamais celui que le client envoie) : `name: null` = entreprise en
+diffusion restreinte, pas encore évaluée ou non réévaluable. La carte affiche le **SIREN** et « Nom non affiché » ; son
+nom accessible est « Entreprise SIREN 000 000 018, nom non affiché ». Le client ne complète jamais ce nom depuis une
+fiche ou un cache.
 
 ### États
 - **Vide global** (aucun favori) : onboarding « cherche une entreprise pour la suivre » (cf. §14).

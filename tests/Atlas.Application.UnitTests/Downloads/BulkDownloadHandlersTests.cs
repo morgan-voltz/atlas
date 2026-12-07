@@ -1,3 +1,4 @@
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Downloads.DownloadBulkArchive;
 using Atlas.Application.Downloads.GetBulkDownload;
 using Atlas.Application.Downloads.RequestBulkDownload;
@@ -16,6 +17,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Downloads;
 
@@ -236,7 +238,7 @@ public class BulkDownloadHandlersTests
         var crypto = Substitute.For<ICryptoService>();
         crypto.Decrypt(Arg.Any<string>()).Returns("x");
 
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         var statuts = new CompanyAttachment("att-1", AttachmentType.Acte, "Statuts", null, null, IsConfidential: false);
         companyProvider.GetAttachmentsAsync(Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CompanyAttachment>>.Ok(new List<CompanyAttachment> { statuts }));
@@ -279,7 +281,7 @@ public class BulkDownloadHandlersTests
         var confidential = new CompanyAttachment("bilan-2", AttachmentType.Bilan, "Comptes annuels", null, null, IsConfidential: true);
         var missing = new CompanyAttachment("acte-2", AttachmentType.Acte, "PV", null, null, IsConfidential: false);
 
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         companyProvider.GetAttachmentsAsync(Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CompanyAttachment>>.Ok(new List<CompanyAttachment> { acte, confidential, missing, bilan }));
         companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), acte, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
@@ -329,7 +331,7 @@ public class BulkDownloadHandlersTests
         CompanyAttachment bilanOk = Piece("bilan-ok", AttachmentType.Bilan);
         CompanyAttachment bilanSiren3 = Piece("bilan-3", AttachmentType.Bilan);
 
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         StubList(companyProvider, Siren1, acteOk, acteSlow, bilanOk);
         companyProvider.GetAttachmentsAsync(SirenIs(Siren2), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new TimeoutException("liste INPI trop lente"));
@@ -369,7 +371,7 @@ public class BulkDownloadHandlersTests
             ArrangeConnectedJob(Siren1, Siren2);
         CompanyAttachment acte = Piece("acte-1", AttachmentType.Acte);
 
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         companyProvider.GetAttachmentsAsync(SirenIs(Siren1), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.ApiAccessNotAllowed));
         StubList(companyProvider, Siren2, acte);
@@ -394,7 +396,7 @@ public class BulkDownloadHandlersTests
         // Rien en échec : l'archive vide est légitime (que des pièces non publiques), mais tracée — c'est aussi la
         // signature d'une valeur « confidentiality » réelle différente de la doc (règle fail-safe).
         (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         StubList(companyProvider, Siren1, Piece("bilan-1", AttachmentType.Bilan, confidential: true));
 
         Func<byte[]?> captured = CaptureSavedArchive();
@@ -417,7 +419,7 @@ public class BulkDownloadHandlersTests
         // Le garde-fou par pièce ne doit pas transformer l'annulation du job (arrêt du serveur) en simple échec.
         (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
         CompanyAttachment acte = Piece("acte-1", AttachmentType.Acte);
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         StubList(companyProvider, Siren1, acte);
         using var cancellation = new CancellationTokenSource();
         companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), acte, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
@@ -436,6 +438,88 @@ public class BulkDownloadHandlersTests
             Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
+    // ── Run : politique de diffusion (doc 04 §12.5) ─────────────────────────────────────
+
+    [Theory]
+    [InlineData(TypePersonne.Physique)]
+    [InlineData(TypePersonne.Morale)]
+    public async Task Run_excludes_a_restricted_siren_without_listing_or_downloading_and_explains_it(TypePersonne type)
+    {
+        (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) =
+            ArrangeConnectedJob(Siren1, EiSiren.Value);
+        CompanyAttachment acte = Piece("acte-1", AttachmentType.Acte);
+        ICompanyDataProvider companyProvider = ProviderWithDiffusibleSheets();
+        StubSheet(companyProvider, Company(EiSiren, StatutDiffusion.Partielle, type));
+        StubList(companyProvider, Siren1, acte);
+        StubPdf(companyProvider, acte);
+        Func<byte[]?> captured = CaptureSavedArchive();
+        var logger = new CapturingLogger<RunBulkDownloadHandler>();
+
+        Result result = await CreateRunHandler(credentials, crypto, companyProvider, logger)
+            .Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        job.Status.Should().Be(BulkDownloadStatus.Ready);
+        await companyProvider.DidNotReceive().GetAttachmentsAsync(
+            SirenIs(EiSiren.Value), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
+        await companyProvider.DidNotReceive().DownloadAttachmentAsync(
+            SirenIs(EiSiren.Value), Arg.Any<CompanyAttachment>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
+        ZipEntries(captured()).Should().BeEquivalentTo($"{Siren1}/acte-1.pdf", "LISEZMOI.txt");
+        string notice = ZipText(captured(), "LISEZMOI.txt");
+        notice.Should().Contain($"{EiSiren.Value} : documents non inclus — diffusion restreinte")
+            .And.NotContain(Sentinel)
+            .And.NotContain("seul le SIREN", "une personne morale restreinte garde son nom en mode minimal");
+        logger.Messages(LogLevel.Warning).Should().Contain(message => message.Contains(EiSiren.Value, StringComparison.Ordinal));
+        logger.Entries.Should().NotContain(entry => entry.Message.Contains(Sentinel, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Run_with_only_restricted_sirens_is_ready_with_the_notice_only()
+    {
+        (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) =
+            ArrangeConnectedJob(EiSiren.Value, PmSiren.Value);
+        ICompanyDataProvider companyProvider = ProviderWithDiffusibleSheets();
+        StubSheet(companyProvider, Company(EiSiren, StatutDiffusion.Partielle, TypePersonne.Physique));
+        StubSheet(companyProvider, Company(PmSiren, StatutDiffusion.Inconnu, TypePersonne.Morale));
+        Func<byte[]?> captured = CaptureSavedArchive();
+
+        Result result = await CreateRunHandler(credentials, crypto, companyProvider, mode: DiffusionMode.Stricte)
+            .Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        job.Status.Should().Be(BulkDownloadStatus.Ready, "une exclusion n'est pas une panne");
+        ZipEntries(captured()).Should().Equal("LISEZMOI.txt");
+        ZipText(captured(), "LISEZMOI.txt").Should().Contain(EiSiren.Value).And.Contain(PmSiren.Value);
+    }
+
+    [Fact]
+    public async Task Run_excludes_an_unknown_siren_and_counts_an_unavailable_sheet_as_a_failure()
+    {
+        (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) =
+            ArrangeConnectedJob(Siren1, Siren2);
+        ICompanyDataProvider companyProvider = ProviderWithDiffusibleSheets();
+        companyProvider.GetBySirenAsync(SirenIs(Siren1), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Fail(CompanyErrors.NotFound(Siren.Create(Siren1).Value)));
+        companyProvider.GetBySirenAsync(SirenIs(Siren2), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Fail(InpiErrors.Unavailable));
+        Func<byte[]?> captured = CaptureSavedArchive();
+
+        Result result = await CreateRunHandler(credentials, crypto, companyProvider)
+            .Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        job.Status.Should().Be(BulkDownloadStatus.Failed, "rien d'archivé et une fiche indisponible");
+        job.ErrorMessage.Should().Contain(InpiErrors.Unavailable.Message);
+        captured().Should().BeNull();
+    }
+
+    private static string ZipText(byte[]? archive, string entryName)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(archive!));
+        using var reader = new StreamReader(zip.GetEntry(entryName)!.Open());
+        return reader.ReadToEnd();
+    }
+
     [Fact]
     public async Task Run_skips_a_piece_whose_stream_breaks_midway_and_keeps_the_archive_intact()
     {
@@ -445,7 +529,7 @@ public class BulkDownloadHandlersTests
         (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
         CompanyAttachment broken = Piece("acte-coupe", AttachmentType.Acte);
         CompanyAttachment complete = Piece("bilan-ok", AttachmentType.Bilan);
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         StubList(companyProvider, Siren1, broken, complete);
         byte[] beforeTheBreak = [.. "%PDF-1.7\n"u8, .. new byte[5_000]];
         companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), broken, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
@@ -479,7 +563,7 @@ public class BulkDownloadHandlersTests
         // Même règle que pour les autres échecs : rien d'archivé et au moins un échec → Failed, pas d'archive vide.
         (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
         CompanyAttachment broken = Piece("acte-coupe", AttachmentType.Acte);
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         StubList(companyProvider, Siren1, broken);
         companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), broken, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
             .Returns(_ => Result<AttachmentContent>.Ok(new AttachmentContent(
@@ -504,7 +588,7 @@ public class BulkDownloadHandlersTests
         (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
         CompanyAttachment traversal = Piece("piece-1", AttachmentType.Acte);
         CompanyAttachment drive = Piece("piece-2", AttachmentType.Bilan);
-        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        var companyProvider = ProviderWithDiffusibleSheets();
         StubList(companyProvider, Siren1, traversal, drive);
         StubPdfNamed(companyProvider, traversal, "..\\..\\Windows\\System32\\evil.pdf");
         StubPdfNamed(companyProvider, drive, "C:\\Users\\Public\\bilan 2025.pdf");
@@ -632,8 +716,9 @@ public class BulkDownloadHandlersTests
         IInpiCredentialsRepository inpiCredentials,
         ICryptoService crypto,
         ICompanyDataProvider companyProvider,
-        ILogger<RunBulkDownloadHandler>? logger = null) =>
-        new(_jobs, inpiCredentials, crypto, companyProvider, _storage, _clock, _unitOfWork,
+        ILogger<RunBulkDownloadHandler>? logger = null,
+        DiffusionMode mode = DiffusionMode.Minimale) =>
+        new(_jobs, inpiCredentials, crypto, Reader(companyProvider, mode), _storage, _clock, _unitOfWork,
             logger ?? NullLogger<RunBulkDownloadHandler>.Instance);
 
     /// <summary>Flux de pièce qui se coupe : rend <c>prefix</c>, puis lève <c>failure</c> (INPI muet, plafond franchi…).</summary>

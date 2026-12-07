@@ -30,7 +30,8 @@ assert {
 }
 
 docs {
-  F-017 — Marque une entreprise en favori (aucun appel INPI : `name` est un snapshot fourni par le
-  client). Compte neuf : 204. 409 (`favorites.company_already_favorite`) = déjà en favori,
-  400 = SIREN invalide.
+  F-017 — Marque une entreprise en favori. Le `name` envoyé est ignoré (RGPD, docs/04 §12.5) : le
+  serveur relit la dénomination diffusable à l'INPI quand le compte a une session INPI, sinon le
+  favori est créé sans nom. Compte neuf : 204. 409 (`favorites.company_already_favorite`) = déjà en
+  favori, 400 = SIREN invalide.
 }

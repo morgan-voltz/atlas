@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Favorites.PollBodacc;
 using Atlas.Domain.Bodacc;
 using Atlas.Domain.Common;
@@ -9,6 +10,7 @@ using Atlas.Shared.Result;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Favorites;
 
@@ -29,13 +31,42 @@ public class PollBodaccForFavoritesHandlerTests
         _clock.UtcNow.Returns(Now);
     }
 
-    private PollBodaccForFavoritesHandler CreateHandler() => new(
+    private PollBodaccForFavoritesHandler CreateHandler(DiffusionPolicy? policy = null) => new(
         _favorites, _events, _bodacc, _clock,
         new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance),
-        NullLogger<PollBodaccForFavoritesHandler>.Instance);
+        NullLogger<PollBodaccForFavoritesHandler>.Instance,
+        policy ?? Policy());
 
-    private static CompanyFavorite NewFavorite(UserId userId, Siren siren, string name) =>
+    private static CompanyFavorite NewFavorite(UserId userId, Siren siren, string? name) =>
         CompanyFavorite.Mark(userId, siren, name, Now);
+
+    [Theory]
+    [InlineData("Renault", "BODACC : Vente — Renault", "Commerçant : Renault, Boulogne")]
+    [InlineData(null, "BODACC : Vente — 552032534", null)]
+    public async Task Without_a_validated_name_the_event_cites_only_the_siren_and_drops_the_excerpt(
+        string? validatedName, string expectedTitle, string? expectedSummary)
+    {
+        // Doc 04 §12.5 : nom nul = entreprise restreinte, non évaluée ou non réévaluable. L'extrait BODACC nomme le
+        // commerçant (pour un entrepreneur individuel, la personne) : il n'est conservé qu'avec un nom validé.
+        UserId user = UserId.New();
+        _favorites.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new List<CompanyFavorite>
+        {
+            NewFavorite(user, Renault, validatedName),
+        });
+        _bodacc.GetAnnouncementsAsync(Renault, Arg.Any<DateTimeOffset>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<BodaccAnnouncement>>.Ok(new List<BodaccAnnouncement>
+            {
+                new("A-1", Now.AddDays(-1), "Vente", null, "Commerçant : Renault, Boulogne"),
+            }));
+        _events.GetKnownExternalIdsForUsersAsync(Arg.Any<IReadOnlyCollection<UserId>>(), Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<UserId, IReadOnlyCollection<string>>());
+
+        await CreateHandler().Handle(new PollBodaccForFavoritesCommand(), CancellationToken.None);
+
+        await _events.Received(1).AddAsync(
+            Arg.Is<FavoriteEvent>(e => e.Title == expectedTitle && e.Summary == expectedSummary),
+            Arg.Any<CancellationToken>());
+    }
 
     private static BodaccAnnouncement NewAnnouncement(string id, string type = "Création") =>
         new(id, Now.AddDays(-1), type, Court: "Tribunal de commerce de Paris", Excerpt: "Détails de l'annonce.");

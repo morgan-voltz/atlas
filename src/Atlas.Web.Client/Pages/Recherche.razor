@@ -64,7 +64,7 @@
                        aria-current="@(directCompany.Siren == Selected ? "true" : null)">
                         <span class="direct-icon" aria-hidden="true">🏢</span>
                         <div class="direct-main">
-                            <p class="direct-name">@directCompany.Denomination</p>
+                            <p class="direct-name">@DiffusionPresentation.Heading(directCompany)</p>
                             <p class="direct-sub">@directCompany.FormeJuridique @(directCompany.Adresse?.City)</p>
                         </div>
                         <span class="direct-go" aria-hidden="true">Ouvrir la fiche ›</span>
@@ -90,6 +90,10 @@
                     <p class="state-msg state-idle">Lancez une recherche pour afficher des entreprises.</p>
                     break;
             }
+
+            @* Fait de couverture au niveau du segment, statique et indépendant de la requête : aucun compteur
+               d'exclusions, qui révélerait l'existence d'un entrepreneur individuel (doc 12 §7, doc 04 §12.5). *@
+            <p class="search-coverage" role="note">@DiffusionPresentation.SearchCoverageNote</p>
         </section>
     </section>
 
@@ -209,7 +213,9 @@
         state = results is null || results.Items.Count == 0 ? SearchState.Empty : SearchState.Results;
     }
 
-    private void OnCompanyLoaded(CompanyResponse? company) => selectedName = company?.Denomination;
+    // Jamais un nom masqué dans document.title (historique du navigateur, doc 04 §12.5).
+    private void OnCompanyLoaded(CompanyResponse? company) =>
+        selectedName = company is null ? null : DiffusionPresentation.PageName(company);
 
     private static string MapError(string? code) => code switch
     {

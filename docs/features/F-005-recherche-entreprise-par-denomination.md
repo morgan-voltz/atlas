@@ -17,3 +17,20 @@
 - Pagination avec curseur (`searchAfter`).
 - Affichage des résultats avec SIREN, dénomination, ville, code NAF.
 - Réponse RNE 200 illisible (corps vide, page HTML, JSON tronqué, jeu de caractères inconnu ou non pris en charge, chaîne lue non décodable — UTF-8 invalide, surrogate UTF-16 isolé — dans un résultat) → `inpi.unavailable` (502) pour toute la page, comme la recherche PI, et non plus une exception (500 avant le 6 décembre 2026, audit M10) ; rejet journalisé (`Warning`, `InpiResponseReader`) sans le terme recherché, qui peut être le nom d'une personne. **Limite connue** : un JSON valide qui n'est pas un tableau (`{}`, `null`) donne encore une page vide, à l'inverse de la fiche (non-objet → 502) — à trancher au regard d'ADR-018 (indisponible ≠ vide).
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Résultats filtrés par la politique de diffusion : un **entrepreneur individuel** (ou un type de personne inconnu) en
+  diffusion restreinte n'est **jamais** listé — la recherche par nom révélerait le lien nom ↔ SIREN que
+  l'art. R. 123-232-1 retire ; en mode strict, aucune entité restreinte. Une personne morale restreinte (mode minimal)
+  est listée avec `statutDiffusion`.
+- Le filtrage porte sur la page INPI : une page peut être plus courte que `pageSize` (`totalCount` = éléments de la
+  page). Résidu signalé (doc 04 §12.5.3, §12.6-k) : avec `pageSize=1`, l'appelant peut déduire qu'un résultat a été
+  exclu (sans SIREN ni commune).
+- Note statique des clients sous les résultats, vraie dans les deux modes (« Les entreprises en diffusion restreinte —
+  dont les entrepreneurs individuels en diffusion partielle ou au statut de diffusion non communiqué — peuvent ne pas
+  apparaître dans la recherche par nom. Recherchez-les par leur SIREN. »). Les deux têtes détectent un SIREN saisi
+  (9 chiffres ; clé de Luhn vérifiée dans la tête Uno) et proposent l'accès direct à sa fiche. Journaux : jamais le
+  terme ni un nom, seulement des compteurs.

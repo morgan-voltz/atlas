@@ -422,13 +422,16 @@ public sealed class AtlasApiClient(HttpClient httpClient, ITokenStore tokenStore
         }
     }
 
-    /// <summary>Suit une entreprise (<c>POST /favorites/companies</c>).</summary>
-    public async Task<Result> AddFavoriteCompanyAsync(string siren, string? name, CancellationToken ct = default)
+    /// <summary>
+    /// Suit une entreprise (<c>POST /favorites/companies</c>) : seul le SIREN est envoyé, l'API relit le nom côté
+    /// serveur et le soumet à la politique de diffusion (doc 04 §12.5).
+    /// </summary>
+    public async Task<Result> AddFavoriteCompanyAsync(string siren, CancellationToken ct = default)
     {
         try
         {
             using HttpResponseMessage response = await httpClient
-                .PostAsJsonAsync("favorites/companies", new AddCompanyFavoriteRequest(siren, name), AtlasJsonContext.Default.AddCompanyFavoriteRequest, ct)
+                .PostAsJsonAsync("favorites/companies", new AddCompanyFavoriteRequest(siren, Name: null), AtlasJsonContext.Default.AddCompanyFavoriteRequest, ct)
                 .ConfigureAwait(false);
             return response.IsSuccessStatusCode ? Result.Ok() : Result.Fail(ApiErrors.RequestFailed((int)response.StatusCode));
         }

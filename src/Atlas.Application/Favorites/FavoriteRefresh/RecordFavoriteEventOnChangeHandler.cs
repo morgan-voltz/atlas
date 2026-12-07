@@ -31,9 +31,8 @@ internal sealed class RecordFavoriteEventOnChangeHandler(
             return;
         }
 
-        string title = notification.Denomination is null
-            ? $"Mise à jour de {notification.SirenValue}"
-            : $"Mise à jour de {notification.Denomination}";
+        // Dénomination = nom validé du favori, null pour une entité restreinte (doc 04 §12.5) : titre au SIREN.
+        string title = FavoriteEventTexts.RneChangedTitle(notification.Denomination ?? notification.SirenValue);
 
         string summary = notification.Changes.Count switch
         {

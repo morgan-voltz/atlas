@@ -13,3 +13,13 @@
 **APIs externes** : aucune.
 
 **Dépendances** : F-004, F-001.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Le nom d'un favori (`NameSnapshot`) est **validé côté serveur** : le `name` envoyé par le client est ignoré ; le
+  serveur relit la fiche à l'ajout (1 appel INPI) et ne conserve que la dénomination d'une entreprise **diffusible**
+  (`null` sinon, ou si la fiche est illisible). Réévalué chaque nuit (F-019). `name: null` → « Nom non affiché ».
+- Retrait d'un favori : cliché, événements et mentions de veille supprimés.
+- Noms hérités (saisis côté client avant le correctif) retirés par la migration `ApplyDiffusionPolicyToStoredData`.

@@ -19,3 +19,11 @@
 **Détails techniques** :
 - BODACC expose des flux RSS personnalisés via Opendatasoft
 - Possibilité de wrap dans un adapter `BodaccSource` implémentant `IExternalContentSource`
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Annonce d'un favori **sans nom validé** : titre « BODACC : {type} — {SIREN} », **extrait non conservé** (il cite le
+  commerçant, la ville…) ; événements déjà enregistrés neutralisés au rafraîchissement suivant si l'entreprise est
+  restreinte. Question ouverte (doc 04 §12.6-c) : publicité légale vs statut de diffusion.

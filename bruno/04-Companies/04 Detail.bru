@@ -21,9 +21,18 @@ tests {
     expect(res.getBody().siren).to.equal(bru.interpolate("{{siren}}"));
     expect(res.getBody()).to.have.property("denomination");
   });
+  test("bloc diffusion (politique de diffusion, ADR-030)", function () {
+    const diffusion = res.getBody().diffusion;
+    expect(diffusion, "bloc diffusion").to.be.an("object");
+    expect(["Diffusible", "Partielle", "Inconnu"]).to.include(diffusion.statut);
+    expect(["FicheComplete", "AdresseMasquee", "IdentiteMasquee", "SirenSeul"]).to.include(diffusion.niveau);
+    expect(diffusion.maskedFields).to.be.an("array");
+  });
 }
 
 docs {
   F-004 — Fiche entreprise par SIREN (variable `siren`, défaut 552032534 = RENAULT), RNE réel.
   400 = SIREN invalide, 404 = introuvable, 409 = compte INPI non connecté.
+  Bloc `diffusion` (statut, niveau, champs masqués) : doc 11. Ne jamais remplacer `siren` par le SIREN réel
+  d'un entrepreneur individuel (README, « Principes de la collection »).
 }

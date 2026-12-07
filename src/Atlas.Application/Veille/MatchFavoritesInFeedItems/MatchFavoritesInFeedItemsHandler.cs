@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Domain.Common;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.Users;
@@ -14,7 +15,8 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
     IFeedItemFavoriteMatchRepository matches,
     IDateTimeProvider clock,
     PerUserSaver userSaver,
-    ILogger<MatchFavoritesInFeedItemsHandler> logger)
+    ILogger<MatchFavoritesInFeedItemsHandler> logger,
+    DiffusionPolicy policy)
     : IRequestHandler<MatchFavoritesInFeedItemsCommand, Result<FavoriteMatchSummary>>
 {
     /// <summary>Nom minimal pour être considéré comme un signal de matching exploitable.</summary>
@@ -27,12 +29,22 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
         MatchFavoritesInFeedItemsCommand request,
         CancellationToken cancellationToken)
     {
+        // Doc 04 §12.5 : une mention ne survit pas au nom validé qui l'a produite (entreprise devenue restreinte,
+        // non réévaluable, favori retiré) — elle conserve ce nom et lie l'article au SIREN. Toutes les 30 minutes.
+        int purged = await matches.RemoveWithoutValidatedNameAsync(cancellationToken);
+        if (purged > 0 && logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("Favoris/Veille : {Purged} mention(s) sans nom validé supprimée(s).", purged);
+        }
+
         IReadOnlyList<CompanyFavorite> all = await favorites.GetAllAsync(cancellationToken);
 
-        // Groupes par user : un user → ses favoris avec un NameSnapshot exploitable.
+        // Groupes par user : un user → ses favoris avec un nom validé exploitable (jamais celui d'un SIREN de la liste
+        // d'opposition locale, défense en profondeur de la retenue appliquée au démarrage).
         var byUser = all
-            .Where(f => !string.IsNullOrWhiteSpace(f.NameSnapshot) && f.NameSnapshot!.Trim().Length >= MinNameLength)
-            .GroupBy(f => f.UserId)
+            .Select(f => (Favorite: f, Name: policy.ValidatedName(f)?.Trim()))
+            .Where(f => f.Name is { Length: >= MinNameLength })
+            .GroupBy(f => f.Favorite.UserId)
             .ToList();
 
         int usersScanned = 0;
@@ -40,7 +52,7 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
         int matchesCreated = 0;
         int usersSkipped = 0;
 
-        foreach (IGrouping<UserId, CompanyFavorite> group in byUser)
+        foreach (IGrouping<UserId, (CompanyFavorite Favorite, string? Name)> group in byUser)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -64,9 +76,9 @@ internal sealed class MatchFavoritesInFeedItemsHandler(
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                foreach (CompanyFavorite favorite in userFavorites)
+                foreach ((CompanyFavorite favorite, string? validatedName) in userFavorites)
                 {
-                    string name = favorite.NameSnapshot!.Trim();
+                    string name = validatedName!;
                     if (MentionsName(item.Title, item.Summary, name))
                     {
                         newMatches.Add(FeedItemFavoriteMatch.Create(

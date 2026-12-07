@@ -3,8 +3,10 @@
 > Document de référence sur les exigences de sécurité technique et organisationnelle pour la mise en conformité du projet avec le RGPD et les bonnes pratiques de cybersécurité.
 > **Disclaimer** : ce document est rédigé par un dev pour un dev. Il pose 90% du chemin technique et conceptuel. Avant la mise en production avec de vrais utilisateurs payants, **une revue par un avocat data privacy est fortement recommandée** (compter 500–1500€ pour une analyse complète + rédaction des CGU/politique de confidentialité).
 
-**Version** : 1.1
-**Date de dernière mise à jour** : 6 décembre 2026 (révocation des sessions à l'effacement, §5.4.3 et §8.1 ; notifications push : SSRF WNS et journaux HTTP, §5.5 et §5.7)
+**Version** : 1.2
+**Date de dernière mise à jour** : 7 décembre 2026 (licence RNE de l'INPI §1.3 et §2.2, journaux §5.7, politique de
+diffusion §12.5, avis juridique requis §12.6 — ADR-030 ; précédemment, 6 décembre 2026 : révocation des sessions à
+l'effacement, §5.4.3 et §8.1 ; notifications push : SSRF WNS et journaux HTTP, §5.5 et §5.7)
 
 ---
 
@@ -48,11 +50,45 @@ Le projet est soumis à plusieurs corpus juridiques :
 
 ### 1.3 Spécifique aux données du RNE
 
-Les données du RNE sont des **données publiques en open data**, distribuées sous **Licence Ouverte 2.0 (Etalab)**. Mais :
+Le RNE est un registre public « à des fins de consultation ou réutilisation » (**C. com. L. 123-52**, version du
+03/05/2025) : la **mise à disposition du public** de l'identité et du domicile des personnes physiques est limitée
+(al. 2) au nom, nom d'usage, pseudonyme, prénoms, mois et année de naissance et commune de résidence ; le registre en
+contient davantage (al. 3), réservé aux autorités et professions de l'**art. R. 123-318**.
 
-- Chaque entreprise peut avoir indiqué un statut **"autorisation d'utilisation commerciale"** = false → respecter cette préférence.
-- Les **données en diffusion partielle** (`diffusionINSEE = "N"`) ne doivent pas être rediffusées publiquement.
-- Les **bénéficiaires effectifs** font l'objet d'un régime distinct depuis l'arrêt CJUE Sovim (novembre 2022) : accès restreint.
+**Licence** : les données sont réutilisées sous la **licence RNE de l'INPI** (homologuée, CRPA L. 323-2 et
+D. 323-2-2 ; PDF d'août 2024) — **ce n'est pas la Licence Ouverte Etalab**. Elle impose :
+
+- **art. 2.4** : mentionner la source et la date de dernière mise à jour (*dette : la date de mise à jour INPI n'est
+  pas encore affichée par la fiche ni le PDF*) ; ne pas suggérer de caution de l'INPI ;
+- **art. 2.5** : respecter les restrictions de critères de recherche de l'**art. A. 123-69 C. com.** (pas de recherche
+  par capacité, sanctions personnelles ou patrimoniales, interdictions de gérer, poursuites ou sanctions pénales —
+  vigilance F-055, F-057 et tout filtre BODACC) ;
+- **art. 3** : données personnelles réutilisables dans le respect du livre III du CRPA (CRPA L. 322-2 : loi 78-17
+  applicable) ;
+- **art. 4.3-4.4** : le réutilisateur est seul responsable de sa réutilisation, qui ne doit pas induire en erreur ;
+- **art. 5.1** : sanctions de l'art. L. 326-1 CRPA.
+
+**Statut de diffusion** (Sirene, relayé par le RNE dans `diffusionINSEE`) : « O » diffusible ; « P » diffusion
+partielle (art. **R. 123-232-1** C. com., en vigueur au 01/01/2023) ; « N » ancien code, converti en « P » par l'INSEE
+(« il est de votre responsabilité de tenir compte du statut de diffusion le plus récent ») ; champ absent = non
+communiqué. La doc API RNE de l'INPI (v3.0) précise : « un rediffuseur ne peut donc pas les rediffuser même si elles
+sont publiées par le Registre National des Entreprises ». Règles d'Atlas : **§12.5** et **ADR-030**.
+
+**Opposition à la prospection** (art. 21 §2 RGPD, **R. 123-320** C. com.) : champ `diffusionCommerciale` à `false`,
+exposé comme `OppositionProspection` ; jamais exploité à des fins de prospection.
+
+**Engagements « particulièrement signalés » par la doc API RNE de l'INPI** (v3.0, §A, rappel de la licence) : le
+licencié « s'engage notamment à ne pas utiliser les données à des fins de prospection, notamment commerciale » — sans
+distinguer les entités en opposition des autres — et à prendre les mesures appropriées contre l'« indexation par des
+tiers » et l'« accès ou téléchargement non autorisé (téléchargement en masse, etc.) ». La licence homologuée de 2024
+(art. 3) ne reprend pas la première phrase : sa portée (prospection interdite pour toutes les entités, ou seulement
+pour celles en opposition ?) est **soumise à l'avis juridique** (§12.6-i) ; rien dans Atlas ne présume qu'une
+prospection soit permise.
+
+**Bénéficiaires effectifs** : régime distinct depuis l'arrêt CJUE Sovim (novembre 2022), accès restreint (§12.4).
+
+Pas de non-diffusion propre au RNE pour les entrepreneurs individuels en général (le décret 2025-840 vise
+l'occultation du domicile des dirigeants et associés ; réponse ministérielle JO 26/05/2026 : réflexion en cours).
 
 ---
 
@@ -76,7 +112,7 @@ En tant qu'opérateur du SaaS, tu es **responsable de traitement** (RGPD art. 4.
 
 Les données du RNE / des marques sont collectées et publiées par l'INPI dans le cadre de **ses missions de service public**. L'INPI est responsable de traitement de ces données. Tu es un **réutilisateur**, ce qui implique :
 
-- Respecter les conditions de la licence Etalab et les CGU INPI.
+- Respecter les conditions de la **licence RNE de l'INPI** (§1.3, pas la licence Etalab) et les CGU INPI.
 - Documenter ta réutilisation dans ton registre des traitements.
 - Ne pas dénaturer ou détourner les données.
 
@@ -309,6 +345,18 @@ Règles :
 - Masquer automatiquement les emails, téléphones, IPs (utilisable en Serilog Enricher custom)
 - Aucun mot de passe, token, ou credential dans les logs (même temporaire pour debug)
 - **URL sortantes porteuses de secrets** : la journalisation par défaut d'`IHttpClientFactory` écrit l'URI de chaque requête (niveau `Information`, portée comprise ; .NET ne masque que la requête de l'URL, et un interrupteur global lève ce masquage). Un client dont le chemin ou l'URL porte un secret — push APNs (`/3/device/{token}`), ChannelUri WNS — retire ces journaux (`RemoveAllLoggers`) et journalise l'hôte seul (`PushHttpClientLogger`, `docs/17` §14). Un filtre de niveau ne suffit pas : Serilog (`UseSerilog`) ignore les filtres Microsoft.Extensions.Logging. Limite : la **trace** d'activité `System.Net.Http` (`url.full`) garde le chemin de l'URL (seule la requête est masquée), donc le token APNs ; rien n'est exporté aujourd'hui (aucun projet ne référence OpenTelemetry), mais le jour où un traçage HTTP sortant sera activé, réécrire `url.full` pour les hôtes push (`docs/17` §14, « Limites »)
+- **Diffusion restreinte (§12.5)** : aucun nom, nom commercial, enseigne, adresse, dirigeant ni extrait BODACC d'une
+  entreprise en diffusion restreinte dans un journal — le **SIREN est admis** (identifiant que l'art. R. 123-232-1
+  laisse diffuser). Les journaux de la politique, de la recherche, des jobs et du téléchargement en masse ne portent
+  que SIREN, niveau, compteurs et codes d'erreur (jamais le terme recherché ni un nom), et jamais l'appartenance d'un
+  SIREN à la liste d'opposition locale (seule sa taille est journalisée, au démarrage). Les requêtes HTTP sont
+  journalisées **sans chaîne de requête** (Serilog : chemin seul) ; la catégorie
+  `Microsoft.AspNetCore.Hosting.Diagnostics`, qui la recopie (`?name=`, `?keyword=`), reste au niveau `Warning` dans
+  toutes les configurations, développement compris (`appsettings.Development.json`). Les adaptateurs de repli
+  (`LoggingEmailSender`, `LoggingNotificationDispatcher`, actifs en production sans Brevo ni canaux push) ne
+  journalisent ni dénomination, ni titre, ni corps. L'enrichisseur de masquage couvre aussi les propriétés
+  `Denomination`, `NameSnapshot`, `MatchedName`, `Title`, `Excerpt` (défense en profondeur). Vérifié par un test
+  d'intégration qui capture les journaux réels (sink Serilog branché par `ReadFrom.Services`).
 - Rétention courte (90 jours par défaut)
 - Logs eux-mêmes chiffrés au repos si possible
 
@@ -614,12 +662,222 @@ Le RGPD identifie des "catégories particulières" (art. 9) : santé, opinions p
 - Réservé aux "personnes habilitées" ou démontrant un "intérêt légitime"
 - **Ne pas exposer dans le SaaS sans avis juridique préalable**
 
-### 12.5 Diffusion partielle
+### 12.5 Diffusion partielle (politique de diffusion — ADR-030)
 
-Les entreprises ayant indiqué `diffusionINSEE = "N"` ou `est_diffusible = false` :
-- Tu peux les avoir en BDD pour ton usage propre
-- Tu **ne dois pas** les exposer publiquement ou aux autres utilisateurs sans leur consentement
-- Implémenter un filtre systématique au niveau de l'API
+> Incident du 6 décembre 2026 : la fiche d'un entrepreneur individuel en diffusion partielle a été servie
+> nominativement (fiche et rapport PDF). Cette section fixe les règles ; la décision est tracée dans **ADR-030**.
+> Décision de Morgan : **variante minimale par défaut, fail-closed, bascule stricte par configuration**.
+
+#### 12.5.1 Principes
+
+1. **Lecture fail-closed** (adaptateur INPI) : seul « O » est diffusible ; « P » et « N » = `Partielle` ; absent,
+   vide, non textuel ou inconnu = `Inconnu`, **traité comme restreint** et journalisé (SIREN seul). Chemins lus :
+   `formality.diffusionINSEE`, racine, `formality.content.diffusionINSEE`, `indicateurDiffusionINSEE` de l'entité ;
+   **la valeur la plus restrictive l'emporte**. Type de personne : `typePersonne` (« P »/« M »), blocs
+   `personnePhysique`/`personneMorale` (objets), forme juridique de catégorie 1 ; un indice de personne physique
+   suffit ; **type inconnu = personne physique**.
+2. **Une politique unique** (`DiffusionPolicy`, Application) et un **lecteur unique** (`DiffusableCompanyReader`, seul
+   type de l'Application qui lit le RNE — test d'architecture) : toute sortie reçoit la vue `UniteLegaleDiffusable`,
+   recopiée **par liste blanche** (un champ ajouté au modèle RNE n'est jamais exposé sans être classé — test de
+   classification).
+3. **Données conservées sans identité d'entité restreinte, quel que soit le mode** (nom de favori, cliché F-019, titres
+   d'événements, mentions de veille) : une bascule de mode ne laisse rien à purger.
+4. **Mode** `Diffusion:Mode` = `Minimale` (défaut) | `Stricte` ; **toute autre valeur bloque le démarrage** (y compris
+   vide, « 2 », « -1 », « Minimale,Stricte ») ; mode et taille de la liste d'opposition journalisés au démarrage.
+5. **Liste d'opposition locale** `Diffusion:SirensRestreints` (tableau, ou SIREN séparés par des virgules) : SIREN
+   traités comme en diffusion partielle, au **niveau** d'une personne physique, quel que soit le JSON — relais RNE en
+   retard sur Sirene, opposition (art. 21 RGPD) adressée directement à Atlas. Le **type exposé** reste celui lu au
+   registre (une société de la liste n'est pas présentée comme un « entrepreneur individuel »). Appliquée aux données
+   conservées **au démarrage**, avant toute requête et tout job (§12.5.4). **Données personnelles : variable
+   d'environnement uniquement, jamais commitée** ; un SIREN invalide bloque le démarrage ; l'appartenance d'un SIREN à
+   la liste n'est jamais journalisée.
+
+#### 12.5.2 Niveaux de diffusion
+
+| Statut \ (mode, type) | Minimale, Morale | Minimale, Physique ou Inconnu | Stricte (tout type) |
+|---|---|---|---|
+| Diffusible (« O ») | FicheComplete | FicheComplete | FicheComplete |
+| Partielle (« P », « N ») ou Inconnu | AdresseMasquee (al. 3) | IdentiteMasquee (al. 2) | SirenSeul |
+
+| Champ (vue exposée) | FicheComplete | AdresseMasquee | IdentiteMasquee | SirenSeul |
+|---|---|---|---|---|
+| SIREN, statut | ✓ | ✓ | ✓ | ✓ |
+| Dénomination (et futurs nom commercial, enseigne) | ✓ | ✓ | ✗ | ✗ |
+| Forme juridique, NAF, date de création, type de personne, opposition à la prospection | ✓ | ✓ | ✓ | ✗ |
+| Voie, code postal (code postal masqué par précaution, §12.6-g) | ✓ | ✗ | ✗ | ✗ |
+| Commune, pays | ✓ | ✓ | ✓ | ✗ |
+| Dirigeants | ✓ | ✓ | ✗ | ✗ |
+| Listé en recherche par nom | oui | oui (statut affiché) | **non** | **non** |
+| Liste des pièces (type, date) | libellés réels | libellés neutres | libellés neutres | **403** |
+| Téléchargement (unitaire, masse) | oui | **non** | **non** | **non** |
+| Rapport PDF | oui | masqué + mention | masqué + mention | **403** |
+
+**Écart assumé au brief** (à valider, §12.6-j) : le brief limitait « statut absent = restreint » aux personnes
+physiques ; Atlas l'applique aussi aux personnes morales (adresse précise masquée en minimal) — une société domiciliée
+chez son dirigeant peut avoir choisi la diffusion partielle pour cette raison, et une panne de lecture se voit
+bruyamment (canari RENAULT) plutôt que de fuiter en silence.
+
+#### 12.5.3 Sorties
+
+| Sortie | Minimale (défaut) | Stricte |
+|---|---|---|
+| Fiche `GET /companies/{siren}` | 200, champs masqués, bloc `diffusion` (`maskedFields` : catégories retenues par le niveau, qu'une valeur existe ou non) ; une fiche restreinte retire les noms conservés de tous les suiveurs (§12.5.4) | 200, SIREN + statut ; idem |
+| Recherche par nom | EI restreints (et type inconnu) exclus ; PM restreinte listée avec `statutDiffusion` | toute entité restreinte exclue |
+| Liste des pièces | fiche lue d'abord (2 appels INPI) ; libellés neutres ; `isDownloadable` | 403 `companies.diffusion_restreinte` |
+| Téléchargement unitaire | 403 hors fiche complète, **avant** tout appel de liste ou de pièce | idem |
+| Téléchargement en masse (F-014) | SIREN restreint ou introuvable exclu, ligne dans `LISEZMOI.txt` (SIREN seul) | idem |
+| Rapport PDF (F-022) | vue masquée + mention du statut (sans en affirmer la cause) | 403 |
+| Favori (ajout) | nom **relu côté serveur** (nom client ignoré) ; `null` si restreinte ou fiche illisible | idem |
+| Liste / CSV favoris | `name: null` (cellule vide dans le CSV) ; les clients affichent « Nom non affiché » | idem |
+| Alertes F-019 (email, push, événement) | titre au SIREN, champs modifiés **sans valeurs** | **aucune** alerte RNE pour une entité réduite au SIREN (dire qu'un champ masqué a changé en diffuserait déjà une information) ; le cliché suit forme et activité sans alerte |
+| BODACC (F-048) | sans nom validé : titre au SIREN, extrait non conservé | idem |
+| Mentions de veille (F-047), Accueil, règles F-046 | seulement pour un favori suivi au nom validé ; purge des autres | idem |
+| Timeline | événement d'un SIREN sans nom validé affiché neutre ; mot-clé appliqué au texte affiché | idem |
+| Journaux | §5.7 | idem |
+| En-têtes HTTP | `Cache-Control: no-store` sur `/companies/*`, liste et export des favoris | idem |
+
+Une **règle F-046 sur le SIREN d'une entreprise restreinte devient inerte** (aucune mention n'est créée ni servie) :
+c'est voulu, et documenté pour l'utilisateur (F-046).
+
+**Pagination de la recherche** : l'exclusion se fait sur la page renvoyée par l'INPI ; une page peut donc être plus
+courte que `pageSize`. Résidu connu : avec `pageSize=1`, l'appelant peut apprendre qu'un résultat a été exclu pour un
+terme donné (existence d'un EI restreint homonyme, sans SIREN ni commune) — risque faible, signalé §12.6-k.
+
+#### 12.5.4 Données conservées
+
+- **Invariant** : `CompanyFavorite.NameSnapshot` n'est écrit que par le serveur, depuis une évaluation passée par la
+  politique : la dénomination d'une entité **diffusible**, sinon `null` (restreinte, non évaluée, non réévaluable).
+  Les écrivains des données dérivées nominatives (nom de favori, cliché complet, mention, événement) sont énumérés
+  par un test d'architecture (lecture d'IL).
+- **Job nocturne** (`favorite-refresh`, `FavoriteDiffusionReconciler`) : nom revalidé ; cliché d'une entité restreinte
+  sans identité (`identity_withheld`, forme et activité suivies) ; événements d'une entité restreinte neutralisés ;
+  entité **non réévaluable** (compte INPI absent ou refusé, SIREN introuvable, INPI indisponible depuis plus de
+  7 jours — `evaluated_at`) : nom retiré et identité du cliché retenue, qui **reviennent sans alerte** quand
+  l'évaluation redevient possible ; purge des mentions sans nom validé en fin de passage (et à chaque matching, toutes
+  les 30 min).
+- **Une évaluation « restreinte » vaut pour tous les suiveurs** (retenue de l'identité conservée,
+  `StoredIdentityWithholder`) : dès que le lecteur unique produit une fiche restreinte — consultation de la fiche, du
+  rapport ou des pièces, ajout d'un favori, job nocturne, téléchargement en masse —, le SIREN est noté (« SIREN
+  observés restreints ») et, **en fin de requête ou de job**, tous ses suiveurs perdent nom validé et identité du
+  cliché, leurs événements sont neutralisés et ses mentions supprimées (comportement MediatR
+  `StoredIdentityWithholdingBehavior`, enregistrement suiveur par suiveur). Le passage « O » → « P » d'un entrepreneur
+  ne reste donc nommé ni jusqu'à 03:00, ni 7 jours chez un suiveur dont l'INPI est indisponible. Un échec de cette
+  retenue ne fait jamais échouer la requête (journal `Warning`, compteurs seulement) : le job nocturne la refait. Un
+  nom revient au job suivant si l'entreprise y est évaluée diffusible ; un titre d'événement neutralisé, non.
+- **Liste d'opposition locale** : appliquée **au démarrage** de l'API, avant toute requête et tout job
+  (`ApplyLocalOppositionListCommand`, même retenue pour chaque SIREN listé) ; un échec empêche le démarrage. En défense
+  en profondeur, un SIREN de la liste n'a jamais de nom validé à la lecture (liste et export des favoris, titres
+  BODACC, matching, mentions de la timeline, règles F-046), même si une écriture concurrente en laissait un.
+- **Mentions** : supprimées dès qu'elles ne visent plus un favori au nom validé, **y compris pour un favori non
+  réévaluable** (une mention conserve le nom et lie un article au SIREN). Au retour du nom, le matching ne recalcule
+  que celles des **30 derniers jours** (sa fenêtre, `LookbackDays`) : les plus anciennes sont perdues.
+- *Résidu assumé* : les titres et extraits d'événements **déjà enregistrés** d'un favori non réévaluable restent en
+  base, servis neutres par la garde de lecture de la timeline, jusqu'à ce qu'une évaluation le dise restreint (pour
+  n'importe quel suiveur, ci-dessus) ou au retrait du favori — les neutraliser sur une simple indisponibilité de
+  l'accès INPI effacerait définitivement le nom d'entreprises diffusibles. Une durée de conservation au-delà de
+  laquelle ils seraient neutralisés est à fixer avec l'avis juridique (§12.6-e).
+- **Retrait d'un favori** : cliché, événements et mentions supprimés.
+- **Archives F-014** : purgées à expiration (job `bulk-archive-purge`, toutes les heures). Le stockage local par défaut
+  (`/tmp/atlas-storage`) dépend aussi des redémarrages.
+
+#### 12.5.5 Mise en service (étapes ops)
+
+1. **Avant fusion — vérification du JSON réel** par Morgan (son compte, aucune donnée d'identité affichée ;
+   sortie à ne jamais committer) :
+
+```bash
+# Jeton RNE (identifiants saisis sans écho, jamais dans l'historique du shell ni dans un fichier)
+read -r -p "Identifiant INPI : " U; read -rs -p "Mot de passe INPI : " P; echo
+TOKEN=$(U="$U" P="$P" jq -n '{username: env.U, password: env.P}' \
+  | curl -s -X POST https://registre-national-entreprises.inpi.fr/api/sso/login \
+      -H 'Content-Type: application/json' --data-binary @- \
+  | jq -r .token)
+unset U P
+```
+
+```bash
+# fiche (EI de l'incident, puis une PM) : clés et indicateurs seulement (blocs nuls compris : valeur null ou objet)
+curl -s -H "Authorization: Bearer $TOKEN" https://registre-national-entreprises.inpi.fr/api/companies/$SIREN \
+ | jq '{racine: keys, formality: (.formality|keys), diffusionINSEE: .formality.diffusionINSEE,
+        typePersonne: .formality.typePersonne, diffusionCommerciale: .formality.diffusionCommerciale,
+        content: (.formality.content|keys),
+        blocs: (.formality.content | {personneMorale: (.personneMorale|type), personnePhysique: (.personnePhysique|type),
+                                       exploitation: (.exploitation|type)})}'
+# recherche : SIREN + indicateurs par élément
+curl -s -H "Authorization: Bearer $TOKEN" "https://registre-national-entreprises.inpi.fr/api/companies?companyName=renault&pageSize=5" \
+ | jq '[.[] | {siren, d: .formality.diffusionINSEE, t: .formality.typePersonne}]'
+```
+
+   Si le SIREN de l'incident porte « O » partout (relais en retard), l'ajouter à la liste d'opposition locale de la
+   préproduction (`ATLAS_DIFFUSION_SIRENS_RESTREINTS` dans son `.env`, soit `Diffusion__SirensRestreints`) **avant** le
+   déploiement. Si un indicateur est rangé ailleurs, ajouter son chemin à l'adaptateur. **Relever aussi les blocs
+   nuls** (`personneMorale`, `exploitation` à `null` à côté de `personnePhysique`, forme de l'annexe 2 de la doc INPI) :
+   l'ancien adaptateur ne lisait rien d'une telle fiche, si bien que les clichés F-019 hérités de ces favoris n'ont ni
+   forme juridique ni activité. Le premier `favorite-refresh` émettra alors, une fois par favori concerné, une alerte
+   « Forme juridique / Activité modifiée » (sans valeurs si l'entité est restreinte) : prévenir les utilisateurs, ou
+   ajouter une étape de migration qui traite cette première recapture comme une capture initiale.
+2. **Déploiement** : la migration `ApplyDiffusionPolicyToStoredData` (appliquée au démarrage en préproduction,
+   `Database:MigrateOnStartup`) remet à zéro les données héritées : noms de favoris retirés, identité des clichés
+   retenue, mentions et orphelins supprimés, archives F-014 expirées. Aucune fenêtre où un nom hérité passerait pour
+   validé. Les mentions des 30 derniers jours (fenêtre du matching F-047) sont recalculées au premier `feed-polling`
+   qui suit la revalidation des noms ; les plus anciennes ne reviennent pas.
+3. **Après déploiement** (confort, pas sécurité) : les noms des entités diffusibles sont revalidés par le job
+   `favorite-refresh` de 03:00 UTC. Aucun déclencheur manuel n'existe en production : le tableau de bord Hangfire
+   n'est exposé qu'en développement (`Development`).
+4. **Opposition adressée à Atlas** (art. 21 RGPD) : ajouter le SIREN à `ATLAS_DIFFUSION_SIRENS_RESTREINTS`, puis
+   `docker compose up -d api`. Au démarrage, **avant** toute requête et tout job, la liste est appliquée aux données
+   conservées de tous les suiveurs (noms, clichés, événements, mentions) ; le journal donne les compteurs (« Liste
+   d'opposition locale appliquée… »), jamais le SIREN. Un échec (base injoignable) empêche le démarrage.
+5. **Bascule de mode** (`Diffusion__Mode`) : redémarrage seul ; rien à purger (données conservées indépendantes du
+   mode).
+6. **Canaris nightly** (Bruno, RENAULT) : `diffusion.statut == "Diffusible"`, `diffusion.typePersonne == "Morale"`,
+   aucun résultat de recherche au statut `Inconnu`.
+
+#### 12.5.6 Sorties futures
+
+MCP F-052, API publique F-028, exports F-021/F-066, connecteurs CRM F-037, webhooks F-038, watchlists F-053, vue 360
+F-056, vérification et surveillance de présence d'un nom F-060/F-061 (oracle nom ↔ SIREN : exclusion des EI
+restreints), Sirene F-024, historique ADR-022, cache client ADR-027, extraction ADR-023, graphe ADR-024 : **passent
+par la vue de la politique** (même use case ou même lecteur). **Prospection** : aucune finalité de prospection n'est
+présumée permise (engagement du licencié « à ne pas utiliser les données à des fins de prospection, notamment
+commerciale », doc API INPI, §1.3 — portée soumise à l'avis juridique, §12.6-i) ; a minima, les entités en opposition
+en sont toujours exclues (inconnu = opposition présumée). Statut de diffusion **par établissement** (Sirene) : le jour
+où Atlas affiche des établissements, il s'applique en plus de celui de l'unité légale (le plus restrictif l'emporte).
+
+### 12.6 Avis juridique requis (diffusion partielle)
+
+À documenter, pas à trancher par l'équipe technique :
+
+- **(a)** Portée de la phrase INPI (doc technique v3.0 : « un rediffuseur ne peut donc pas les rediffuser »), reprise
+  ni par la licence homologuée ni par le code de commerce : toutes les données ou seulement l'identité ? Le mode
+  minimal (lecture R. 123-232-1) est-il défendable, ou faut-il basculer en strict ? En mode strict, Atlas n'émet
+  **aucune** alerte RNE pour une entité réduite au SIREN (lecture littérale : dire qu'un champ a changé diffuserait une
+  information) ; à confirmer.
+- **(b)** SaaS réservé aux inscrits : y a-t-il « mise à disposition du public » ou rediffusion, alors que chaque
+  utilisateur consulte le RNE avec **son propre** compte INPI (ADR-003) ?
+- **(c)** BODACC (publicité légale) : retirer l'extrait d'une entité restreinte (choix actuel) ou l'afficher ; le type
+  d'annonce reste associé au SIREN.
+- **(d)** Responsabilités Atlas / titulaire du compte INPI ; comptes **habilités R. 123-318** recevant des
+  « informations confidentielles » qu'Atlas relaierait pour les entités diffusibles (non vérifié).
+- **(e)** Purge et information : PDF générés, emails et push envoyés, journaux et données de préproduction antérieurs
+  au correctif ; qualification éventuelle (non-respect d'une opposition ≠ violation de données art. 33 ?) ; durée de
+  conservation des titres et extraits d'événements d'un favori non réévaluable (résidu §12.5.4).
+- **(f)** Licence art. 2.5 → A. 123-69 : contrainte pour F-055, F-057 et tout filtre BODACC.
+- **(g)** Code postal masqué par précaution (le texte ne cite que la « commune »).
+- **(h)** Mode minimal : NAF, forme et dates d'un EI affichés ; alertes « champ modifié » sans valeur, plus strictes
+  que nécessaire ; PM restreinte : dénomination affichée sur la fiche mais **non conservée** (favoris, alertes,
+  BODACC) — lecture littérale du brief.
+- **(i)** Prospection : portée de l'engagement de la doc API INPI (v3.0, §A) « à ne pas utiliser les données à des fins
+  de prospection, notamment commerciale » face à la licence homologuée de 2024, qui ne le reprend pas — interdiction
+  pour **toutes** les entités, ou seulement pour celles en opposition (art. R. 123-320) ? Mesures attendues contre
+  l'indexation par des tiers et le téléchargement en masse (F-014, F-021). En attendant : interdiction dans les CGU,
+  filtrage obligatoire des exports et connecteurs.
+- **(j)** Statut absent traité comme restreint **aussi pour une personne morale** (sur-masquage si la source omet le
+  champ).
+- **(k)** Ré-identification par quasi-identifiants (NAF + date de création + commune) dans les petites communes en
+  mode minimal ; oracle de pagination de la recherche (§12.5.3).
+- **(l)** Opposabilité d'un relais RNE en retard sur Sirene (la liste d'opposition locale couvre le cas connu).
+- **(m)** Purge des archives F-014 déjà téléchargées, des futurs historiques ADR-022 et caches ADR-027.
 
 ---
 

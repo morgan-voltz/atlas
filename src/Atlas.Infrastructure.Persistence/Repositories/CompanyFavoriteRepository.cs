@@ -33,4 +33,23 @@ internal sealed class CompanyFavoriteRepository(AtlasDbContext dbContext) : ICom
         dbContext.CompanyFavorites.Remove(favorite);
         return Task.CompletedTask;
     }
+
+    public async Task<IReadOnlyCollection<Siren>> GetSirensWithNameAsync(
+        UserId userId,
+        CancellationToken ct = default) =>
+        await dbContext.CompanyFavorites
+            .AsNoTracking()
+            .Where(favorite => favorite.UserId == userId && favorite.NameSnapshot != null)
+            .Select(favorite => favorite.Siren)
+            .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<CompanyFavorite>> GetBySirensAsync(
+        IReadOnlyCollection<Siren> sirens,
+        CancellationToken ct = default) =>
+        // Suivi volontaire : la retenue modifie ces favoris, enregistrés suiveur par suiveur.
+        sirens.Count == 0
+            ? []
+            : await dbContext.CompanyFavorites
+                .Where(favorite => sirens.Contains(favorite.Siren))
+                .ToListAsync(ct);
 }

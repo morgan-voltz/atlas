@@ -138,6 +138,9 @@
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.15.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
     <PackageVersion Include="NetArchTest.Rules" Version="1.3.2" />
+    <!-- Lecture d'IL des tests d'architecture (écrivains des données dérivées nominatives, doc 04 §12.5) : la version
+         déjà tirée par NetArchTest.Rules, déclarée pour être référencée explicitement. -->
+    <PackageVersion Include="Mono.Cecil" Version="0.11.3" />
     <PackageVersion Include="coverlet.collector" Version="10.0.1" />
   </ItemGroup>
 

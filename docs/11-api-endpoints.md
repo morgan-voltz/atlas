@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404) ; forme des tokens push vérifiée selon la plateforme (`POST /devices` : ChannelUri WNS limité au domaine `notify.windows.com`, token APNs hexadécimal) et diffusion séquentielle des notifications ; requêtes concurrentes : 409, succès idempotent ou nouvel essai au lieu de `500` sur les courses « vérifier puis insérer », drapeaux d'état cumulés entre PATCH simultanés (cf. « Requêtes concurrentes »).
+**Dernière mise à jour** : 7 décembre 2026 — politique de diffusion (ADR-030, doc 04 §12.5) : bloc `diffusion` de la fiche, `denomination` nullable, `isDiffusible` déprécié, `statutDiffusion` des résultats de recherche, `isDownloadable` des pièces, code `companies.diffusion_restreinte` (403), nom de favori relu côté serveur, `LISEZMOI.txt` du téléchargement en masse, purge des archives expirées, `Cache-Control: no-store`. Précédemment (6 décembre 2026) : révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404) ; forme des tokens push vérifiée selon la plateforme (`POST /devices` : ChannelUri WNS limité au domaine `notify.windows.com`, token APNs hexadécimal) et diffusion séquentielle des notifications ; requêtes concurrentes : 409, succès idempotent ou nouvel essai au lieu de `500` sur les courses « vérifier puis insérer », drapeaux d'état cumulés entre PATCH simultanés (cf. « Requêtes concurrentes »).
 
 ---
 
@@ -50,7 +50,8 @@ Deux requêtes simultanées qui créent la **même valeur unique** (double clic,
 - **Headers de sécurité** : `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `Permissions-Policy` restrictive.
 - **HSTS** hors Development.
 - **Rate limiting global** : 100 req / 60 s par `sub` (ou par IP si anonyme).
-- **Rate limiting `expensive`** (audit M3, en plus du global) : 20 req / 60 s par compte, partagées entre `POST /downloads/bulk`, `GET /companies/{siren}/report.pdf` et `GET /companies/{siren}/attachments/{id}/download` (endpoints qui consomment le quota INPI de l'utilisateur).
+- **Rate limiting `expensive`** (audit M3, en plus du global) : 20 req / 60 s par compte, partagées entre `POST /downloads/bulk`, `GET /companies/{siren}/report.pdf`, `GET /companies/{siren}/attachments` et `GET /companies/{siren}/attachments/{id}/download` (endpoints qui consomment le quota INPI de l'utilisateur).
+- **`Cache-Control: no-store`** (doc 04 §12.5) sur tout `/companies/*`, `GET /favorites/companies` et `GET /favorites/companies/export` : une fiche ou un nom de favori ne survit dans aucun cache (navigateur, proxy), un statut de diffusion pouvant changer.
 
 ---
 
@@ -135,11 +136,37 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `GET` | `/companies?name=&page=&pageSize=` | 🔐 | Recherche par dénomination. Pagination. |
-| `GET` | `/companies/{siren}` | 🔐 | Fiche complète (identité, NAF, adresse, dirigeants…). Publie `SearchPerformedNotification`. |
-| `GET` | `/companies/{siren}/attachments` | 🔐 | F-013 — liste des actes et bilans (`{ id, type, name, depositedAt?, sizeBytes?, isConfidential }`), `type` ∈ `Acte` / `Bilan`. Pièces supprimées à la source exclues ; `isConfidential` = confidentialité INPI différente de `Public` (fail-safe : valeur absente ou inconnue comprise). |
-| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, toujours `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf` ; un corps INPI sans signature `%PDF-` n'est jamais relayé). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 2 appels INPI (liste + téléchargement), d'où la politique de rate limiting **`expensive`** (20 req/min/compte, M3 ; `429` au-delà). **Servi en flux** (`Transfer-Encoding: chunked`, sans `Content-Length`), au fil de la lecture INPI, dès le premier Kio vérifié ; pièce de 100 Mio au plus (`Inpi:MaxDocumentBytes`), transfert de 30 min au plus, client compris (`Inpi:MaxDocumentTransferSeconds`). Une fois le `200` parti, une coupure de l'INPI (muet `Inpi:TimeoutSeconds`, attente cumulée au-delà de `Inpi:DocumentTimeoutSeconds`, plafond franchi) ou un transfert qui dépasse sa durée maximale (client trop lent) **interrompt la réponse** : le client doit traiter un téléchargement incomplet comme un échec — visible en HTTP/1.1 et HTTP/2, pas pour un client HTTP/1.0 (réponse délimitée par la fermeture de la connexion) (docs/17 §17). |
-| `GET` | `/companies/{siren}/report.pdf` | 🔐 | F-022 — rapport PDF (identité, NAF, adresse, dirigeants, documents). Rate limiting `expensive`. |
+| `GET` | `/companies?name=&page=&pageSize=` | 🔐 | Recherche par dénomination. Pagination. Éléments `{ siren, denomination?, ville?, nafCode?, statutDiffusion }`. **Politique de diffusion** : un entrepreneur individuel (ou un type de personne inconnu) en diffusion restreinte n'est **jamais** listé ; en mode strict, aucune entité restreinte ; en mode minimal, une personne morale restreinte est listée avec son `statutDiffusion` (`Partielle` ou `Inconnu`). Le filtrage porte sur la page INPI : une page peut contenir moins de `pageSize` éléments, `totalCount` = éléments de la page. Aucun terme de recherche n'est journalisé. |
+| `GET` | `/companies/{siren}` | 🔐 | Fiche (identité, NAF, adresse, dirigeants…) **filtrée par la politique de diffusion** (cf. bloc `diffusion` ci-dessous). Publie `SearchPerformedNotification`. Effet de bord : une fiche évaluée **restreinte** (ici comme pour le rapport, les pièces ou l'ajout de favori) retire, en fin de requête, les noms et identités conservés de **tous** les suiveurs du SIREN (doc 04 §12.5.4) — sans jamais faire échouer la lecture. |
+| `GET` | `/companies/{siren}/attachments` | 🔐 | F-013 — liste des actes et bilans (`{ id, type, name, depositedAt?, sizeBytes?, isConfidential, isDownloadable }`), `type` ∈ `Acte` / `Bilan`. Pièces supprimées à la source exclues ; `isConfidential` = confidentialité INPI différente de `Public` (fail-safe : valeur absente ou inconnue comprise) ; `isDownloadable` = pièce publique, de famille connue, d'une entreprise en fiche complète. **La fiche est lue d'abord** (2 appels INPI, rate limiting `expensive`) : SIREN inconnu → `404 companies.not_found` ; mode strict et entité restreinte → `403 companies.diffusion_restreinte` ; hors fiche complète, `name` est un **libellé neutre** (« Acte », « Comptes annuels », « Document »). |
+| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, toujours `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf` ; un corps INPI sans signature `%PDF-` n'est jamais relayé). **Fiche lue d'abord** : hors fiche complète → `403 companies.diffusion_restreinte` avant tout appel de liste ou de pièce (un PDF déposé ne se caviarde pas). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 3 appels INPI (fiche, liste, pièce), d'où la politique de rate limiting **`expensive`** (20 req/min/compte, M3 ; `429` au-delà). **Servi en flux** (`Transfer-Encoding: chunked`, sans `Content-Length`), au fil de la lecture INPI, dès le premier Kio vérifié ; pièce de 100 Mio au plus (`Inpi:MaxDocumentBytes`), transfert de 30 min au plus, client compris (`Inpi:MaxDocumentTransferSeconds`). Une fois le `200` parti, une coupure de l'INPI (muet `Inpi:TimeoutSeconds`, attente cumulée au-delà de `Inpi:DocumentTimeoutSeconds`, plafond franchi) ou un transfert qui dépasse sa durée maximale (client trop lent) **interrompt la réponse** : le client doit traiter un téléchargement incomplet comme un échec — visible en HTTP/1.1 et HTTP/2, pas pour un client HTTP/1.0 (réponse délimitée par la fermeture de la connexion) (docs/17 §17). |
+| `GET` | `/companies/{siren}/report.pdf` | 🔐 | F-022 — rapport PDF (identité, NAF, adresse, dirigeants, documents) **filtré par la politique de diffusion** : fiche masquée et mention du statut (sans en affirmer la cause) hors fiche complète ; `403 companies.diffusion_restreinte` en mode strict pour une entité restreinte. Fichier `atlas-{siren}.pdf`. Rate limiting `expensive`. |
+
+**Bloc `diffusion` de la fiche** (doc 04 §12.5, ADR-030) — un champ masqué vaut `null` (liste vide pour `dirigeants`). `maskedFields` liste les **catégories retenues par le niveau appliqué, qu'une valeur existe ou non au registre** (leur existence n'est pas révélée : une personne morale restreinte sans adresse au registre porte quand même `adresse.line`) ; seul un champ `null` **hors** `maskedFields` est réellement absent du registre :
+
+```jsonc
+{
+  "siren": "000000018",
+  "denomination": null,                // nullable : masquée ou non fournie par le registre
+  "formeJuridique": "1000", "nafCode": "6201Z", "nafLabel": "…",
+  "adresse": { "line": null, "postalCode": null, "city": "…", "country": "France" },
+  "dateCreation": "2020-01-01",
+  "isDiffusible": false,               // DÉPRÉCIÉ (retrait à la release suivante) : lire diffusion.statut
+  "dirigeants": [],
+  "diffusion": {
+    "statut": "Partielle",             // Diffusible | Partielle (« P », « N ») | Inconnu (absent : traité comme restreint)
+    "niveau": "IdentiteMasquee",       // FicheComplete | AdresseMasquee | IdentiteMasquee | SirenSeul
+    "typePersonne": "Physique",        // Physique | Morale | Inconnu ; null si masqué (mode strict)
+    "maskedFields": ["denomination", "adresse.line", "adresse.postalCode", "dirigeants"],
+    "documentsListable": true,         // liste des pièces (libellés neutres hors fiche complète)
+    "documentsDownloadable": false,    // téléchargement unitaire et en masse
+    "reportAvailable": true,           // rapport PDF
+    "oppositionProspection": null      // diffusionCommerciale = false → true ; null si non communiquée ou masquée
+  }
+}
+```
+
+Chemins possibles de `maskedFields` : `denomination`, `formeJuridique`, `nafCode`, `nafLabel`, `dateCreation`, `adresse.line`, `adresse.postalCode`, `adresse.city`, `adresse.country`, `dirigeants`, `diffusion.typePersonne`, `diffusion.oppositionProspection`. Niveau par statut, mode (`Diffusion:Mode`) et type de personne : doc 04 §12.5.2.
 
 | Code | HTTP | Sens |
 |---|---|---|
@@ -147,6 +174,7 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 | `companies.not_found` | 404 | SIREN inconnu du RNE |
 | `companies.attachment_not_found` | 404 | Id absent de la liste des pièces de ce SIREN (inconnu, supprimé à la source ou d'une autre entreprise), ou inconnu de l'INPI au téléchargement |
 | `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, fail-safe) : refus décidé par Atlas, sans appel de téléchargement INPI (seule la liste est relue) |
+| `companies.diffusion_restreinte` | 403 | Entreprise en diffusion restreinte (doc 04 §12.5) : téléchargement d'une pièce hors fiche complète, liste des pièces ou rapport PDF en mode strict. Message limité au SIREN |
 | `inpi.api_access_not_allowed` | 403 | L'INPI refuse la liste ou le téléchargement d'une pièce listée `Public` (403 : « l'utilisateur authentifié n'a pas les habilitations nécessaires ») — compte INPI non habilité |
 | `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse illisible — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu ou non pris en charge (UTF-7), chaîne lue non décodable (UTF-8 invalide, surrogate UTF-16 isolé : toute la fiche, la page de recherche ou la liste est alors indisponible) — de la fiche, de la recherche, de la liste ou de `/sso/login` ; fiche qui n'est pas un objet JSON ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF ; corps au-delà de son plafond (JSON 64 Mio ; pièce 100 Mio annoncée par `Content-Length` ou franchie avant le premier Kio) ou trop lent (JSON pas reçu en entier dans `Inpi:TimeoutSeconds` ; pièce muette avant son premier Kio) — docs/17 §17 |
 
@@ -217,10 +245,10 @@ Cf. [`FavoritesEndpoints.cs`](../src/Atlas.Api/Endpoints/FavoritesEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/favorites/companies` | 🔐 | Marquer une entreprise en favori. Body `{ siren, name? }`. |
-| `DELETE` | `/favorites/companies/{siren}` | 🔐 | Retirer un favori. |
-| `GET` | `/favorites/companies` | 🔐 | Liste de mes favoris (`siren`, `name?`, `addedAt`), tri AddedAt desc. |
-| `GET` | `/favorites/companies/export` | 🔐 | F-021 — export CSV. Fichier `favoris-entreprises.csv`. |
+| `POST` | `/favorites/companies` | 🔐 | Marquer une entreprise en favori. Body `{ siren, name? }` — **`name` est ignoré** (conservé pour compatibilité) : le nom est **relu côté serveur** (1 appel INPI) et soumis à la politique de diffusion (doc 04 §12.5). Fiche illisible (compte INPI absent, INPI indisponible, SIREN inconnu) : favori ajouté sans nom, complété par le job nocturne. `204`. |
+| `DELETE` | `/favorites/companies/{siren}` | 🔐 | Retirer un favori : son cliché F-019, ses événements de timeline et ses mentions de veille sont supprimés. |
+| `GET` | `/favorites/companies` | 🔐 | Liste de mes favoris (`siren`, `name?`, `addedAt`), tri AddedAt desc. **`name: null`** = nom non validé ou non diffusé (entreprise en diffusion restreinte, non encore évaluée ou non réévaluable) ; les clients affichent « Nom non affiché ». `Cache-Control: no-store`. |
+| `GET` | `/favorites/companies/export` | 🔐 | F-021 — export CSV. Fichier `favoris-entreprises.csv` (colonne `Dénomination` vide quand `name` est `null`). `Cache-Control: no-store`. |
 
 ### Favoris marques (F-018)
 
@@ -340,6 +368,8 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 
 **Fusion** : items RSS (jusqu'à 500) + `FavoriteEvent` (jusqu'à 500) mergés en mémoire, triés par `occurredAt` desc, paginés. Events exclus si filtre RSS-only actif (`sourceId`, `unread`, `favoritesOnly`, `mentionsFavoritesOnly`).
 
+**Politique de diffusion** (doc 04 §12.5) : un `FavoriteEvent` dont le SIREN n'a pas de nom validé (entreprise en diffusion restreinte, non évaluée ou non réévaluable) est servi **neutralisé** — titre au SIREN (« Mise à jour de {siren} », résumé RNE conservé car il ne liste que des noms de champs ; « BODACC : {type d'annonce} — {siren} », `summary` `null` car l'extrait cite le commerçant) ; le filtre `keyword` porte sur le texte affiché. `mentionedFavorites` (F-047) et `mentionsFavoritesOnly` ne retiennent qu'un favori **suivi au nom validé** ; une règle F-046 portant sur le SIREN d'une entreprise restreinte reste inerte (aucune mention n'est créée).
+
 ### Codes d'erreur Veille
 
 | Code | HTTP | Sens |
@@ -441,7 +471,9 @@ Cf. [`DownloadsEndpoints.cs`](../src/Atlas.Api/Endpoints/DownloadsEndpoints.cs).
 | `GET` | `/downloads/bulk/{jobId}` | 🔐 | Statut du job : `Pending` → `Running` → `Ready` ou `Failed`. Renvoie `archiveKey`, `errorMessage`, `requestedAt`, `completedAt`, `expiresAt`. |
 | `GET` | `/downloads/bulk/{jobId}/archive` | 🔐 | Stream binaire ZIP. Disponible uniquement si statut `Ready` et non expiré. |
 
-**TTL d'archive** : 24 h à compter de la création du job. Après expiration, `GET /archive` renvoie `410 Gone`.
+**TTL d'archive** : 24 h à compter de la création du job. Après expiration, `GET /archive` renvoie `410 Gone` (vérifié **avant** la présence de l'archive) et le fichier est **supprimé** par le job `bulk-archive-purge` (toutes les heures), `archiveKey` repassant à `null`.
+
+**Politique de diffusion** (doc 04 §12.5) : chaque SIREN est d'abord lu en fiche (1 appel INPI de plus par SIREN). Un SIREN hors **fiche complète** (diffusion restreinte, quel que soit le mode) ou **introuvable** est **exclu** de l'archive — ni liste, ni pièce — et signalé par une ligne de `LISEZMOI.txt` à la racine (UTF-8, SIREN seul, jamais un nom) : `- {siren} : documents non inclus — diffusion restreinte (statut de diffusion partielle ou non communiqué).` ou `- {siren} : introuvable au Registre national des entreprises.`
 
 **Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Noms d'entrées assainis par **liste blanche**, quel que soit l'OS du serveur : `[A-Za-z0-9._-]`, tout autre caractère devient `_`, sans point de tête ni de queue, nom de périphérique Windows (`CON`, `NUL`, `COM1`… avant le premier point) préfixé de `_`, 100 caractères au plus (docs/17 §17). Une pièce ou un SIREN qui échoue — erreur INPI, délai dépassé, exception inattendue, **lecture de la pièce interrompue** (INPI muet, trop lent, plafond franchi : chaque pièce est lue en entier avant d'entrer dans l'archive, jamais tronquée) — n'arrête pas les autres (best-effort, échecs journalisés côté serveur). Si les échecs ne laissent **aucune** pièce à archiver, le job passe `Failed` (`errorMessage` : nombre d'échecs + première erreur INPI) au lieu de livrer une archive vide.
 
@@ -475,9 +507,10 @@ Pour mémoire — pas des endpoints HTTP, mais des récurrents Hangfire planifi�
 
 | Job ID | Cron | Description |
 |---|---|---|
-| `feed-polling` | `*/30 * * * *` | F-041/F-045/F-047 v1 : poll RSS → clusterise → matche favoris |
-| `favorite-refresh` | `0 3 * * *` | F-019 : compare snapshots RNE des favoris, publie notifications |
-| `bodacc-polling` | `0 4 * * *` | F-048 : interroge BODACC pour les SIREN favoris, crée `FavoriteEvent` `BodaccPublished` |
+| `feed-polling` | `*/30 * * * *` | F-041/F-045/F-047 v1 : poll RSS → clusterise → matche favoris (seuls les favoris au nom validé sont matchés ; mentions sans nom validé purgées) |
+| `favorite-refresh` | `0 3 * * *` | F-019 : compare snapshots RNE des favoris, publie notifications. **Réévalue la diffusion** (doc 04 §12.5.4) : nom de favori revalidé, cliché sans identité et événements neutralisés pour une entreprise restreinte, nom retiré si non réévaluable (compte INPI absent ou refusé, SIREN introuvable, INPI indisponible plus de 7 jours) ; alertes d'une entreprise restreinte sans valeurs ; purge des mentions de veille sans nom validé |
+| `bulk-archive-purge` | `15 * * * *` | F-014 : supprime les archives expirées (500 jobs max par passage) |
+| `bodacc-polling` | `0 4 * * *` | F-048 : interroge BODACC pour les SIREN favoris, crée `FavoriteEvent` `BodaccPublished` (sans nom validé : titre au SIREN et au type d'annonce, extrait non conservé) |
 
 Plus des jobs **à la demande** enfilés depuis les endpoints :
 
@@ -498,3 +531,6 @@ Désactivables via `BackgroundJobs:Enabled=false` (utilisé par les tests d'int�
 3. Référencer le **fichier source** si nouveau groupe (lien Markdown).
 4. Mettre à jour le **header** « Dernière mise à jour » + n° de PR.
 5. Mettre à jour les **jobs Hangfire** si un nouveau récurrent est planifié.
+6. **Politique de diffusion** (doc 04 §12.5.6, ADR-030) : tout endpoint qui expose, exporte, notifie ou conserve une
+   donnée d'entreprise du RNE la lit par le lecteur unique (`DiffusableCompanyReader`) et documente son comportement
+   pour une entreprise en diffusion restreinte (minimal et strict).

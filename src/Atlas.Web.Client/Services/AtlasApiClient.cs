@@ -167,11 +167,11 @@ internal sealed class AtlasApiClient(HttpClient httpClient, ITokenStore tokenSto
     public Task<ApiResult<IReadOnlyList<CompanyFavoriteResponse>>> GetMyCompanyFavoritesAsync(CancellationToken ct = default) =>
         GetAsync<IReadOnlyList<CompanyFavoriteResponse>>("favorites/companies", ct);
 
-    public Task<ApiResult> AddCompanyFavoriteAsync(string siren, string? name, CancellationToken ct = default) =>
+    public Task<ApiResult> AddCompanyFavoriteAsync(string siren, CancellationToken ct = default) =>
         SendNoContentAsync(
             () => new HttpRequestMessage(HttpMethod.Post, "favorites/companies")
             {
-                Content = JsonContent.Create(new AddCompanyFavoriteRequest(siren, name)),
+                Content = JsonContent.Create(new AddCompanyFavoriteRequest(siren, Name: null)),
             },
             ct);
 

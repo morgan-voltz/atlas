@@ -1,18 +1,24 @@
+using Atlas.Application.Companies.Diffusion;
+using Atlas.Application.Inpi;
 using Atlas.Application.Search;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Inpi;
 using Atlas.Domain.Search;
 using Atlas.Domain.Security;
-using Atlas.Domain.Users;
 using Atlas.Shared.Result;
 using MediatR;
 
 namespace Atlas.Application.Companies.GetCompanyBySiren;
 
+/// <summary>
+/// Fiche entreprise (F-004) : lue par le lecteur unique, réduite par la politique de diffusion (doc 04 §12.5). Une
+/// entité restreinte est renvoyée en 200 avec ses champs masqués (bloc <c>diffusion</c>), jamais refusée : le SIREN
+/// et le statut restent communicables.
+/// </summary>
 internal sealed class GetCompanyBySirenHandler(
     IInpiCredentialsRepository inpiCredentialsRepository,
     ICryptoService cryptoService,
-    ICompanyDataProvider companyDataProvider,
+    DiffusableCompanyReader companyReader,
     IPublisher publisher) : IRequestHandler<GetCompanyBySirenQuery, Result<CompanyDto>>
 {
     public async Task<Result<CompanyDto>> Handle(GetCompanyBySirenQuery request, CancellationToken cancellationToken)
@@ -23,19 +29,15 @@ internal sealed class GetCompanyBySirenHandler(
             return Result<CompanyDto>.Fail(sirenResult.Error!);
         }
 
-        InpiCredentials? credentials =
-            await inpiCredentialsRepository.GetByUserIdAsync(new UserId(request.UserId), cancellationToken);
-        if (credentials is null)
+        Result<InpiAccessCredentials> access = await InpiAccessResolver.ResolveAsync(
+            inpiCredentialsRepository, cryptoService, request.UserId, cancellationToken);
+        if (access.IsFailure)
         {
-            return Result<CompanyDto>.Fail(InpiErrors.NotConnected);
+            return Result<CompanyDto>.Fail(access.Error!);
         }
 
-        var access = new InpiAccessCredentials(
-            cryptoService.Decrypt(credentials.EncryptedUsername),
-            cryptoService.Decrypt(credentials.EncryptedPassword));
-
-        Result<UniteLegale> company =
-            await companyDataProvider.GetBySirenAsync(sirenResult.Value, access, cancellationToken);
+        Result<UniteLegaleDiffusable> company =
+            await companyReader.GetAsync(sirenResult.Value, access.Value!, cancellationToken);
         if (company.IsFailure)
         {
             return Result<CompanyDto>.Fail(company.Error!);
@@ -45,32 +47,6 @@ internal sealed class GetCompanyBySirenHandler(
             new SearchPerformedNotification(request.UserId, SearchType.CompanyBySiren, sirenResult.Value.Value),
             cancellationToken);
 
-        return Result<CompanyDto>.Ok(Map(company.Value!));
-    }
-
-    private static CompanyDto Map(UniteLegale uniteLegale)
-    {
-        AddressDto? address = uniteLegale.Adresse is null
-            ? null
-            : new AddressDto(
-                uniteLegale.Adresse.Line,
-                uniteLegale.Adresse.PostalCode,
-                uniteLegale.Adresse.City,
-                uniteLegale.Adresse.Country);
-
-        IReadOnlyList<DirigeantDto> dirigeants = uniteLegale.Dirigeants
-            .Select(dirigeant => new DirigeantDto(dirigeant.Nom, dirigeant.Qualite))
-            .ToList();
-
-        return new CompanyDto(
-            uniteLegale.Siren.Value,
-            uniteLegale.Denomination,
-            uniteLegale.FormeJuridique,
-            uniteLegale.ActivitePrincipale?.Code,
-            uniteLegale.ActivitePrincipale?.Label,
-            address,
-            uniteLegale.DateCreation,
-            uniteLegale.IsDiffusible,
-            dirigeants);
+        return Result<CompanyDto>.Ok(CompanyDtoMapper.From(company.Value!));
     }
 }

@@ -22,14 +22,21 @@ internal sealed class DownloadBulkArchiveHandler(
             return Result<BulkArchiveContent>.Fail(BulkDownloadErrors.NotFound);
         }
 
-        if (job.Status != BulkDownloadStatus.Ready || job.ArchiveKey is null)
+        if (job.Status != BulkDownloadStatus.Ready)
         {
             return Result<BulkArchiveContent>.Fail(BulkDownloadErrors.NotReady);
         }
 
+        // Expiration avant la clé : une archive expirée puis purgée (clé oubliée) reste « expirée » (410), pas « en
+        // préparation » (409).
         if (job.IsExpired(clock.UtcNow))
         {
             return Result<BulkArchiveContent>.Fail(BulkDownloadErrors.Expired);
+        }
+
+        if (job.ArchiveKey is null)
+        {
+            return Result<BulkArchiveContent>.Fail(BulkDownloadErrors.NotReady);
         }
 
         Stream? content = await storage.OpenReadAsync(job.ArchiveKey, cancellationToken);

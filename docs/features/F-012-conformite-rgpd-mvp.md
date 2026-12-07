@@ -18,6 +18,19 @@
 
 ---
 
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Respect du **statut de diffusion** (INSEE, R. 123-232-1) et de l'**opposition à la prospection** (R. 123-320) :
+  politique unique, lecture fail-closed, données conservées sans identité d'entité restreinte, journaux sans identité,
+  remise à zéro des données héritées par migration (`ApplyDiffusionPolicyToStoredData`). Licence applicable : licence
+  RNE de l'INPI (pas Etalab). **Avis juridique requis** : doc 04 §12.6.
+- Opposition adressée directement à Atlas : liste d'opposition locale `Diffusion:SirensRestreints` (variable
+  d'environnement, jamais commitée), appliquée aux données conservées de tous les suiveurs **au démarrage** de l'API,
+  avant toute requête et tout job ; une évaluation « restreinte » observée par une lecture de fiche vaut aussi pour
+  tous les suiveurs (doc 04 §12.5.4).
+
+---
+
 ## MVP 2 — Should have (mois 4–8)
 
 **Objectif** : étoffer le produit avec les fonctions qui en font un vrai outil utilisable au quotidien. Le repo est public, on cherche les premiers feedbacks utilisateurs.

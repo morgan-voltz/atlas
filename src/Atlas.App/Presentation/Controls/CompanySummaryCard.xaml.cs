@@ -47,13 +47,15 @@ public sealed partial class CompanySummaryCard : UserControl
         VisualStateManager.GoToState(this, Selected ? "RowSelected" : "RowDefault", false);
 
         SubText.Inlines.Clear();
+        StatusText.Text = string.Empty;
+        StatusText.Visibility = Visibility.Collapsed;
         if (Company is null)
         {
             NameText.Text = string.Empty;
             return;
         }
 
-        NameText.Text = Company.Denomination;
+        NameText.Text = Company.Denomination ?? "Dénomination non communiquée";
 
         // SIREN en police mono (le Run hérite du Foreground du TextBlock, résolu par thème).
         var sirenRun = new Run { Text = FormatSiren(Company.Siren) };
@@ -72,6 +74,14 @@ public sealed partial class CompanySummaryCard : UserControl
         if (!string.IsNullOrWhiteSpace(Company.NafCode))
         {
             SubText.Inlines.Add(new Run { Text = $" · NAF {Company.NafCode}" });
+        }
+
+        // Personne morale en diffusion restreinte listée (mode minimal) : statut dit en texte (doc 06), sur sa propre
+        // ligne — en fin de sous-ligne, l'ellipse le remplaçait dans le volet liste (352 px).
+        if (DiffusionPresentation.StatusChip(Company) is { } statusChip)
+        {
+            StatusText.Text = statusChip;
+            StatusText.Visibility = Visibility.Visible;
         }
     }
 

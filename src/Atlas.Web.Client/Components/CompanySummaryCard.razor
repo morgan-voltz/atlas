@@ -6,16 +6,24 @@
 <a class="result-row @(Selected ? "selected" : null)" href="@TargetHref"
    aria-current="@(Selected ? "true" : null)">
     <div class="result-main">
-        <p class="result-name">@Company.Denomination</p>
+        <p class="result-name">@(Company.Denomination ?? "Dénomination non communiquée")</p>
+        @* Séparateurs : le point est masqué aux aides techniques, la virgule n'est lue que par elles. Razor supprime les
+           espaces autour des blocs @if, d'où une expression C# (non supprimée) : sans elle, le nom accessible du lien
+           collait « 552 032 534PARIS NAF 6201ZDiffusion partielle ». *@
         <p class="result-sub">
             <span class="result-siren">@FormatSiren(Company.Siren)</span>
             @if (!string.IsNullOrWhiteSpace(Company.Ville))
             {
-                <span class="result-dot" aria-hidden="true">·</span><span>@Company.Ville</span>
+                <span class="result-dot" aria-hidden="true">·</span><span class="sr-only">@(", ")</span><span>@Company.Ville</span>
             }
             @if (!string.IsNullOrWhiteSpace(Company.NafCode))
             {
-                <span class="result-dot" aria-hidden="true">·</span><span>NAF @Company.NafCode</span>
+                <span class="result-dot" aria-hidden="true">·</span><span class="sr-only">@(", ")</span><span>NAF @Company.NafCode</span>
+            }
+            @if (DiffusionPresentation.StatusChip(Company) is { } statusChip)
+            {
+                @* Personne morale en diffusion restreinte listée (mode minimal) : statut dit en texte (doc 06). *@
+                <span class="result-dot" aria-hidden="true">·</span><span class="sr-only">@(", ")</span><span class="result-diffusion">@statusChip</span>
             }
         </p>
     </div>

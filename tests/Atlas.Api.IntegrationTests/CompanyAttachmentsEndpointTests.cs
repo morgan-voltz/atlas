@@ -145,6 +145,7 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
             builder.ConfigureTestServices(services =>
                 services.Configure<InpiOptions>(options => options.TimeoutSeconds = 1)));
         HttpClient client = await CreateClientWithInpiConnectedAsync(slowInpiApi);
+        StubDiffusibleSheet(SlowInpiSiren);
         factory.Inpi
             .Given(Request.Create().WithPath($"/companies/{SlowInpiSiren}/attachments").UsingGet())
             .RespondWith(Response.Create()
@@ -350,11 +351,13 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
     }
 
     [Theory]
+    [InlineData("/companies/{siren}/attachments")]
     [InlineData("/companies/{siren}/attachments/{attachmentId}/download")]
     [InlineData("/companies/{siren}/report.pdf")]
     public void Endpoints_that_spend_the_inpi_quota_carry_the_expensive_rate_limiting_policy(string route)
     {
-        // M3 (docs/17) : téléchargement unitaire = 2 appels INPI (liste + pièce), pièce servie en flux (docs/17 §17).
+        // M3 (docs/17) : la fiche est lue d'abord (politique de diffusion, doc 04 §12.5) — liste = 2 appels INPI,
+        // téléchargement unitaire = 3 appels (fiche, liste, pièce), pièce servie en flux (docs/17 §17).
         RouteEndpoint endpoint = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Single(candidate => candidate.RoutePattern.RawText == route);
@@ -374,8 +377,24 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
         (await response.Content.ReadAsByteArrayAsync()).Should().Equal(PdfBytes);
     }
 
+    /// <summary>Fiche diffusible (statut « O ») : la liste et le téléchargement des pièces la lisent d'abord.</summary>
+    private void StubDiffusibleSheet(string siren) =>
+        factory.Inpi
+            .Given(Request.Create().WithPath($"/companies/{siren}").UsingGet())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody($$"""
+                {
+                  "siren": "{{siren}}",
+                  "formality": { "diffusionINSEE": "O", "typePersonne": "M", "content": { "personneMorale": {
+                    "identite": { "entreprise": { "denomination": "SOCIETE DE TEST", "formeJuridique": "5710" } } } } }
+                }
+                """));
+
     private void StubInpiAttachments()
     {
+        StubDiffusibleSheet(Siren);
         factory.Inpi
             .Given(Request.Create().WithPath($"/companies/{Siren}/attachments").UsingGet())
             .RespondWith(Response.Create()
@@ -428,9 +447,13 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
             (MidwaySilentActeId, "actes"),
             (SlowClientActeId, "actes"));
 
-    /// <summary>Liste INPI du SIREN : pièces publiques, déposées le 13/08/2026, rangées dans leur collection.</summary>
+    /// <summary>
+    /// Fiche diffusible et liste INPI du SIREN : pièces publiques, déposées le 13/08/2026, rangées dans leur collection
+    /// (la liste et le téléchargement lisent la fiche d'abord, doc 04 §12.5).
+    /// </summary>
     private void StubSirenList(string siren, params (string Id, string Collection)[] pieces)
     {
+        StubDiffusibleSheet(siren);
         string Items(string collection) => string.Join(",", pieces
             .Where(piece => piece.Collection == collection)
             .Select(piece => $$"""

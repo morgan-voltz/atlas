@@ -1228,6 +1228,51 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   - **Rejets Polly côté PI** : délai dépassé ou circuit ouvert remontaient en exception (HTTP 500 sur `/trademarks`
     et `/patents`) ; désormais `502 inpi.unavailable`, comme côté RNE.
   Détail, bornes et limites : `docs/17` §17, `docs/11`, `docs/04` §5.10.
+- **Diffusion partielle des entreprises (7 décembre 2026, ADR-030)** : la fiche d'un entrepreneur
+  individuel en diffusion partielle était servie nominativement (fiche, rapport PDF) — l'adaptateur
+  ne restreignait que `diffusionINSEE == "N"` sur le premier chemin JSON (or l'INSEE a converti « N »
+  en « P », et un statut absent passait pour diffusible), et aucune autre sortie ne consultait le
+  statut. Correctif :
+  - **Lecture fail-closed** (`RneCompanyMapper`) : seul « O » est diffusible ; « P »/« N » = diffusion
+    partielle ; absent ou inconnu = restreint ; plusieurs chemins lus, le plus restrictif l'emporte ;
+    type de personne (inconnu = personne physique) et opposition à la prospection
+    (`diffusionCommerciale`) lus aussi.
+  - **Politique unique** (`DiffusionPolicy`, liste blanche) et **lecteur unique** du RNE
+    (`DiffusableCompanyReader`, verrouillé par tests d'architecture) appliqués à la fiche, à la
+    recherche (EI restreints jamais listés), aux pièces (libellés neutres, téléchargement refusé hors
+    fiche complète), au rapport PDF, au téléchargement en masse (`LISEZMOI.txt`), aux favoris (nom
+    relu côté serveur, le nom envoyé par le client est ignoré), aux alertes F-019 (sans valeurs), au
+    BODACC (extrait non conservé), aux mentions de veille et à la timeline (neutralisées), aux emails,
+    push et journaux. Mode `Diffusion:Mode` = `Minimale` (défaut) | `Stricte`, toute autre valeur bloque
+    le démarrage ; liste d'opposition locale `Diffusion:SirensRestreints`.
+  - **Données stockées** remises à zéro par la migration `ApplyDiffusionPolicyToStoredData` (noms de
+    favoris hérités retirés, identité des clichés retenue, mentions et orphelins supprimés, archives
+    F-014 expirées) ; données conservées sans identité d'entité restreinte quel que soit le mode ;
+    purge horaire des archives F-014 expirées (`bulk-archive-purge`).
+  - **Contrat HTTP** : bloc `diffusion`, `denomination` nullable, `isDiffusible` déprécié,
+    `statutDiffusion` des résultats, `isDownloadable` des pièces, code `companies.diffusion_restreinte`
+    (403), `Cache-Control: no-store` ; `maskedFields` = catégories retenues par le niveau, qu'une valeur
+    existe ou non au registre. Clients Uno et Blazor : fiche masquée avec mention du statut, note de
+    couverture de la recherche (vraie dans les deux modes), favoris « Nom non affiché » ; la tête Uno
+    détecte un SIREN saisi (9 chiffres, Luhn) et propose l'accès direct à sa fiche.
+  - **Changements de comportement** :
+    - `GET /companies/{siren}/attachments` lit d'abord la fiche : SIREN inconnu → `404 companies.not_found`
+      (au lieu de `200 []`) ; l'endpoint entre dans le quota `expensive` (20 req/min/compte, partagé avec le
+      rapport PDF, le téléchargement unitaire et le téléchargement en masse) ;
+    - `POST /favorites/companies` consomme un appel INPI (nom relu côté serveur) ;
+    - `DELETE /favorites/companies/{siren}` supprime aussi, sans retour possible, le cliché F-019, les
+      événements de timeline et les mentions de veille du favori (aucun client ne prévient encore
+      l'utilisateur) ;
+    - une fiche lue restreinte (fiche, rapport, pièces, ajout de favori, job nocturne, téléchargement en
+      masse) retire, en fin de requête, les noms et identités conservés de **tous** ses suiveurs
+      (événements neutralisés, mentions supprimées) ; la liste d'opposition locale est appliquée aux
+      données conservées au démarrage de l'API, avant toute requête et tout job ;
+    - mode strict : aucune alerte F-019 pour une entreprise réduite à son SIREN ;
+    - `LISEZMOI.txt` (F-014) : « documents non inclus — diffusion restreinte (…) », sans affirmer ce qui
+      est diffusé.
+  - Licence applicable corrigée : **licence RNE de l'INPI** (homologuée), pas la Licence Ouverte
+    Etalab. Avis juridique requis (doc 04 §12.6) ; vérification du JSON réel de l'INPI avant fusion.
+  Détail : `docs/04` §1.3 et §12.5, ADR-030, `docs/11`.
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

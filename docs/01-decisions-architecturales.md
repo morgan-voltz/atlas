@@ -5,7 +5,7 @@
 > Toute évolution d'une décision se fait dans le fichier ADR concerné (statut, date, amendement).
 
 **Version** : 2.0
-**Date de dernière mise à jour** : 6 décembre 2026 (amendement d'ADR-010 — révocation des sessions)
+**Date de dernière mise à jour** : 7 décembre 2026 (ADR-030 — politique de diffusion des données RNE, qui amende ADR-012, 013, 022, 023, 024 et 027)
 **Statut** : décisions figées ; nouvelles décisions ajoutées comme fichiers ADR au fil de l'eau.
 
 ---
@@ -13,7 +13,7 @@
 ## Sommaire
 
 - [Vision du projet](#vision-du-projet)
-- [Décisions (ADR-001 → ADR-029)](#décisions-adr-001--adr-029)
+- [Décisions (ADR-001 → ADR-030)](#décisions-adr-001--adr-030)
 - [Décisions à prendre ultérieurement](#décisions-à-prendre-ultérieurement)
 - [Roadmap macro](#roadmap-macro)
 - [Glossaire](#glossaire)
@@ -41,7 +41,7 @@ Le projet propose une **alternative open source** qui :
 
 ---
 
-## Décisions (ADR-001 → ADR-029)
+## Décisions (ADR-001 → ADR-030)
 
 > Synthèses ; le détail (contexte, rationale, conséquences) est dans chaque fichier de [`docs/ADR/`](ADR/).
 
@@ -75,9 +75,11 @@ Le projet propose une **alternative open source** qui :
 
 ### Doctrine descriptive, substrat & matching
 
-- **[ADR-012 — Réutilisation des données de dirigeants & graphe relationnel](ADR/ADR-012-reutilisation-donnees-dirigeants.md)** ✅
+- **[ADR-012 — Réutilisation des données de dirigeants & graphe relationnel](ADR/ADR-012-reutilisation-donnees-dirigeants.md)** ✅ *(amendé par ADR-030)*
   **Descriptif, jamais de verdict** ; DPIA obligatoire en prérequis (F-034).
-- **[ADR-013 — Substrat de surveillance des entités](ADR/ADR-013-substrat-surveillance.md)** ✅
+- **[ADR-030 — Politique de diffusion des données RNE (diffusion partielle)](ADR/ADR-030-politique-de-diffusion-rne.md)** ✅ *(amende ADR-012, 013, 022, 023, 024, 027)*
+  Statut de diffusion lu **fail-closed** (seul « O » diffusible, inconnu = restreint, type inconnu = personne physique, valeur la plus restrictive entre chemins) ; **politique unique** (`DiffusionPolicy`) produisant la seule vue exposable, par liste blanche, et un **lecteur unique** du RNE verrouillé par NetArchTest ; mode **Minimale** (défaut, R. 123-232-1) ou **Stricte** (lecture littérale INPI), configuration invalide = démarrage refusé ; données conservées **sans identité d'entité restreinte quel que soit le mode** (nom de favori validé côté serveur, clichés, événements, mentions), remise à zéro par migration ; liste d'opposition locale ; journaux sans identité. Détail : `docs/04` §12.5.
+- **[ADR-013 — Substrat de surveillance des entités](ADR/ADR-013-substrat-surveillance.md)** ✅ *(amendé par ADR-030)*
   Deux stratégies (`IStateMonitor<TState>` retraits / `IItemStreamMonitor<TItem>` flux append-only) + runner mutualisé (extraction à la 3ᵉ instance, F-057).
 - **[ADR-014 — Matching conservateur unifié](ADR/ADR-014-matching-conservateur-unifie.md)** ✅
   `MatchCandidate` encode la doctrine ADR-012 **dans le type** (état illégal irreprésentable) ; noyau de normalisation des noms partagé.
@@ -95,7 +97,7 @@ Le projet propose une **alternative open source** qui :
 - **[ADR-026 — Clients natifs : MAUI (mobile) + Avalonia (desktop)](ADR/ADR-026-clients-natifs-maui-avalonia.md)** ⛔ **Remplacé par ADR-029** (Uno couvre desktop + mobile + web ; Avalonia/MAUI = repli)
   Split par force : **mobile (Android/iOS) reste MAUI**, **desktop (Windows/macOS/Linux) passe à Avalonia** (couvre Linux face à la bascule souveraine DINUM), web Blazor WASM inchangé. **Noyau partagé** (Domain + Shared + `AtlasApiClient` + ViewModels + doctrine UX), seules les Views diffèrent ; client = adapter entrant pur (NetArchTest étendu). **Amende ADR-007** ; requalifie **F-010** (desktop → Avalonia). UX agnostique : `docs/12` (delta desktop éventuel comme `docs/14` pour le web).
 
-- **[ADR-027 — Cache client hors-ligne : fraîcheur datée & grammaire d'états honnêtes](ADR/ADR-027-cache-client-offline-fraicheur.md)** ✅
+- **[ADR-027 — Cache client hors-ligne : fraîcheur datée & grammaire d'états honnêtes](ADR/ADR-027-cache-client-offline-fraicheur.md)** ✅ *(amendé par ADR-030)*
   Le cache mobile (SQLite, acté) mémorise des **read-models datés** (jamais le domaine, aucun secret — topologie pure ADR-002) ; une donnée servie du cache ne se présente **jamais** « à jour » → **`Stale`** (« hors-ligne · vu le {date} »), absente → **`Unavailable`**, **jamais un vide menteur** (grammaire d'états honnêtes ADR-015 étendue à l'axe réseau, comme ADR-022 au temps) ; bandeau global = **état système** (ADR-012), fraîcheur **par-item** ; **lecture seule** v1, **pas de TTL dur** (on date, on n'expire pas), cache **chiffré + purgé à la déconnexion** (INPI jamais caché). Offline web/desktop = avenants futurs. Implémenté par **F-029** (cache de lecture) / **F-075** (moteur de fraîcheur & sync).
 - **[ADR-029 — UI unifiée Uno Platform](ADR/ADR-029-ui-unifiee-uno.md)** ✅ *(remplace ADR-017 et ADR-026, amende ADR-007)*
   **Uno Platform** = UI unique **C#/XAML WinUI** projetée sur **6 cibles** (Win/macOS/Linux desktop + iOS/Android + WebAssembly). Motivation : **souveraineté** (Linux desktop natif, indépendance Microsoft côté desktop) + **un seul paradigme d'UI** pour un porteur solo. Topologie **ADR-002 préservée** (UI → `Domain` + `Shared` only, NetArchTest) ; auth bearer/cookie (ADR-010) et **doctrine UX `docs/12`** (agnostique) inchangées. **Spike requis avant de retirer `Atlas.Web`** (garde-fou). Limite assumée : souveraineté réelle **desktop**, pas mobile (.NET mobile dépend des workloads Microsoft). Spike WASM concluant (1ᵉʳ juin 2026, ~9,5 Mo Release).
@@ -114,11 +116,11 @@ Le projet propose une **alternative open source** qui :
 
 - **[ADR-021 — Export auditable : intégrité par empreinte + horodatage](ADR/ADR-021-export-auditable-integrite.md)** ✅
   Tout export auditable embarque une **empreinte SHA-256 du contenu canonicalisé + horodatage** (option RFC 3161), **auto-vérifiable** ; granularité **par fait**, états honnêtes inclus, scellement souverain côté serveur. Posture **« trace vérifiable », jamais « preuve légale »**. Prolonge ADR-012 jusqu'à l'artefact d'audit. Implémenté par **F-065 / F-066**.
-- **[ADR-022 — Historisation bi-temporelle des entités](ADR/ADR-022-historisation-bitemporelle-entites.md)** ✅
+- **[ADR-022 — Historisation bi-temporelle des entités](ADR/ADR-022-historisation-bitemporelle-entites.md)** ✅ *(amendé par ADR-030)*
   **Journal de changements append-only** (réutilise les `MonitoredChange` d'ADR-013) + snapshots baseline pour **reconstituer l'état d'une entité à une date** (`asOf`). Bi-temporalité ciblée (temps d'événement vs d'observation), nouvel état `SectionState.Unobserved` pour l'honnêteté temporelle, périmètre = entités suivies. Implémenté par **F-067 / F-068** ; donne un `asOf` à l'export (F-066).
-- **[ADR-023 — Extraction documentaire souveraine (actes)](ADR/ADR-023-extraction-documentaire-souveraine.md)** ✅
+- **[ADR-023 — Extraction documentaire souveraine (actes)](ADR/ADR-023-extraction-documentaire-souveraine.md)** ✅ *(amendé par ADR-030)*
   Extraction de faits depuis les actes comme **aide à la lecture** : **faits candidats à vérifier, ancrés à la page**, jamais oracle. **OCR + extraction on-infra par défaut** (cloud/BYOAI = premium opt-in), phasage index (F-069) puis extraction (F-070). Prolonge le patron open core ADR-006/009 et la doctrine ADR-012/014.
-- **[ADR-024 — Graphe d'écosystème : généralisation multi-arêtes de F-034](ADR/ADR-024-graphe-ecosysteme-multiaretes.md)** ✅
+- **[ADR-024 — Graphe d'écosystème : généralisation multi-arêtes de F-034](ADR/ADR-024-graphe-ecosysteme-multiaretes.md)** ✅ *(amendé par ADR-030)*
   Généralise F-034 en **graphe multi-arêtes typées** (DECP, co-dépôts PI) sur le **même substrat PostgreSQL borné** (1-2 sauts, pas de Neo4j). Sépare le poids légal entité↔entité (open data léger) des arêtes impliquant une **personne** (cadre DPIA F-034) ; résolution conservatrice nom→SIREN, traversée **consciente des hubs** ; arêtes **descriptives, jamais qualifiantes**. Implémenté par **F-071 / F-072**.
 
 ### Agentique & génératif

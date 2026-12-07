@@ -54,7 +54,7 @@
                     {
                         <li class="fav-row @(fav.Siren == Selected ? "selected" : null)">
                             <a class="fav-row-link" href="favoris?e=@fav.Siren" aria-current="@(fav.Siren == Selected ? "true" : null)">
-                                <span class="fav-name">@(string.IsNullOrWhiteSpace(fav.Name) ? "Entreprise" : fav.Name)</span>
+                                <span class="fav-name">@DiffusionPresentation.FavoriteName(fav.Name)</span>
                                 <span class="fav-sub">
                                     <span class="mono">@FormatSiren(fav.Siren)</span>
                                     <span class="fav-dot" aria-hidden="true">·</span>
@@ -62,7 +62,7 @@
                                 </span>
                             </a>
                             <button type="button" class="fav-remove" title="Retirer du suivi"
-                                    aria-label="Retirer @(string.IsNullOrWhiteSpace(fav.Name) ? fav.Siren : fav.Name) du suivi"
+                                    aria-label="@DiffusionPresentation.RemoveFavoriteLabel(fav.Siren, fav.Name)"
                                     @onclick="() => RemoveAsync(fav.Siren)" disabled="@(removingSiren == fav.Siren)">
                                 @(removingSiren == fav.Siren ? "…" : "✕")
                             </button>
@@ -148,7 +148,9 @@
         }
     }
 
-    private void OnCompanyLoaded(CompanyResponse? company) => selectedName = company?.Denomination;
+    // Jamais un nom masqué dans document.title (historique du navigateur, doc 04 §12.5).
+    private void OnCompanyLoaded(CompanyResponse? company) =>
+        selectedName = company is null ? null : DiffusionPresentation.PageName(company);
 
     private static string MapError(string? code) => code switch
     {

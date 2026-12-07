@@ -40,6 +40,13 @@ internal sealed class SensitiveDataMaskingEnricher : ILogEventEnricher
         "privatekey",
         "keybase64",
         "authorization",
+        // Défense en profondeur de la politique de diffusion (doc 04 §5.7, §12.5) : aucune dénomination, aucun titre
+        // ou extrait susceptible de nommer une personne dont l'identité n'est pas diffusable.
+        "denomination",
+        "namesnapshot",
+        "matchedname",
+        "title",
+        "excerpt",
     ];
 
     private const string MaskedValue = "***REDACTED***";

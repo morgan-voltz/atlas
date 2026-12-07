@@ -233,3 +233,11 @@
     color: var(--info);
     font-weight: 600;
 }
+
+/* Fait de couverture de la recherche par nom (doc 04 §12.5) : statique, toujours affiché sous les résultats. */
+.search-coverage {
+    margin: 12px 0 0;
+    color: var(--on-surface-variant);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+}

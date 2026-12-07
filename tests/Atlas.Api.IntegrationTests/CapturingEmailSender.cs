@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.Notifications;
 using Atlas.Domain.Users;
@@ -39,12 +40,19 @@ public sealed class CapturingEmailSender : IEmailSender
         return Task.CompletedTask;
     }
 
+    /// <summary>Alertes F-019 envoyées (SIREN, dénomination, changements), pour les tests de non-fuite.</summary>
+    public ConcurrentQueue<SentFavoriteChange> FavoriteChanges { get; } = new();
+
     public Task SendFavoriteChangeAsync(
         EmailAddress recipient,
         string sirenValue,
         string? denomination,
         IReadOnlyList<CompanyFavoriteChange> changes,
-        CancellationToken ct = default) => Task.CompletedTask;
+        CancellationToken ct = default)
+    {
+        FavoriteChanges.Enqueue(new SentFavoriteChange(sirenValue, denomination, changes));
+        return Task.CompletedTask;
+    }
 
     public Task SendFeedRuleMatchedAsync(
         EmailAddress recipient,
@@ -52,3 +60,9 @@ public sealed class CapturingEmailSender : IEmailSender
         IReadOnlyList<FeedRuleMatch> matches,
         CancellationToken ct = default) => Task.CompletedTask;
 }
+
+/// <summary>Alerte F-019 capturée : SIREN, dénomination transmise et changements.</summary>
+public sealed record SentFavoriteChange(
+    string Siren,
+    string? Denomination,
+    IReadOnlyList<CompanyFavoriteChange> Changes);

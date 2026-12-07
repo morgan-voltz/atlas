@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Inpi;
 using Atlas.Domain.Common;
-using Atlas.Domain.Companies;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.Inpi;
 using Atlas.Domain.Security;
@@ -13,14 +13,20 @@ using Microsoft.Extensions.Logging;
 
 namespace Atlas.Application.Favorites.FavoriteRefresh;
 
+/// <summary>
+/// Rafraîchissement nocturne des favoris (F-019) : re-fetch RNE, détection de changements, alertes. Chaque favori est
+/// aussi <b>réévalué par la politique de diffusion</b> (doc 04 §12.5, <see cref="FavoriteDiffusionReconciler"/>) : nom
+/// validé, cliché sans identité pour une entité restreinte, alertes sans valeurs, événements neutralisés, et retrait
+/// du nom et de l'identité conservés quand l'entreprise ne peut pas être réévaluée.
+/// </summary>
 internal sealed class RefreshFavoritesHandler(
     ICompanyFavoriteRepository favorites,
     ICompanyFavoriteSnapshotRepository snapshots,
+    FavoriteDiffusionReconciler reconciler,
     IUserRepository users,
     IInpiCredentialsRepository inpiCredentials,
     ICryptoService crypto,
-    ICompanyDataProvider companyProvider,
-    IDateTimeProvider clock,
+    DiffusableCompanyReader companyReader,
     PerUserSaver userSaver,
     IPublisher publisher,
     ILogger<RefreshFavoritesHandler> logger)
@@ -42,6 +48,7 @@ internal sealed class RefreshFavoritesHandler(
         int favoritesWithChanges = 0;
         int favoritesFailed = 0;
         int usersSkipped = 0;
+        int favoritesWithheld = 0;
 
         IReadOnlyList<UserId> userIds = await snapshots.GetUserIdsWithFavoritesAsync(cancellationToken);
 
@@ -49,11 +56,23 @@ internal sealed class RefreshFavoritesHandler(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Sans compte INPI connecté, on ne peut pas appeler le RNE pour ce user — on passe.
+            // Sans compte INPI utilisable, le RNE n'est pas interrogé pour ce user. Son statut de diffusion n'étant
+            // plus réévaluable, noms et identités conservés sont retirés (fail-closed), sans rien détruire : ils
+            // reviennent au retour de l'accès.
             Result<InpiAccessCredentials> access = await InpiAccessResolver.ResolveAsync(
                 inpiCredentials, crypto, userId.Value, cancellationToken);
             if (access.IsFailure)
             {
+                int withheld = await WithholdAllAsync(userId, cancellationToken);
+                if (withheld > 0)
+                {
+                    favoritesWithheld += withheld;
+                    if (!await userSaver.TrySaveAsync(userId, Operation, cancellationToken))
+                    {
+                        usersSkipped++;
+                    }
+                }
+
                 continue;
             }
 
@@ -74,21 +93,23 @@ internal sealed class RefreshFavoritesHandler(
 
             // Phase 1 (audit Lot 3b, M5) : fetch INPI en parallèle borné. Appels HTTP uniquement —
             // on ne touche pas au DbContext ici (il n'est pas thread-safe).
-            var fetched = new ConcurrentBag<(CompanyFavorite Favorite, Result<UniteLegale> Result)>();
+            var fetched = new ConcurrentBag<(CompanyFavorite Favorite, Result<UniteLegaleDiffusable> Result)>();
             await Parallel.ForEachAsync(
                 userFavorites,
                 new ParallelOptions { MaxDegreeOfParallelism = MaxInpiConcurrency, CancellationToken = cancellationToken },
                 async (favorite, token) =>
                 {
-                    Result<UniteLegale> companyResult =
-                        await companyProvider.GetBySirenAsync(favorite.Siren, access.Value!, token);
+                    Result<UniteLegaleDiffusable> companyResult =
+                        await companyReader.GetAsync(favorite.Siren, access.Value!, token);
                     fetched.Add((favorite, companyResult));
                 });
 
             // Phase 2 : traitement séquentiel (snapshots + notifications) — écritures DbContext sûres.
-            foreach ((CompanyFavorite favorite, Result<UniteLegale> companyResult) in fetched)
+            foreach ((CompanyFavorite favorite, Result<UniteLegaleDiffusable> companyResult) in fetched)
             {
                 favoritesProcessed++;
+                snapshotsBySiren.TryGetValue(favorite.Siren, out CompanyFavoriteSnapshot? previous);
+
                 if (companyResult.IsFailure)
                 {
                     favoritesFailed++;
@@ -100,39 +121,39 @@ internal sealed class RefreshFavoritesHandler(
                             userId.Value,
                             companyResult.Error!.Code);
                     }
+
+                    // Erreur durable, ou indisponibilité prolongée : statut de diffusion non réévaluable.
+                    if (reconciler.ShouldWithhold(companyResult.Error!, favorite, previous)
+                        && FavoriteDiffusionReconciler.Withhold(favorite, previous))
+                    {
+                        favoritesWithheld++;
+                    }
+
                     continue;
                 }
 
-                UniteLegale current = companyResult.Value!;
-                snapshotsBySiren.TryGetValue(favorite.Siren, out CompanyFavoriteSnapshot? previous);
-
-                if (previous is null)
+                FavoriteReconciliation reconciliation = await reconciler.ReconcileAsync(
+                    userId, favorite, previous, companyResult.Value!, cancellationToken);
+                if (reconciliation.Withheld)
                 {
-                    // Premier passage : on capture le snapshot initial sans publier d'alerte.
-                    var initial = CompanyFavoriteSnapshot.Capture(userId, current, clock.UtcNow);
-                    await snapshots.AddAsync(initial, cancellationToken);
-                    continue;
+                    favoritesWithheld++;
                 }
 
-                IReadOnlyList<CompanyFavoriteChange> changes = previous.DiffWith(current);
-                if (changes.Count == 0)
+                if (reconciliation.Changes.Count == 0)
                 {
                     continue;
                 }
 
                 favoritesWithChanges++;
 
-                await snapshots.RemoveAsync(previous, cancellationToken);
-                var refreshed = CompanyFavoriteSnapshot.Capture(userId, current, clock.UtcNow);
-                await snapshots.AddAsync(refreshed, cancellationToken);
-
+                // Nom validé seulement (null pour une entité restreinte) : titres d'alerte au SIREN, valeurs retenues.
                 await publisher.Publish(
                     new CompanyFavoriteChangedNotification(
                         userId,
                         user.Email,
                         favorite.Siren.Value,
-                        current.Denomination,
-                        changes),
+                        favorite.NameSnapshot,
+                        reconciliation.Changes),
                     cancellationToken);
             }
 
@@ -144,11 +165,36 @@ internal sealed class RefreshFavoritesHandler(
             }
         }
 
+        // Noms enregistrés d'abord, puis purge : une mention qui ne vise plus un favori au nom validé est supprimée.
+        int mentionsPurged = await reconciler.PurgeMentionsWithoutValidatedNameAsync(cancellationToken);
+
         return Result<FavoriteRefreshSummary>.Ok(new FavoriteRefreshSummary(
             usersProcessed,
             favoritesProcessed,
             favoritesWithChanges,
             favoritesFailed,
-            usersSkipped));
+            usersSkipped,
+            favoritesWithheld,
+            mentionsPurged));
+    }
+
+    /// <summary>Compte sans accès INPI : retire noms et identités conservés de tous ses favoris.</summary>
+    private async Task<int> WithholdAllAsync(UserId userId, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<CompanyFavorite> userFavorites = await favorites.GetByUserAsync(userId, cancellationToken);
+        var snapshotsBySiren =
+            (await snapshots.GetByUserAsync(userId, cancellationToken)).ToDictionary(snap => snap.Siren);
+
+        int withheld = 0;
+        foreach (CompanyFavorite favorite in userFavorites)
+        {
+            snapshotsBySiren.TryGetValue(favorite.Siren, out CompanyFavoriteSnapshot? snapshot);
+            if (FavoriteDiffusionReconciler.Withhold(favorite, snapshot))
+            {
+                withheld++;
+            }
+        }
+
+        return withheld;
     }
 }

@@ -22,3 +22,11 @@
 - Filtres : moteur de search-as-you-type sur les items en cache
 - Règles : structure { critère, action } persistée
 - Action : notification email, push, ou ajout à une liste dédiée
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Une règle portant sur le **SIREN d'une entreprise restreinte** (ou d'un favori sans nom validé) devient **inerte** :
+  aucune mention n'est créée ni servie (garde de lecture des mentions). C'est voulu (le matching se fait sur le nom, que
+  la loi retire) ; à signaler dans l'UI des règles.

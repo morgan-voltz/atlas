@@ -85,6 +85,28 @@ public sealed class BrevoEmailSenderTests : IDisposable
     }
 
     [Fact]
+    public async Task SendFavoriteChange_of_a_restricted_company_names_the_fields_without_any_value()
+    {
+        // Doc 04 §12.5 : alerte d'une entité en diffusion restreinte — SIREN pour libellé, champs sans valeurs.
+        BrevoEmailSender sender = CreateSender();
+        CompanyFavoriteChange[] changes =
+            [CompanyFavoriteChange.Withheld("NafCode"), CompanyFavoriteChange.Withheld("FormeJuridique")];
+
+        await sender.SendFavoriteChangeAsync(_recipient, "000000018", denomination: null, changes, CancellationToken.None);
+
+        using JsonDocument doc = JsonDocument.Parse(_handler.RequestBodies.Should().ContainSingle().Subject);
+        string subject = doc.RootElement.GetProperty("subject").GetString()!;
+        string text = doc.RootElement.GetProperty("textContent").GetString()!;
+        string html = System.Net.WebUtility.HtmlDecode(doc.RootElement.GetProperty("htmlContent").GetString()!);
+        subject.Should().Be("Atlas — 000000018 a évolué");
+        text.Should().Contain("- NafCode : modifié (valeurs non affichées — diffusion restreinte)")
+            .And.Contain("- FormeJuridique : modifié (valeurs non affichées — diffusion restreinte)")
+            .And.NotContain("→");
+        html.Should().Contain("<strong>NafCode</strong> : modifié (valeurs non affichées — diffusion restreinte)")
+            .And.NotContain("→");
+    }
+
+    [Fact]
     public async Task SendFeedRuleMatched_lists_matches_with_links()
     {
         BrevoEmailSender sender = CreateSender();

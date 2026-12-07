@@ -28,29 +28,56 @@ public sealed record LoginResponse(
     bool? TwoFactorRequired,
     string? ChallengeToken);
 
-/// <summary>Réponse de <c>GET /companies/{siren}</c> (fiche entreprise — utilisée à partir de M2).</summary>
+/// <summary>
+/// Réponse de <c>GET /companies/{siren}</c> (fiche entreprise — utilisée à partir de M2). Une entreprise en diffusion
+/// restreinte arrive déjà masquée par l'API (doc 04 §12.5) : champ masqué = <c>null</c>, listé dans
+/// <see cref="DiffusionResponse.MaskedFields"/>. <see cref="IsDiffusible"/> est déprécié côté API.
+/// </summary>
 public sealed record CompanyResponse(
     string Siren,
-    string Denomination,
+    string? Denomination,
     string? FormeJuridique,
     string? NafCode,
     string? NafLabel,
     AddressResponse? Adresse,
     DateOnly? DateCreation,
     bool IsDiffusible,
-    IReadOnlyList<DirigeantResponse> Dirigeants);
+    IReadOnlyList<DirigeantResponse> Dirigeants,
+    DiffusionResponse? Diffusion = null);
+
+/// <summary>Bloc <c>diffusion</c> de la fiche : statut, niveau appliqué, champs masqués, capacités.</summary>
+public sealed record DiffusionResponse(
+    string Statut,
+    string Niveau,
+    string? TypePersonne,
+    IReadOnlyList<string> MaskedFields,
+    bool DocumentsListable,
+    bool DocumentsDownloadable,
+    bool ReportAvailable,
+    bool? OppositionProspection);
 
 public sealed record AddressResponse(string? Line, string? PostalCode, string? City, string? Country);
 
 public sealed record DirigeantResponse(string Nom, string? Qualite);
 
-/// <summary>Élément de <c>GET /companies?name=…</c> (carte-aperçu de résultat de recherche).</summary>
-public sealed record CompanySummaryResponse(string Siren, string Denomination, string? Ville, string? NafCode);
+/// <summary>
+/// Élément de <c>GET /companies?name=…</c> (carte-aperçu de résultat de recherche). <see cref="StatutDiffusion"/> :
+/// « Diffusible », « Partielle » ou « Inconnu » (personne morale restreinte listée en mode minimal).
+/// </summary>
+public sealed record CompanySummaryResponse(
+    string Siren,
+    string? Denomination,
+    string? Ville,
+    string? NafCode,
+    string? StatutDiffusion = null);
 
 /// <summary>Élément de <c>GET /favorites/companies</c> (entreprise suivie — F-017).</summary>
 public sealed record CompanyFavoriteResponse(string Siren, string? Name, DateTimeOffset AddedAt);
 
-/// <summary>Corps de <c>POST /favorites/companies</c>.</summary>
+/// <summary>
+/// Corps de <c>POST /favorites/companies</c>. <see cref="Name"/> est ignoré par l'API (nom relu côté serveur, doc 04
+/// §12.5) : le client envoie <c>null</c>.
+/// </summary>
 public sealed record AddCompanyFavoriteRequest(string Siren, string? Name);
 
 /// <summary>

@@ -1,3 +1,4 @@
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Companies.DownloadCompanyAttachment;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Companies.Attachments;
@@ -7,6 +8,7 @@ using Atlas.Domain.Users;
 using Atlas.Shared.Result;
 using FluentAssertions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Companies;
 
@@ -26,15 +28,54 @@ public class DownloadCompanyAttachmentHandlerTests
 
     private readonly IInpiCredentialsRepository _inpiCredentials = Substitute.For<IInpiCredentialsRepository>();
     private readonly ICryptoService _crypto = Substitute.For<ICryptoService>();
-    private readonly ICompanyDataProvider _companyProvider = Substitute.For<ICompanyDataProvider>();
+    // Fiches diffusibles par défaut : chaque test qui vise une entité restreinte surcharge la fiche de son SIREN.
+    private readonly ICompanyDataProvider _companyProvider = ProviderWithDiffusibleSheets();
 
     public DownloadCompanyAttachmentHandlerTests()
     {
         _crypto.Decrypt(Arg.Any<string>()).Returns(ci => ci.ArgAt<string>(0) + "-dec");
     }
 
-    private DownloadCompanyAttachmentHandler CreateHandler() =>
-        new(_inpiCredentials, _crypto, _companyProvider);
+    private DownloadCompanyAttachmentHandler CreateHandler(DiffusionMode mode = DiffusionMode.Minimale) =>
+        new(_inpiCredentials, _crypto, Reader(_companyProvider, mode));
+
+    [Theory]
+    [InlineData(DiffusionMode.Minimale, StatutDiffusion.Partielle, TypePersonne.Physique)]
+    [InlineData(DiffusionMode.Minimale, StatutDiffusion.Partielle, TypePersonne.Morale)]
+    [InlineData(DiffusionMode.Minimale, StatutDiffusion.Inconnu, TypePersonne.Morale)]
+    [InlineData(DiffusionMode.Stricte, StatutDiffusion.Partielle, TypePersonne.Physique)]
+    [InlineData(DiffusionMode.Stricte, StatutDiffusion.Inconnu, TypePersonne.Morale)]
+    public async Task Handle_refuses_any_download_for_a_restricted_company_before_any_list_or_download(
+        DiffusionMode mode, StatutDiffusion statut, TypePersonne type)
+    {
+        // Un PDF déposé (statuts, comptes) ne se caviarde pas : refus en 403, aucun appel de liste ni de pièce.
+        Guid userId = ConnectedUser();
+        StubSheet(_companyProvider, Company(Atlas.Domain.Companies.Siren.Create(Siren).Value, statut, type));
+        StubAttachments(PublicActe);
+
+        Result<AttachmentContent> result = await CreateHandler(mode)
+            .Handle(new DownloadCompanyAttachmentQuery(userId, Siren, "acte-1"), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("companies.diffusion_restreinte");
+        await _companyProvider.DidNotReceive().GetAttachmentsAsync(
+            Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
+        await AssertNothingDownloaded();
+    }
+
+    [Fact]
+    public async Task Handle_returns_not_found_when_the_company_is_unknown()
+    {
+        Guid userId = ConnectedUser();
+        Siren siren = Atlas.Domain.Companies.Siren.Create(Siren).Value;
+        _companyProvider.GetBySirenAsync(siren, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Fail(CompanyErrors.NotFound(siren)));
+
+        Result<AttachmentContent> result = await CreateHandler()
+            .Handle(new DownloadCompanyAttachmentQuery(userId, Siren, "acte-1"), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("companies.not_found");
+        await AssertNothingDownloaded();
+    }
 
     [Fact]
     public async Task Handle_returns_invalid_siren_when_format_wrong()

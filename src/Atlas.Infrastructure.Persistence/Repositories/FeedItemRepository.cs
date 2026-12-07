@@ -108,11 +108,15 @@ internal sealed class FeedItemRepository(AtlasDbContext dbContext) : IFeedItemRe
             query = query.Where(row => row.state == null || !row.state.IsArchived);
         }
 
-        // F-047 : restriction aux items mentionnant au moins un favori du user.
+        // F-047 : restriction aux items mentionnant au moins un favori du user. Garde (doc 04 §12.5) : la mention doit
+        // viser un favori suivi au nom validé — un article qui nomme une entreprise en diffusion restreinte, ou que
+        // l'utilisateur ne suit plus, n'entre pas dans « Mouvements de vos entités suivies ».
         if (filter.MentionsFavoritesOnly)
         {
             query = query.Where(row => dbContext.FeedItemFavoriteMatches
-                .Any(m => m.UserId == userId && m.FeedItemId == row.item.Id));
+                .Any(m => m.UserId == userId && m.FeedItemId == row.item.Id
+                    && dbContext.CompanyFavorites.Any(favorite =>
+                        favorite.UserId == userId && favorite.Siren == m.Siren && favorite.NameSnapshot != null)));
         }
 
         // Collapse de déduplication (F-045) : on n'affiche qu'un représentant par cluster, l'item le plus récent
@@ -195,6 +199,8 @@ internal sealed class FeedItemRepository(AtlasDbContext dbContext) : IFeedItemRe
         var displayedIds = rows.Select(r => r.Item.Id).ToList();
         var mentionRows = await dbContext.FeedItemFavoriteMatches
             .Where(m => m.UserId == userId && displayedIds.Contains(m.FeedItemId))
+            .Where(m => dbContext.CompanyFavorites.Any(favorite =>
+                favorite.UserId == userId && favorite.Siren == m.Siren && favorite.NameSnapshot != null))
             .Select(m => new { ItemId = m.FeedItemId.Value, m.Siren, m.MatchedName })
             .ToListAsync(ct);
 

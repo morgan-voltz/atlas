@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Veille.MatchFavoritesInFeedItems;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -9,6 +10,7 @@ using Atlas.Shared.Result;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Veille;
 
@@ -27,18 +29,35 @@ public class MatchFavoritesInFeedItemsHandlerTests
         _clock.UtcNow.Returns(Now);
     }
 
-    private MatchFavoritesInFeedItemsHandler CreateHandler() => new(
+    private MatchFavoritesInFeedItemsHandler CreateHandler(DiffusionPolicy? policy = null) => new(
         _favorites,
         _matches,
         _clock,
         new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance),
-        NullLogger<MatchFavoritesInFeedItemsHandler>.Instance);
+        NullLogger<MatchFavoritesInFeedItemsHandler>.Instance,
+        policy ?? Policy());
 
     private static FeedItem NewItem(string title, string? summary = null) =>
         FeedItem.Create(new FeedSourceId(Guid.NewGuid()), title, "https://x.test/" + Guid.NewGuid(), summary, Now, null, Now);
 
     private static CompanyFavorite NewFavorite(UserId userId, string siren, string name) =>
         CompanyFavorite.Mark(userId, Siren.Create(siren).Value, name, Now);
+
+    [Fact]
+    public async Task Each_run_first_purges_mentions_without_a_validated_name()
+    {
+        // Doc 04 §12.5 : une mention ne survit pas au nom validé qui l'a produite (entreprise devenue restreinte, favori
+        // retiré) ; la purge précède le matching, qui ne cherche que des noms validés.
+        UserId userId = UserId.New();
+        _favorites.GetAllAsync(Arg.Any<CancellationToken>())
+            .Returns(new List<CompanyFavorite> { CompanyFavorite.Mark(userId, Siren.Create("000000018").Value, null, Now) });
+
+        await CreateHandler().Handle(new MatchFavoritesInFeedItemsCommand(), CancellationToken.None);
+
+        await _matches.Received(1).RemoveWithoutValidatedNameAsync(Arg.Any<CancellationToken>());
+        await _matches.DidNotReceive().GetCandidatesForUserAsync(
+            Arg.Any<UserId>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
 
     [Fact]
     public async Task Match_detects_company_name_in_title_as_whole_word()

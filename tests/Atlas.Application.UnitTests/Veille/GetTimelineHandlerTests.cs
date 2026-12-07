@@ -1,3 +1,4 @@
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Veille.GetTimeline;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Favorites;
@@ -6,6 +7,7 @@ using Atlas.Domain.Veille;
 using Atlas.Shared.Result;
 using FluentAssertions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Veille;
 
@@ -15,8 +17,20 @@ public sealed class GetTimelineHandlerTests
 
     private readonly IFeedItemRepository _itemRepo = Substitute.For<IFeedItemRepository>();
     private readonly IFavoriteEventRepository _eventRepo = Substitute.For<IFavoriteEventRepository>();
+    private readonly ICompanyFavoriteRepository _favoriteRepo = Substitute.For<ICompanyFavoriteRepository>();
 
-    private GetTimelineHandler CreateHandler() => new(_itemRepo, _eventRepo);
+    public GetTimelineHandlerTests()
+    {
+        // Par défaut, le favori RENAULT a un nom validé (entreprise diffusible).
+        StubValidatedSirens("552032534");
+    }
+
+    private GetTimelineHandler CreateHandler(DiffusionPolicy? policy = null) =>
+        new(_itemRepo, _eventRepo, _favoriteRepo, policy ?? Policy());
+
+    private void StubValidatedSirens(params string[] sirens) =>
+        _favoriteRepo.GetSirensWithNameAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>())
+            .Returns(sirens.Select(siren => Siren.Create(siren).Value).ToList());
 
     private void StubItems(params TimelineEntry[] entries) =>
         _itemRepo.GetTimelineAsync(Arg.Any<UserId>(), Arg.Any<TimelineFilter>(),
@@ -92,6 +106,64 @@ public sealed class GetTimelineHandlerTests
         result.Value!.Items[0].EventType.Should().Be("RneChanged");
         result.Value!.Items[0].EventSiren.Should().Be("552032534");
         result.Value!.Items[1].Kind.Should().Be("RssItem");
+    }
+
+    [Fact]
+    public async Task An_event_of_a_company_without_validated_name_is_displayed_neutral()
+    {
+        // Doc 04 §12.5 : favori restreint (nom retiré), non encore réévalué, ou retiré — titre au SIREN, extrait
+        // BODACC retiré, type d'annonce conservé ; le résumé RNE (noms de champs) reste.
+        UserId userId = UserId.New();
+        Siren restricted = Siren.Create("000000018").Value;
+        FavoriteEvent bodacc = FavoriteEvent.Record(
+            userId, restricted, FavoriteEventType.BodaccPublished, "BODACC : Vente — ZZSENTINELLE ZZPRENOM",
+            "Commerçant : ZZSENTINELLE ZZPRENOM, Lyon", Now, "A1");
+        FavoriteEvent rne = FavoriteEvent.Record(
+            userId, restricted, FavoriteEventType.RneChanged, "Mise à jour de ZZSENTINELLE", "Champ modifié : NafCode.",
+            Now.AddMinutes(-1));
+        StubItems();
+        StubEvents(bodacc, rne);
+
+        var query = new GetTimelineQuery(userId.Value, null, 20, null, null, null, null, false, false, false, false);
+        Result<CursorPage<TimelineItemDto>> result = await CreateHandler().Handle(query, CancellationToken.None);
+
+        result.Value!.Items.Select(item => (item.Title, item.Summary)).Should().Equal(
+            ("BODACC : Vente — 000000018", (string?)null),
+            ("Mise à jour de 000000018", "Champ modifié : NafCode."));
+    }
+
+    [Fact]
+    public async Task The_keyword_filter_applies_to_the_neutral_text()
+    {
+        // Chercher le nom d'une entreprise restreinte ne doit pas révéler quel SIREN le porte.
+        UserId userId = UserId.New();
+        FavoriteEvent evt = FavoriteEvent.Record(
+            userId, Siren.Create("000000018").Value, FavoriteEventType.RneChanged, "Mise à jour de ZZSENTINELLE", null, Now);
+        StubItems();
+        StubEvents(evt);
+
+        var query = new GetTimelineQuery(userId.Value, null, 20, null, null, null, "zzsentinelle", false, false, false, false);
+        Result<CursorPage<TimelineItemDto>> result = await CreateHandler().Handle(query, CancellationToken.None);
+
+        result.Value!.Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task An_event_of_a_company_with_a_validated_name_is_unchanged()
+    {
+        UserId userId = UserId.New();
+        FavoriteEvent evt = FavoriteEvent.Record(
+            userId, Siren.Create("552032534").Value, FavoriteEventType.BodaccPublished, "BODACC : Vente — RENAULT",
+            "Extrait de l'annonce", Now, "A2");
+        StubItems();
+        StubEvents(evt);
+
+        var query = new GetTimelineQuery(userId.Value, null, 20, null, null, null, "renault", false, false, false, false);
+        Result<CursorPage<TimelineItemDto>> result = await CreateHandler().Handle(query, CancellationToken.None);
+
+        result.Value!.Items.Should().ContainSingle()
+            .Which.Should().Match<TimelineItemDto>(item =>
+                item.Title == "BODACC : Vente — RENAULT" && item.Summary == "Extrait de l'annonce");
     }
 
     [Fact]

@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests de la logique de présentation PURE des deux têtes clientes (Uno Atlas.App, Blazor transitoire
+    Atlas.Web.Client) : libellés de la diffusion restreinte (doc 04 §12.5, doc 12 §4/§7). Les projets clients
+    (Uno multi-cible, Blazor WebAssembly) ne se référencent pas proprement depuis un projet de test net10.0 : leurs
+    fichiers de modèles sont compilés ici tels quels (liens), si bien que les DEUX copies sont exercées par les mêmes
+    tests (DiffusionPresentationContract) et ne peuvent pas diverger en silence.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="FluentAssertions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Atlas.App\Models\ApiContracts.cs" Link="Linked\Uno\ApiContracts.cs" />
+    <Compile Include="..\..\src\Atlas.App\Models\DiffusionPresentation.cs" Link="Linked\Uno\DiffusionPresentation.cs" />
+    <Compile Include="..\..\src\Atlas.Web.Client\Models\ApiContracts.cs" Link="Linked\Blazor\ApiContracts.cs" />
+    <Compile Include="..\..\src\Atlas.Web.Client\Models\DiffusionPresentation.cs" Link="Linked\Blazor\DiffusionPresentation.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Atlas.Shared\Atlas.Shared.csproj" />
+  </ItemGroup>
+
+</Project>

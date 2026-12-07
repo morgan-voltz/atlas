@@ -41,7 +41,10 @@ public interface IAtlasApiClient
 
     Task<ApiResult<IReadOnlyList<CompanyFavoriteResponse>>> GetMyCompanyFavoritesAsync(CancellationToken ct = default);
 
-    Task<ApiResult> AddCompanyFavoriteAsync(string siren, string? name, CancellationToken ct = default);
+    /// <summary>
+    /// Suit une entreprise : seul le SIREN est envoyé, l'API relit le nom côté serveur (doc 04 §12.5).
+    /// </summary>
+    Task<ApiResult> AddCompanyFavoriteAsync(string siren, CancellationToken ct = default);
 
     Task<ApiResult> RemoveCompanyFavoriteAsync(string siren, CancellationToken ct = default);
 

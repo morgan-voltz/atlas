@@ -21,4 +21,12 @@ public interface ICompanyFavoriteSnapshotRepository
 
     /// <summary>Renvoie les couples (UserId, Favori) à actualiser pour le job nocturne.</summary>
     Task<IReadOnlyList<UserId>> GetUserIdsWithFavoritesAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Clichés de ces SIREN, tous utilisateurs confondus, suivis par l'unité de travail : leur identité est retenue
+    /// quand l'entreprise est évaluée en diffusion restreinte (doc 04 §12.5.4).
+    /// </summary>
+    Task<IReadOnlyList<CompanyFavoriteSnapshot>> GetBySirensAsync(
+        IReadOnlyCollection<Siren> sirens,
+        CancellationToken ct = default);
 }

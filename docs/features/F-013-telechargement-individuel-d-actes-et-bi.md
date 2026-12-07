@@ -89,3 +89,13 @@ Un 200 au corps **illisible** — vide, page HTML d'un WAF, JSON tronqué, jeu d
 - relayer au client la taille annoncée par l'INPI (`Content-Length`) quand elle est connue — la réponse est aujourd'hui `chunked`, sans barre de progression possible, et un client HTTP/1.0 ne voit pas une interruption ; à condition de garantir que le flux ne livre jamais plus d'octets qu'annoncé (docs/17 §17) ;
 - limiter le nombre de téléchargements simultanés par compte (la politique `expensive` limite le débit de requêtes, pas leur concurrence) ;
 - cache court de la liste par (compte INPI, SIREN) pour économiser l'appel de liste du téléchargement unitaire.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- **Fiche lue d'abord** (politique de diffusion) : liste refusée en mode strict pour une entreprise restreinte
+  (`403 companies.diffusion_restreinte`) ; en mode minimal, liste servie avec des **libellés neutres** (« Acte »,
+  « Comptes annuels », « Document ») et `isDownloadable: false` ; téléchargement refusé hors **fiche complète**, avant
+  tout appel de liste ou de pièce (un PDF déposé ne se caviarde pas). SIREN inconnu → `404` dès la liste.
+- Coût : liste = 2 appels INPI (rate limiting `expensive` étendu à la liste), téléchargement = 3 appels.

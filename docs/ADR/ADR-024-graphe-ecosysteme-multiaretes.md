@@ -1,7 +1,9 @@
 # ADR-024 — Graphe d'écosystème : généralisation multi-arêtes de F-034 (descriptif, borné, entité-niveau)
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 31 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Une entité en diffusion restreinte n'entre dans le graphe que par son **SIREN**, quels que soient le mode et le type de personne. Détail en fin de document.
 
 ## Contexte
 
@@ -60,3 +62,12 @@ public sealed record TraversalPolicy(int MaxHops, int HubDegreeThreshold);
   - **Déposants PI individuels** = report **sous le régime F-034** (DPIA) — décision ultérieure.
   - **Adresse partagée** = arête future, special-cased (hub).
   - **Références croisées** : **F-071 / F-072** ; **F-034** (substrat + cadre légal personnes), **F-032** (DECP, SIRET→SIREN), **F-016 / F-006** (PI, déposant nominatif), **F-056** (dossier « Structure »), **F-055** (risque) ; **ADR-012 / 014 / 008** ; **doc 08**.
+
+---
+
+### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
+
+Une entité en diffusion restreinte n'entre dans le graphe que par son **SIREN**, **quels que soient le mode et le type
+de personne** : ni dénomination, ni adresse, ni dirigeants — le graphe est une donnée conservée, soumise à la part
+conservable de la politique (ADR-030 §3), pas à la vue affichée. Les arêtes calculées depuis l'identité d'une entité
+restreinte (homonymie, adresse partagée) sont interdites.

@@ -57,8 +57,8 @@ public sealed class UserCascadeDeleteTests(PostgresFixture fixture)
             await context.CompanyFavorites.AddAsync(CompanyFavorite.Mark(user.Id, siren, "Renault", Now));
 
             // Snapshot favori (F-019) + device push (F-020) : également cascadés.
-            UniteLegale snap = new(siren, "Renault", "SAS", null, null, null, true, []);
-            await context.CompanyFavoriteSnapshots.AddAsync(CompanyFavoriteSnapshot.Capture(user.Id, snap, Now));
+            await context.CompanyFavoriteSnapshots.AddAsync(CompanyFavoriteSnapshot.Capture(
+                user.Id, siren, CompanyFavoriteSnapshotValues.Complete("Renault", "SAS", null, null, []), Now));
             await context.DeviceRegistrations.AddAsync(
                 DeviceRegistration.Register(user.Id, DevicePlatform.FcmAndroid, $"tok-{Guid.NewGuid():N}", "Pixel", Now));
 

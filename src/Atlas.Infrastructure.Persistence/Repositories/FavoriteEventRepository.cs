@@ -1,3 +1,4 @@
+using Atlas.Domain.Companies;
 using Atlas.Domain.Favorites;
 using Atlas.Domain.Users;
 using Atlas.Domain.Veille;
@@ -104,4 +105,28 @@ internal sealed class FavoriteEventRepository(AtlasDbContext dbContext) : IFavor
                 group => group.Key,
                 group => (IReadOnlyCollection<string>)group.Select(row => row.ExternalId).ToHashSet());
     }
+
+    public async Task<IReadOnlyList<FavoriteEvent>> GetForUserAndSirenAsync(
+        UserId userId,
+        Siren siren,
+        CancellationToken ct = default) =>
+        // Suivi volontaire : le job nocturne neutralise ces événements, enregistrés avec le lot de l'utilisateur.
+        await dbContext.FavoriteEvents
+            .Where(evt => evt.UserId == userId && evt.Siren == siren)
+            .ToListAsync(ct);
+
+    public Task<int> RemoveForUserAndSirenAsync(UserId userId, Siren siren, CancellationToken ct = default) =>
+        dbContext.FavoriteEvents
+            .Where(evt => evt.UserId == userId && evt.Siren == siren)
+            .ExecuteDeleteAsync(ct);
+
+    public async Task<IReadOnlyList<FavoriteEvent>> GetBySirensAsync(
+        IReadOnlyCollection<Siren> sirens,
+        CancellationToken ct = default) =>
+        // Suivi volontaire : la retenue neutralise ces événements, enregistrés suiveur par suiveur.
+        sirens.Count == 0
+            ? []
+            : await dbContext.FavoriteEvents
+                .Where(evt => sirens.Contains(evt.Siren))
+                .ToListAsync(ct);
 }

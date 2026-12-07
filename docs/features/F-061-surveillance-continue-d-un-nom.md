@@ -21,3 +21,10 @@
 **Modèle économique** : candidat **premium** (ADR-006 / ADR-009) — surveillance continue à forte valeur récurrente ; le cœur (vérification ponctuelle F-060 mono-source) peut rester open source.
 
 **Découpage** : (1) `NameWatchSnapshot` + `DiffWith` + job `name-watch` sur une entité suivie (réutilise F-019/F-047/F-048) ; (2) surveillance d'un **nom libre** (saisie + persistance) ; (3) sources INPI/BOPI + RNE + WHOIS (selon F-060) ; (4) premium gating éventuel.
+
+---
+
+### Amendement (7 décembre 2026) — politique de diffusion (ADR-030, doc 04 §12.5)
+
+- Même règle que F-060 : la surveillance d'un nom n'émet jamais de candidat portant sur un EI en diffusion restreinte ;
+  un candidat dont l'entreprise devient restreinte est retiré (statut « le plus récent », INSEE).

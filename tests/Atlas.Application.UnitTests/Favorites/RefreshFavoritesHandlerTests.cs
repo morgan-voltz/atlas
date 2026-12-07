@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Favorites.FavoriteRefresh;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -6,11 +7,13 @@ using Atlas.Domain.Favorites;
 using Atlas.Domain.Inpi;
 using Atlas.Domain.Security;
 using Atlas.Domain.Users;
+using Atlas.Domain.Veille;
 using Atlas.Shared.Result;
 using FluentAssertions;
 using MediatR;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Favorites;
 
@@ -27,6 +30,8 @@ public class RefreshFavoritesHandlerTests
     private readonly IDateTimeProvider _clock = Substitute.For<IDateTimeProvider>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly IPublisher _publisher = Substitute.For<IPublisher>();
+    private readonly IFavoriteEventRepository _events = Substitute.For<IFavoriteEventRepository>();
+    private readonly IFeedItemFavoriteMatchRepository _mentions = Substitute.For<IFeedItemFavoriteMatchRepository>();
 
     public RefreshFavoritesHandlerTests()
     {
@@ -34,17 +39,29 @@ public class RefreshFavoritesHandlerTests
         _crypto.Decrypt(Arg.Any<string>()).Returns(ci => ci.ArgAt<string>(0) + "-decrypted");
     }
 
-    private RefreshFavoritesHandler CreateHandler() => new(
+    private RefreshFavoritesHandler CreateHandler(DiffusionMode mode = DiffusionMode.Minimale) => new(
         _favorites,
         _snapshots,
+        new FavoriteDiffusionReconciler(_snapshots, _events, _mentions, _clock),
         _users,
         _inpiCredentials,
         _crypto,
-        _companyProvider,
-        _clock,
+        Reader(_companyProvider, mode),
         new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance),
         _publisher,
         NullLogger<RefreshFavoritesHandler>.Instance);
+
+    /// <summary>Valeurs d'un cliché d'entité diffusible (identité comprise).</summary>
+    private static CompanyFavoriteSnapshotValues Values(UniteLegale company) =>
+        CompanyFavoriteSnapshotValues.Complete(
+            company.Denomination,
+            company.FormeJuridique,
+            company.ActivitePrincipale?.Code,
+            company.Adresse?.Line,
+            company.Dirigeants);
+
+    private static CompanyFavoriteSnapshot SnapshotOf(UserId userId, UniteLegale company, DateTimeOffset capturedAt) =>
+        CompanyFavoriteSnapshot.Capture(userId, company.Siren, Values(company), capturedAt);
 
     private static User NewUser(out EmailAddress email)
     {
@@ -62,7 +79,9 @@ public class RefreshFavoritesHandlerTests
             naf is null ? null : new Naf(naf, "Activité"),
             new Address("1 rue de la Paix", "75001", "Paris", "France"),
             new DateOnly(2010, 1, 1),
-            IsDiffusible: true,
+            StatutDiffusion.Diffusible,
+            TypePersonne.Morale,
+            OppositionProspection: null,
             Dirigeants: []);
 
     [Fact]
@@ -79,6 +98,188 @@ public class RefreshFavoritesHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.UsersProcessed.Should().Be(0);
         await _publisher.DidNotReceive().Publish(Arg.Any<CompanyFavoriteChangedNotification>(), Arg.Any<CancellationToken>());
+    }
+
+    // ── Politique de diffusion (doc 04 §12.5) ─────────────────────────────────────
+
+    [Theory]
+    [InlineData(DiffusionMode.Minimale, TypePersonne.Physique)]
+    [InlineData(DiffusionMode.Minimale, TypePersonne.Morale)]
+    [InlineData(DiffusionMode.Stricte, TypePersonne.Physique)]
+    [InlineData(DiffusionMode.Stricte, TypePersonne.Morale)]
+    public async Task A_restricted_favorite_keeps_no_identity_and_its_events_are_neutralized_without_alert(
+        DiffusionMode mode, TypePersonne type)
+    {
+        // Favori hérité (nom et cliché nominatifs) d'une entreprise en diffusion partielle : quel que soit le mode ou
+        // le type de personne, rien d'identifiant n'est conservé, et ce retrait n'est pas une « évolution » alertée.
+        User user = NewUser(out _);
+        UniteLegale company = Company(EiSiren, StatutDiffusion.Partielle, type);
+        CompanyFavorite favorite = CompanyFavorite.Mark(user.Id, EiSiren, Sentinel, Now.AddDays(-30));
+        ConnectedUserWith(user, favorite);
+        CompanyFavoriteSnapshot legacy = SnapshotOf(user.Id, company, Now.AddDays(-1));
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavoriteSnapshot> { legacy });
+        StubSheet(_companyProvider, company);
+        FavoriteEvent bodacc = FavoriteEvent.Record(
+            user.Id, EiSiren, FavoriteEventType.BodaccPublished, $"BODACC : Vente — {Sentinel}", $"Commerçant : {Sentinel}",
+            Now.AddDays(-3), "A-1");
+        _events.GetForUserAndSirenAsync(user.Id, EiSiren, Arg.Any<CancellationToken>())
+            .Returns(new List<FavoriteEvent> { bodacc });
+        var captured = new List<CompanyFavoriteSnapshot>();
+        _snapshots.When(repository => repository.AddAsync(Arg.Any<CompanyFavoriteSnapshot>(), Arg.Any<CancellationToken>()))
+            .Do(call => captured.Add(call.ArgAt<CompanyFavoriteSnapshot>(0)));
+
+        Result<FavoriteRefreshSummary> result = await CreateHandler(mode)
+            .Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        result.Value!.FavoritesWithheld.Should().Be(1);
+        result.Value!.FavoritesWithChanges.Should().Be(0);
+        favorite.NameSnapshot.Should().BeNull();
+        bodacc.Title.Should().Be($"BODACC : Vente — {EiSiren.Value}");
+        bodacc.Summary.Should().BeNull();
+        await _snapshots.Received(1).RemoveAsync(legacy, Arg.Any<CancellationToken>());
+        CompanyFavoriteSnapshot recaptured = captured.Should().ContainSingle().Subject;
+        recaptured.IdentityWithheld.Should().BeTrue();
+        recaptured.Denomination.Should().BeNull();
+        recaptured.AdresseLine.Should().BeNull();
+        recaptured.DirigeantsHash.Should().BeEmpty();
+        await _publisher.DidNotReceive().Publish(Arg.Any<CompanyFavoriteChangedNotification>(), Arg.Any<CancellationToken>());
+        await _mentions.Received(1).RemoveWithoutValidatedNameAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_change_of_a_restricted_company_is_alerted_without_values_and_titled_by_its_siren()
+    {
+        User user = NewUser(out _);
+        CompanyFavorite favorite = CompanyFavorite.Mark(user.Id, EiSiren, null, Now.AddDays(-30));
+        ConnectedUserWith(user, favorite);
+        CompanyFavoriteSnapshot previous = CompanyFavoriteSnapshot.Capture(
+            user.Id, EiSiren, CompanyFavoriteSnapshotValues.WithIdentityWithheld("1000", "4321A"), Now.AddDays(-1));
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavoriteSnapshot> { previous });
+        StubSheet(_companyProvider, Company(EiSiren, StatutDiffusion.Partielle, TypePersonne.Physique)); // NAF 4322A
+
+        Result<FavoriteRefreshSummary> result = await CreateHandler()
+            .Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        result.Value!.FavoritesWithChanges.Should().Be(1);
+        await _publisher.Received(1).Publish(
+            Arg.Is<CompanyFavoriteChangedNotification>(notification =>
+                notification.Denomination == null
+                && notification.Changes.Count == 1
+                && notification.Changes[0].Field == "NafCode"
+                && notification.Changes[0].ValuesWithheld
+                && notification.Changes[0].OldValue == null
+                && notification.Changes[0].NewValue == null),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_company_becoming_diffusible_recovers_its_name_and_identity_without_alert()
+    {
+        User user = NewUser(out _);
+        CompanyFavorite favorite = CompanyFavorite.Mark(user.Id, DiffusibleSiren, null, Now.AddDays(-30));
+        ConnectedUserWith(user, favorite);
+        CompanyFavoriteSnapshot previous = CompanyFavoriteSnapshot.Capture(
+            user.Id, DiffusibleSiren, CompanyFavoriteSnapshotValues.WithIdentityWithheld("5499", "4322A"), Now.AddDays(-1));
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavoriteSnapshot> { previous });
+        StubSheet(_companyProvider, Company(DiffusibleSiren, StatutDiffusion.Diffusible, TypePersonne.Morale, "RENAULT"));
+
+        Result<FavoriteRefreshSummary> result = await CreateHandler()
+            .Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        favorite.NameSnapshot.Should().Be("RENAULT");
+        result.Value!.FavoritesWithChanges.Should().Be(0, "l'identité redevenue disponible n'est pas une évolution de l'entreprise");
+        await _snapshots.Received(1).AddAsync(
+            Arg.Is<CompanyFavoriteSnapshot>(snapshot => !snapshot.IdentityWithheld && snapshot.Denomination == "RENAULT"),
+            Arg.Any<CancellationToken>());
+        await _publisher.DidNotReceive().Publish(Arg.Any<CompanyFavoriteChangedNotification>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(8, true)]
+    public async Task A_transient_inpi_failure_keeps_a_recent_evaluation_but_withholds_a_stale_one(
+        int daysSinceEvaluation, bool withheld)
+    {
+        User user = NewUser(out _);
+        CompanyFavorite favorite = CompanyFavorite.Mark(user.Id, DiffusibleSiren, "RENAULT", Now.AddDays(-30));
+        ConnectedUserWith(user, favorite);
+        CompanyFavoriteSnapshot snapshot = SnapshotOf(user.Id, Diffusible(DiffusibleSiren), Now.AddDays(-daysSinceEvaluation));
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavoriteSnapshot> { snapshot });
+        _companyProvider.GetBySirenAsync(DiffusibleSiren, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Fail(InpiErrors.Unavailable));
+
+        Result<FavoriteRefreshSummary> result = await CreateHandler()
+            .Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        result.Value!.FavoritesFailed.Should().Be(1);
+        (favorite.NameSnapshot is null).Should().Be(withheld);
+        snapshot.IdentityWithheld.Should().Be(withheld);
+        result.Value!.FavoritesWithheld.Should().Be(withheld ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task A_durable_failure_withholds_the_name_and_the_identity_without_destroying_the_snapshot()
+    {
+        User user = NewUser(out _);
+        CompanyFavorite favorite = CompanyFavorite.Mark(user.Id, DiffusibleSiren, "RENAULT", Now.AddDays(-30));
+        ConnectedUserWith(user, favorite);
+        CompanyFavoriteSnapshot snapshot = SnapshotOf(user.Id, Diffusible(DiffusibleSiren), Now.AddDays(-1));
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavoriteSnapshot> { snapshot });
+        _companyProvider.GetBySirenAsync(DiffusibleSiren, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(Result<UniteLegale>.Fail(CompanyErrors.NotFound(DiffusibleSiren)));
+
+        await CreateHandler().Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        favorite.NameSnapshot.Should().BeNull();
+        snapshot.IdentityWithheld.Should().BeTrue();
+        snapshot.NafCode.Should().NotBeNull("forme juridique et activité restent suivies");
+        await _snapshots.DidNotReceive().RemoveAsync(Arg.Any<CompanyFavoriteSnapshot>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_user_without_inpi_access_has_names_and_identities_withheld_and_saved()
+    {
+        User user = NewUser(out _);
+        CompanyFavorite favorite = CompanyFavorite.Mark(user.Id, DiffusibleSiren, "RENAULT", Now.AddDays(-30));
+        CompanyFavoriteSnapshot snapshot = SnapshotOf(user.Id, Diffusible(DiffusibleSiren), Now.AddDays(-1));
+        _snapshots.GetUserIdsWithFavoritesAsync(Arg.Any<CancellationToken>()).Returns(new List<UserId> { user.Id });
+        _inpiCredentials.GetByUserIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns((InpiCredentials?)null);
+        _favorites.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavorite> { favorite });
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavoriteSnapshot> { snapshot });
+
+        Result<FavoriteRefreshSummary> result = await CreateHandler()
+            .Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        result.Value!.FavoritesWithheld.Should().Be(1);
+        favorite.NameSnapshot.Should().BeNull();
+        snapshot.IdentityWithheld.Should().BeTrue();
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _companyProvider.DidNotReceive().GetBySirenAsync(
+            Arg.Any<Siren>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_diffusible_favorite_gets_its_server_validated_name()
+    {
+        // Le nom conservé suit le RNE (renommage), jamais un nom fourni par le client.
+        User user = NewUser(out _);
+        CompanyFavorite favorite = CompanyFavorite.Mark(user.Id, DiffusibleSiren, null, Now.AddDays(-30));
+        ConnectedUserWith(user, favorite);
+        _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavoriteSnapshot>());
+        StubSheet(_companyProvider, Diffusible(DiffusibleSiren, "RENAULT SAS"));
+
+        await CreateHandler().Handle(new RefreshFavoritesCommand(), CancellationToken.None);
+
+        favorite.NameSnapshot.Should().Be("RENAULT SAS");
+    }
+
+    private void ConnectedUserWith(User user, CompanyFavorite favorite)
+    {
+        _snapshots.GetUserIdsWithFavoritesAsync(Arg.Any<CancellationToken>()).Returns(new List<UserId> { user.Id });
+        _inpiCredentials.GetByUserIdAsync(user.Id, Arg.Any<CancellationToken>())
+            .Returns(InpiCredentials.Create(user.Id, "enc-u", "enc-p", Now));
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _favorites.GetByUserAsync(user.Id, Arg.Any<CancellationToken>()).Returns(new List<CompanyFavorite> { favorite });
     }
 
     [Fact]
@@ -112,7 +313,7 @@ public class RefreshFavoritesHandlerTests
         UniteLegale previous = UniteLegale("552032534", "Renault");
         UniteLegale current = UniteLegale("552032534", "Renault SAS"); // dénomination modifiée
 
-        CompanyFavoriteSnapshot previousSnap = CompanyFavoriteSnapshot.Capture(user.Id, previous, Now.AddDays(-1));
+        CompanyFavoriteSnapshot previousSnap = SnapshotOf(user.Id, previous, Now.AddDays(-1));
         _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>())
             .Returns(new List<CompanyFavoriteSnapshot> { previousSnap });
         _companyProvider.GetBySirenAsync(siren, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
@@ -142,7 +343,7 @@ public class RefreshFavoritesHandlerTests
         SetupConnectedUserWithFavorite(user, siren);
 
         UniteLegale company = UniteLegale("552032534", "Renault");
-        CompanyFavoriteSnapshot previousSnap = CompanyFavoriteSnapshot.Capture(user.Id, company, Now.AddDays(-1));
+        CompanyFavoriteSnapshot previousSnap = SnapshotOf(user.Id, company, Now.AddDays(-1));
         _snapshots.GetByUserAsync(user.Id, Arg.Any<CancellationToken>())
             .Returns(new List<CompanyFavoriteSnapshot> { previousSnap });
         _companyProvider.GetBySirenAsync(siren, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())

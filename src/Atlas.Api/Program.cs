@@ -5,6 +5,7 @@ using Atlas.Api.Security;
 using Atlas.Api.Veille;
 using Atlas.Application;
 using Atlas.Application.Common;
+using Atlas.Application.Favorites.ApplyLocalOppositionList;
 using Atlas.Domain.Notifications;
 using Atlas.Infrastructure.Bodacc;
 using Atlas.Infrastructure.Cache;
@@ -35,9 +36,12 @@ builder.Services.AddSingleton(TimeProvider.System);
 // DevEye (dev-only) : buffer alimenté par un sink Serilog, drainé par /devtools/logs/poll.
 var devEyeBuffer = new Atlas.DevEye.DevEyeLogBuffer();
 #endif
-builder.Host.UseSerilog((context, _, loggerConfiguration) =>
+builder.Host.UseSerilog((context, services, loggerConfiguration) =>
 {
     SerilogConfiguration.Configure(loggerConfiguration, context.Configuration);
+    // Sinks et enrichisseurs enregistrés dans le conteneur : aucun en production ; les tests d'intégration y
+    // branchent un sink de capture pour vérifier qu'aucune identité restreinte n'est journalisée (doc 04 §5.7).
+    loggerConfiguration.ReadFrom.Services(services);
 #if DEBUG
     loggerConfiguration.WriteTo.Sink(new Atlas.Api.DevEye.DevEyeSerilogSink(devEyeBuffer));
 #endif
@@ -76,8 +80,9 @@ builder.Services.AddCacheInfrastructure();
 builder.Services.AddScoped<FeedPollingJob>();
 builder.Services.AddScoped<FavoriteRefreshJob>();
 builder.Services.AddScoped<BodaccPollingJob>();
-// F-014 — job Hangfire à la demande (Enqueue depuis l'endpoint).
+// F-014 — job Hangfire à la demande (Enqueue depuis l'endpoint), et purge récurrente des archives expirées.
 builder.Services.AddScoped<Atlas.Api.Downloads.BulkDownloadJob>();
+builder.Services.AddScoped<Atlas.Api.Downloads.BulkArchivePurgeJob>();
 
 // Jobs en arrière-plan (Hangfire, stockage PostgreSQL). Désactivable via BackgroundJobs:Enabled=false
 // (les tests d'intégration le coupent : ils utilisent une autre base que la chaîne de connexion app).
@@ -116,6 +121,11 @@ if (builder.Environment.IsDevelopment())
 AuthSettings authSettings = builder.Configuration.GetSection("Auth").Get<AuthSettings>() ?? new AuthSettings();
 builder.Services.AddSingleton(authSettings);
 
+// Politique de diffusion RNE (doc 04 §12.5) : mode minimal par défaut ; une valeur invalide bloque le démarrage.
+Atlas.Application.Companies.Diffusion.DiffusionSettings diffusionSettings =
+    Atlas.Api.Diffusion.DiffusionConfiguration.Read(builder.Configuration);
+builder.Services.AddSingleton(diffusionSettings);
+
 // Validation des JWT via la clé de signature partagée avec l'émetteur, puis de la session qu'ils portent
 // (compte existant et actif) : un jeton de compte supprimé ou suspendu est refusé en 401 (docs/17 §10).
 builder.Services
@@ -146,6 +156,14 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
+if (app.Logger.IsEnabled(LogLevel.Information))
+{
+    app.Logger.LogInformation(
+        "Politique de diffusion RNE : mode {DiffusionMode}, {SirensRestreints} SIREN en opposition locale.",
+        diffusionSettings.Mode,
+        diffusionSettings.SirensRestreints.Count);
+}
+
 #if DEBUG
 // DevEye (dev-only) : sert logs Serilog + commandes du backend sur 127.0.0.1.
 // Port 31338 par défaut (31337 = tête client Atlas.App). Surchargeable via DEVEYE_PORT.
@@ -170,6 +188,29 @@ if (builder.Configuration.GetValue("Database:MigrateOnStartup", false))
     using IServiceScope migrationScope = app.Services.CreateScope();
     AtlasDbContext database = migrationScope.ServiceProvider.GetRequiredService<AtlasDbContext>();
     await database.Database.MigrateAsync();
+}
+
+// Liste d'opposition locale (doc 04 §12.5.5) : appliquée aux données conservées de tous les suiveurs AVANT toute
+// requête et tout job (noms retirés, clichés retenus, événements neutralisés, mentions supprimées). Un échec empêche le
+// démarrage plutôt que de servir l'identité d'une personne qui s'est opposée. Compteurs seulement dans le journal.
+if (diffusionSettings.SirensRestreints.Count > 0)
+{
+    await using AsyncServiceScope oppositionScope = app.Services.CreateAsyncScope();
+    Atlas.Shared.Result.Result<LocalOppositionListSummary> applied = await oppositionScope.ServiceProvider
+        .GetRequiredService<MediatR.ISender>()
+        .Send(new ApplyLocalOppositionListCommand());
+    if (applied.IsSuccess && app.Logger.IsEnabled(LogLevel.Information))
+    {
+        LocalOppositionListSummary summary = applied.Value!;
+        app.Logger.LogInformation(
+            "Liste d'opposition locale appliquée aux données conservées : {Favorites} favori(s) retenu(s), "
+            + "{Events} événement(s) neutralisé(s), {Mentions} mention(s) supprimée(s), "
+            + "{Skipped} suiveur(s) ignoré(s).",
+            summary.FavoritesWithheld,
+            summary.EventsNeutralized,
+            summary.MentionsRemoved,
+            summary.UsersSkipped);
+    }
 }
 
 if (app.Environment.IsDevelopment())
@@ -232,6 +273,9 @@ if (backgroundJobsEnabled)
         recurringJobs.AddOrUpdate<FavoriteRefreshJob>("favorite-refresh", job => job.RunAsync(), "0 3 * * *");
         // Polling BODACC (F-048) : tous les jours à 04:00 UTC, après le refresh RNE.
         recurringJobs.AddOrUpdate<BodaccPollingJob>("bodacc-polling", job => job.RunAsync(), "0 4 * * *");
+        // Purge des archives F-014 expirées (doc 04 §12.5) : toutes les heures.
+        recurringJobs.AddOrUpdate<Atlas.Api.Downloads.BulkArchivePurgeJob>(
+            "bulk-archive-purge", job => job.RunAsync(), "15 * * * *");
     }
 
     if (app.Environment.IsDevelopment())

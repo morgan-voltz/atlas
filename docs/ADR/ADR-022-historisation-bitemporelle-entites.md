@@ -1,7 +1,9 @@
 # ADR-022 — Historisation des entités : journal bi-temporel append-only & reconstruction « état à une date »
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 31 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Le journal n'historise que la **part conservable** de la politique de diffusion (`UniteLegaleConservable`, indépendante du mode) : aucune identité d'une entité restreinte n'y entre ; entrées antérieures neutralisées quand elle le devient. Détail en fin de document.
 
 ## Contexte
 
@@ -69,3 +71,15 @@ public enum SectionState { Available, Stale, Unavailable, NotApplicable, Restric
   - **Backfill source** (actes RNE, archive BODACC, bilans passés) : périmètre et limites à cadrer en F-067 — ne jamais combler un trou par de la supposition.
   - **Synergie F-066** : l'export auditable gagne un paramètre `asOf` (dossier scellé *à une date*).
   - **Références croisées** : **F-067 / F-068** ; **ADR-013** (substrat, source des changements), **ADR-015 / F-056** (dossier paramétrable), **F-065 / F-066** (provenance / audit), **F-057** (journal sanctions), **F-054** (bilans), **ADR-012** ; **doc 08 / 11 / 12**.
+
+---
+
+### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
+
+Le journal bi-temporel n'historise **que la part conservable** de la politique de diffusion (`UniteLegaleConservable`,
+jamais `UniteLegale` brute ni la vue affichée, qui dépend du mode) : pour une entité en diffusion restreinte, **quels
+que soient le mode et le type de personne**, aucune identité (dénomination, adresse, dirigeants) n'y entre — une
+bascule Minimale ↔ Stricte ne laisse donc rien à purger (ADR-030 §3). Le journal, append-only par principe, doit rester
+**rédigeable** : quand une entité devient restreinte (ou sur opposition adressée à Atlas), les entrées antérieures qui
+portent son identité sont neutralisées (même principe que `FavoriteEvent.Neutralize`), la trajectoire des champs non
+identifiants étant conservée. « Le statut le plus récent » (INSEE) s'applique aussi à la reconstruction d'un état passé.

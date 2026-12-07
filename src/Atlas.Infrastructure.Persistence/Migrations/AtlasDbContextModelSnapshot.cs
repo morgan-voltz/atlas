@@ -132,10 +132,18 @@ namespace Atlas.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("dirigeants_hash");
 
+                    b.Property<DateTimeOffset>("EvaluatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("evaluated_at");
+
                     b.Property<string>("FormeJuridique")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
                         .HasColumnName("forme_juridique");
+
+                    b.Property<bool>("IdentityWithheld")
+                        .HasColumnType("boolean")
+                        .HasColumnName("identity_withheld");
 
                     b.Property<string>("NafCode")
                         .HasMaxLength(512)

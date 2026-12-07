@@ -20,4 +20,14 @@ internal sealed class BulkDownloadJobRepository(AtlasDbContext dbContext) : IBul
             .Where(job => job.UserId == userId)
             .OrderByDescending(job => job.RequestedAt)
             .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<BulkDownloadJob>> GetExpiredWithArchiveAsync(
+        DateTimeOffset now,
+        int max,
+        CancellationToken ct = default) =>
+        await dbContext.BulkDownloadJobs
+            .Where(job => job.ArchiveKey != null && job.ExpiresAt <= now)
+            .OrderBy(job => job.ExpiresAt)
+            .Take(max)
+            .ToListAsync(ct);
 }

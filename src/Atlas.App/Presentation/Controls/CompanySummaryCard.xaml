@@ -38,6 +38,13 @@
                    FontSize="13"
                    TextTrimming="CharacterEllipsis"
                    Foreground="{ThemeResource AtlasOnSurfaceVariantBrush}" />
+        <!-- Statut de diffusion (personne morale restreinte listée, doc 04 §12.5) : sur sa propre ligne, jamais rogné
+             par l'ellipse de la sous-ligne (doc 06 §11.2), dit en texte (jamais la couleur seule). -->
+        <TextBlock x:Name="StatusText"
+                   FontSize="13"
+                   TextWrapping="Wrap"
+                   Visibility="Collapsed"
+                   Foreground="{ThemeResource AtlasOnSurfaceVariantBrush}" />
       </StackPanel>
 
       <TextBlock Grid.Column="2"

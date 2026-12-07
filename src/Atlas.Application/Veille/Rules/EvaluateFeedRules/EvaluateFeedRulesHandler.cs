@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Users;
@@ -18,7 +19,8 @@ internal sealed class EvaluateFeedRulesHandler(
     IDateTimeProvider clock,
     PerUserSaver userSaver,
     IPublisher publisher,
-    ILogger<EvaluateFeedRulesHandler> logger)
+    ILogger<EvaluateFeedRulesHandler> logger,
+    DiffusionPolicy policy)
     : IRequestHandler<EvaluateFeedRulesCommand, Result<FeedRuleEvaluationSummary>>
 {
     private const int MaxCandidateItemsPerUser = 1000;
@@ -87,10 +89,13 @@ internal sealed class EvaluateFeedRulesHandler(
                         candidates.Select(c => c.Id).ToArray(),
                         cancellationToken);
 
+                // Un SIREN de la liste d'opposition locale ne déclenche aucune règle (défense en profondeur de la
+                // retenue appliquée au démarrage, doc 04 §12.5.4).
                 foreach ((FeedItemId itemId, IReadOnlyList<FavoriteMention> itemMentions) in mentions)
                 {
                     mentionedSirensByItem[itemId] = itemMentions
                         .Select(m => Siren.FromTrustedValue(m.Siren))
+                        .Where(siren => !policy.IsLocallyOpposed(siren))
                         .ToArray();
                 }
             }

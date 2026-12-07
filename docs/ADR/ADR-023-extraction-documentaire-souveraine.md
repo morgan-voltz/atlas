@@ -1,7 +1,9 @@
 # ADR-023 — Extraction documentaire souveraine (actes) : faits candidats ancrés à la page
 
-**Statut** : ✅ Accepté
+**Statut** : ✅ Accepté — **amendé par [ADR-030](ADR-030-politique-de-diffusion-rne.md) (7 décembre 2026)**
 **Date** : 31 mai 2026
+
+> **Amendement (ADR-030, 7 décembre 2026)** — Aucun acte d'une entreprise hors fiche complète n'est téléchargé, donc extrait ; un fait extrait portant une identité n'est conservé que pour une entité diffusible. Détail en fin de document.
 
 ## Contexte
 
@@ -64,3 +66,12 @@ public interface IDocumentFactExtractor
   - **Modèles locaux** (OCR type Tesseract/PaddleOCR ; extracteur local) à choisir à l'implémentation ; chemin **cloud BYOAI = premium opt-in**.
   - **Compute** : on-demand (entité suivie / ouverture d'un document), cache.
   - **Références croisées** : **F-069 / F-070** ; **F-013 / F-014** (téléchargement), **F-054** (bilans déjà couverts — **ne pas re-parser**), **F-065 / F-066** (provenance / audit à la page), **F-067** (trajectoire, `EventTime`) ; **ADR-006 / 009** (open core / BYOAI), **ADR-012 / 014** ; **doc 08 / 11 / 12**.
+
+---
+
+### Amendement (7 décembre 2026) — ADR-030, politique de diffusion
+
+Aucun acte d'une entreprise hors **fiche complète** n'est téléchargé (un PDF déposé ne se caviarde pas) ; l'extraction ne
+porte donc que sur des entités diffusibles. Un fait candidat extrait d'un acte est une donnée dérivée : s'il porte une
+identité, il est soumis à la politique (conservé seulement pour une entité diffusible, neutralisé si elle devient
+restreinte).

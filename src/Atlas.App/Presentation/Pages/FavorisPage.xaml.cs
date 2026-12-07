@@ -63,10 +63,14 @@ public sealed partial class FavorisPage : Page
         HideStatus();
         foreach (CompanyFavoriteResponse fav in favorites)
         {
+            // Nom null = non validé ou non diffusé (entreprise restreinte, doc 04 §12.5) : « Nom non affiché » + SIREN.
             var card = new CompanySummaryCard
             {
-                Company = new CompanySummaryResponse(fav.Siren, fav.Name ?? fav.Siren, null, null),
+                Company = new CompanySummaryResponse(
+                    fav.Siren, DiffusionPresentation.FavoriteName(fav.Name), null, null),
             };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+                card, DiffusionPresentation.FavoriteAccessibleName(fav.Siren, fav.Name));
             card.Tapped += OnFavoriteTapped;
             _cards[card] = fav.Siren;
             Results.Children.Add(card);
