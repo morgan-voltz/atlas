@@ -1103,7 +1103,27 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   d'architecture (seuls `TotpCodeVerifier` et le setup dépendent d'`ITotpProvider`). Bruno `02-2FA` et
   `10-2FA-Flow` adaptés : un code inédit par étape (aide de collection `atlas.freshTotp`), d'où jusqu'à
   30 s d'attente du pas suivant par dossier. Constat annexe, non corrigé : les codes de secours ne
-  sont pas à usage unique en concurrence. Détail : `docs/17` §11.
+  sont pas à usage unique en concurrence (corrigé ensuite, entrée suivante). Détail : `docs/17` §11.
+- **Codes de secours 2FA à usage unique en concurrence (6 décembre 2026)** : un code de secours
+  n'était à usage unique qu'en séquence — `VerifyTwoFactorHandler` le lisait, le marquait utilisé puis
+  l'enregistrait avec la session, sans condition sur `used_at` : 8 vérifications simultanées du même
+  code ouvraient 8 sessions. Il est désormais consommé par compare-and-set atomique en base
+  (`UPDATE … SET used_at = @now WHERE … AND used_at IS NULL`,
+  `ITwoFactorRecoveryCodeRepository.TryConsumeAsync`, valable entre instances, **sans migration**),
+  depuis un point d'acceptation unique (`RecoveryCodeVerifier`) : de requêtes simultanées portant le
+  même code, une seule aboutit ; un code déjà consommé reçoit la réponse d'un code faux
+  (`users.invalid_two_factor_code`, 401) et le refus est journalisé en `Warning` (utilisateur, date de
+  la première consommation), jamais le code ni son hash. Le port n'offre plus de lecture d'un code
+  encore valable (`GetActiveByHashAsync`, `Update`, `TwoFactorRecoveryCode.MarkUsed` et `IsUsed`
+  supprimés) ; seul `RecoveryCodeVerifier` appelle la consommation, dans tout le code exécuté par
+  l'API — domaine et adapters compris, sur l'interface comme sur son implémentation (test
+  d'architecture au niveau de la méthode, par lecture de l'IL, contre-épreuves permanentes
+  `MethodReferencesTests`) ; l'anti-rejeu TOTP reçoit le même verrou (`ITotpProvider.TryVerifyCode`
+  réservé à `TotpCodeVerifier`). Inventaire : seul `/auth/2fa/verify` accepte un code de secours ;
+  `enable` et `disable` n'acceptent qu'un code TOTP. Contrat HTTP inchangé. Constats annexes, non
+  corrigés (dettes du §15) : force brute du second facteur freinée par IP seulement, sans limite par
+  compte ; deux activations simultanées peuvent laisser deux lots de codes valables ; codes de 64 bits
+  hachés en SHA-256 sans sel ; champ du code en pavé numérique côté clients. Détail : `docs/17` §15.
 - **Lien de vérification d'email valable 24 jours au lieu de 24 h (6 décembre 2026)** :
   `Auth:EmailVerificationTokenLifetime` valait `"24:00:00"`, que `TimeSpan` lit « j:hh:mm » dès que la
   première composante atteint 24, soit 24 jours ; ramené à `"1.00:00:00"`. Inspection de toutes les
