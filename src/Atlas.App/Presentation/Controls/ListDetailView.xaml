@@ -26,11 +26,16 @@
                   VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="8">
-        <HyperlinkButton x:Name="BackButton"
-                         Visibility="Collapsed"
-                         Click="OnBack"
-                         Content="{x:Bind BackLabel, Mode=OneWay}"
-                         Foreground="{ThemeResource AtlasOnSurfaceVariantBrush}" />
+        <!-- Bouton (et non HyperlinkButton) : retour dans la même page, une action. La tête WebAssembly rend un
+             HyperlinkButton en <a> sans href, qu'Entrée n'active pas avec l'accessibilité activée (lecteur d'écran). -->
+        <Button x:Name="BackButton"
+                Visibility="Collapsed"
+                Click="OnBack"
+                Content="{x:Bind BackLabel, Mode=OneWay}"
+                Padding="8,4"
+                Background="Transparent"
+                BorderThickness="0"
+                Foreground="{ThemeResource AtlasOnSurfaceVariantBrush}" />
         <ContentPresenter Content="{x:Bind DetailContent, Mode=OneWay}" />
       </StackPanel>
     </ScrollViewer>

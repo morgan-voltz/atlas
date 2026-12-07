@@ -75,13 +75,27 @@ public sealed partial class ListDetailView : UserControl
     /// <summary>
     /// Format réduit : donne le focus au bouton de retour quand le détail remplace la liste. L'élément qui avait le
     /// focus vient d'être masqué avec elle ; sans cela, le focus se perd (WCAG 2.4.3, doc 06 §5.4). Sans effet en
-    /// format large, où la liste reste affichée. Différé après la mise en page qui rend le bouton visible.
+    /// format large, où la liste reste affichée.
     /// </summary>
     public void FocusBackButton()
     {
         if (BackButton.Visibility == Visibility.Visible)
         {
-            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => BackButton.Focus(FocusState.Programmatic));
+            MoveFocus(BackButton);
+        }
+    }
+
+    /// <summary>
+    /// Déplace le focus sur <paramref name="target"/> <b>tout de suite</b> : l'élément qui l'avait vient d'être masqué, et
+    /// laisser la plateforme « récupérer » le focus l'envoie au premier élément focalisable — l'item Accueil du rail, que
+    /// la tête WebAssembly sélectionne alors, quittant la page (constaté au clavier, accessibilité activée). Différé
+    /// seulement si la cible n'est pas encore focalisable.
+    /// </summary>
+    public static void MoveFocus(Control target)
+    {
+        if (!target.Focus(FocusState.Programmatic))
+        {
+            target.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => target.Focus(FocusState.Programmatic));
         }
     }
 
