@@ -206,7 +206,7 @@ public class CompanyFavoriteHandlersTests
                 CompanyFavorite.Mark(new UserId(userId), siren2, "Plus récent", Now),
             });
 
-        var handler = new GetMyCompanyFavoritesHandler(_favorites);
+        var handler = new GetMyCompanyFavoritesHandler(_favorites, Policy());
 
         Result<IReadOnlyList<CompanyFavoriteDto>> result =
             await handler.Handle(new GetMyCompanyFavoritesQuery(userId), CancellationToken.None);

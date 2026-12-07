@@ -54,4 +54,13 @@ public interface IFavoriteEventRepository
     /// raison d'être conservé quand l'utilisateur ne suit plus l'entreprise. Idempotent.
     /// </summary>
     Task<int> RemoveForUserAndSirenAsync(UserId userId, Siren siren, CancellationToken ct = default);
+
+    /// <summary>
+    /// Événements de ces SIREN, tous utilisateurs confondus, suivis par l'unité de travail : neutralisés
+    /// (<see cref="FavoriteEvent.Neutralize"/>) quand l'entreprise est évaluée en diffusion restreinte (doc 04
+    /// §12.5.4).
+    /// </summary>
+    Task<IReadOnlyList<FavoriteEvent>> GetBySirensAsync(
+        IReadOnlyCollection<Siren> sirens,
+        CancellationToken ct = default);
 }

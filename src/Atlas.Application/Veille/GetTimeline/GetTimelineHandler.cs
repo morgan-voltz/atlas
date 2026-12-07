@@ -1,3 +1,4 @@
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Favorites;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Favorites;
@@ -16,12 +17,15 @@ namespace Atlas.Application.Veille.GetTimeline;
 /// <c>(OccurredAt DESC, Id DESC)</c>, le départage par Id garantissant l'absence de saut entre pages.
 /// Garde de lecture (doc 04 §12.5) : un événement d'une entreprise sans nom validé (diffusion restreinte, non évaluée,
 /// non réévaluable, ou favori retiré) est affiché neutre — titre au SIREN, extrait BODACC retiré — et le filtre par
-/// mot-clé porte sur ce texte affiché ; les mentions de veille sont filtrées par les dépôts.
+/// mot-clé porte sur ce texte affiché ; les mentions de veille sont filtrées par les dépôts. Défense en profondeur de
+/// la retenue appliquée au démarrage : un SIREN de la liste d'opposition locale n'a jamais de nom validé ici (événement
+/// neutre, mention retirée).
 /// </summary>
 internal sealed class GetTimelineHandler(
     IFeedItemRepository itemRepository,
     IFavoriteEventRepository eventRepository,
-    ICompanyFavoriteRepository favoriteRepository)
+    ICompanyFavoriteRepository favoriteRepository,
+    DiffusionPolicy policy)
     : IRequestHandler<GetTimelineQuery, Result<CursorPage<TimelineItemDto>>>
 {
     // Départage des ex-aequo d'horodatage, aligné sur l'ordre uuid PostgreSQL utilisé par les repositories.
@@ -52,6 +56,15 @@ internal sealed class GetTimelineHandler(
         IReadOnlyList<TimelineEntry> rss = await itemRepository.GetTimelineAsync(
             userId, filter, cursor, take, cancellationToken);
 
+        // Mentions d'un SIREN de la liste d'opposition locale retirées ; « mentions de favoris uniquement » : un
+        // article qui ne mentionne plus qu'un tel SIREN n'en fait plus partie. La page peut alors être plus courte,
+        // voire clore la pagination trop tôt — cas qui suppose une mention survivant à la retenue du démarrage.
+        IEnumerable<TimelineEntry> displayedRss = rss.Select(WithoutLocallyOpposedMentions);
+        if (filter.MentionsFavoritesOnly)
+        {
+            displayedRss = displayedRss.Where(entry => entry.MentionedFavorites.Count > 0);
+        }
+
         // Événements RNE : exclus si l'un des filtres RSS-spécifiques est actif (les events n'ont pas de
         // source RSS ni d'état utilisateur) ou si l'appelant demande le contenu éditorial seul (doc 12 §6).
         IReadOnlyList<FavoriteEvent> events = !request.EditorialOnly && ShouldIncludeEvents(filter)
@@ -61,7 +74,8 @@ internal sealed class GetTimelineHandler(
 
         IReadOnlyCollection<Siren> validatedSirens = events.Count == 0
             ? []
-            : await favoriteRepository.GetSirensWithNameAsync(userId, cancellationToken);
+            : [.. (await favoriteRepository.GetSirensWithNameAsync(userId, cancellationToken))
+                .Where(siren => !policy.IsLocallyOpposed(siren))];
         IEnumerable<TimelineItemDto> displayedEvents =
             events.Select(evt => MapEvent(evt, validatedSirens.Contains(evt.Siren)));
 
@@ -76,7 +90,7 @@ internal sealed class GetTimelineHandler(
         }
 
         // Fusion des deux flux selon le même ordre total que les repositories : (OccurredAt DESC, Id DESC).
-        var merged = rss.Select(MapRss)
+        var merged = displayedRss.Select(MapRss)
             .Concat(displayedEvents)
             .OrderByDescending(item => item.OccurredAt)
             .ThenByDescending(item => item.Id, GuidComparer)
@@ -102,6 +116,15 @@ internal sealed class GetTimelineHandler(
         && !filter.UnreadOnly
         && !filter.FavoritesOnly
         && !filter.MentionsFavoritesOnly;
+
+    private TimelineEntry WithoutLocallyOpposedMentions(TimelineEntry entry) =>
+        entry.MentionedFavorites.Any(mention => policy.IsLocallyOpposed(Siren.FromTrustedValue(mention.Siren)))
+            ? entry with
+            {
+                MentionedFavorites = [.. entry.MentionedFavorites
+                    .Where(mention => !policy.IsLocallyOpposed(Siren.FromTrustedValue(mention.Siren)))],
+            }
+            : entry;
 
     private static TimelineItemDto MapRss(TimelineEntry entry) => new(
         Kind: "RssItem",

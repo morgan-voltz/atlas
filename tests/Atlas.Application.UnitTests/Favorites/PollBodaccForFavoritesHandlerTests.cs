@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Favorites.PollBodacc;
 using Atlas.Domain.Bodacc;
 using Atlas.Domain.Common;
@@ -9,6 +10,7 @@ using Atlas.Shared.Result;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Favorites;
 
@@ -29,10 +31,11 @@ public class PollBodaccForFavoritesHandlerTests
         _clock.UtcNow.Returns(Now);
     }
 
-    private PollBodaccForFavoritesHandler CreateHandler() => new(
+    private PollBodaccForFavoritesHandler CreateHandler(DiffusionPolicy? policy = null) => new(
         _favorites, _events, _bodacc, _clock,
         new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance),
-        NullLogger<PollBodaccForFavoritesHandler>.Instance);
+        NullLogger<PollBodaccForFavoritesHandler>.Instance,
+        policy ?? Policy());
 
     private static CompanyFavorite NewFavorite(UserId userId, Siren siren, string? name) =>
         CompanyFavorite.Mark(userId, siren, name, Now);

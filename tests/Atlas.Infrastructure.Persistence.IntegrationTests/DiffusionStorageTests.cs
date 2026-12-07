@@ -189,6 +189,79 @@ public sealed class DiffusionStorageTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task Withholding_reads_every_follower_of_the_sirens_and_saves_their_changes()
+    {
+        // Retenue de l'identité conservée pour tous les suiveurs (doc 04 §12.5.4) : favoris, clichés et événements de
+        // ces SIREN, tous utilisateurs confondus, suivis par l'unité de travail ; mentions supprimées hors unité.
+        Siren observed = Siren.Create("000000117").Value;
+        Siren untouched = Siren.Create("000000125").Value;
+        User alice = NewUser();
+        User bob = NewUser();
+        (FeedSource source, FeedItem item) = NewItem("Article ZZOBSERVE");
+        await SeedAsync(async db =>
+        {
+            await db.Users.AddRangeAsync(alice, bob);
+            await db.FeedSources.AddAsync(source);
+            await db.FeedItems.AddAsync(item);
+            await db.CompanyFavorites.AddRangeAsync(
+                CompanyFavorite.Mark(alice.Id, observed, "ZZOBSERVE", Now),
+                CompanyFavorite.Mark(bob.Id, observed, "ZZOBSERVE", Now),
+                CompanyFavorite.Mark(bob.Id, untouched, "AUTRE", Now));
+            await db.CompanyFavoriteSnapshots.AddRangeAsync(
+                CompanyFavoriteSnapshot.Capture(
+                    alice.Id,
+                    observed,
+                    CompanyFavoriteSnapshotValues.Complete("ZZOBSERVE", "5710", "6201Z", "1 RUE ZZ", []),
+                    Now),
+                CompanyFavoriteSnapshot.Capture(
+                    bob.Id, untouched, CompanyFavoriteSnapshotValues.Complete("AUTRE", "5710", "6201Z", null, []), Now));
+            await db.FavoriteEvents.AddRangeAsync(
+                Event(bob.Id, observed, "W-1", "BODACC : Vente — ZZOBSERVE", "Commerçant : ZZOBSERVE"),
+                Event(bob.Id, untouched, "W-2", "BODACC : Vente — AUTRE", "Extrait"));
+            await db.FeedItemFavoriteMatches.AddRangeAsync(
+                FeedItemFavoriteMatch.Create(item.Id, alice.Id, observed, "ZZOBSERVE", Now),
+                FeedItemFavoriteMatch.Create(item.Id, bob.Id, observed, "ZZOBSERVE", Now),
+                FeedItemFavoriteMatch.Create(item.Id, bob.Id, untouched, "AUTRE", Now));
+        });
+
+        await using (AtlasDbContext context = fixture.CreateContext())
+        {
+            IReadOnlyList<CompanyFavorite> favorites =
+                await new CompanyFavoriteRepository(context).GetBySirensAsync([observed]);
+            IReadOnlyList<CompanyFavoriteSnapshot> snapshots =
+                await new CompanyFavoriteSnapshotRepository(context).GetBySirensAsync([observed]);
+            IReadOnlyList<FavoriteEvent> events =
+                await new FavoriteEventRepository(context).GetBySirensAsync([observed]);
+
+            favorites.Select(favorite => favorite.UserId).Should().BeEquivalentTo([alice.Id, bob.Id]);
+            snapshots.Should().ContainSingle().Which.UserId.Should().Be(alice.Id);
+            events.Should().ContainSingle().Which.UserId.Should().Be(bob.Id);
+            foreach (CompanyFavorite favorite in favorites)
+            {
+                favorite.RefreshNameSnapshot(null).Should().BeTrue();
+            }
+
+            snapshots[0].WithholdIdentity().Should().BeTrue();
+            events[0].Neutralize("BODACC : Vente — 000000117", null).Should().BeTrue();
+            await context.SaveChangesAsync();
+
+            (await new FeedItemFavoriteMatchRepository(context).RemoveForSirensAsync([observed])).Should().Be(2);
+            (await new CompanyFavoriteRepository(context).GetBySirensAsync([])).Should().BeEmpty();
+        }
+
+        await using AtlasDbContext check = fixture.CreateContext();
+        (await check.CompanyFavorites.Where(f => f.Siren == observed).Select(f => f.NameSnapshot).ToListAsync())
+            .Should().Equal([null, null]);
+        (await check.CompanyFavorites.SingleAsync(f => f.Siren == untouched)).NameSnapshot.Should().Be("AUTRE");
+        (await check.CompanyFavoriteSnapshots.SingleAsync(s => s.Siren == observed)).Denomination.Should().BeNull();
+        (await check.CompanyFavoriteSnapshots.SingleAsync(s => s.Siren == untouched)).Denomination.Should().Be("AUTRE");
+        (await check.FavoriteEvents.SingleAsync(e => e.Siren == observed)).Summary.Should().BeNull();
+        (await check.FeedItemFavoriteMatches.Where(m => m.FeedItemId == item.Id)
+                .Select(m => m.MatchedName).ToListAsync())
+            .Should().Equal("AUTRE");
+    }
+
+    [Fact]
     public async Task A_snapshot_round_trips_its_withheld_identity_and_evaluation_date()
     {
         User user = NewUser();

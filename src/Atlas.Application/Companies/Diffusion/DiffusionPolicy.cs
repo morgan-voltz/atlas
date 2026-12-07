@@ -12,12 +12,15 @@ namespace Atlas.Application.Companies.Diffusion;
 /// <remarks>
 /// <list type="bullet">
 /// <item>Statut effectif : celui lu (fail-closed) par l'adaptateur, forcé à « diffusion partielle » pour les SIREN de
-/// la liste d'opposition locale (<see cref="DiffusionSettings.SirensRestreints"/>).</item>
+/// la liste d'opposition locale (<see cref="DiffusionSettings.SirensRestreints"/>), dont le niveau est celui d'une
+/// personne physique — le type <b>exposé</b> reste celui lu au registre (jamais un type supposé présenté comme un
+/// fait).</item>
 /// <item>Niveau : <see cref="NiveauFor"/> (table de décision §12.5) ; statut inconnu = restreint ; type inconnu =
 /// personne physique.</item>
 /// <item>Vue : recopie par liste blanche (<see cref="Apply"/>), avec la part conservable indépendante du mode.</item>
 /// </list>
-/// Journaux : SIREN, type, niveau, compteurs — jamais un nom, une adresse ou un dirigeant.
+/// Journaux : SIREN, type, niveau, compteurs — jamais un nom, une adresse ou un dirigeant, ni l'appartenance d'un SIREN
+/// à la liste d'opposition locale.
 /// </remarks>
 internal sealed class DiffusionPolicy(DiffusionSettings settings, ILogger<DiffusionPolicy> logger)
 {
@@ -52,9 +55,9 @@ internal sealed class DiffusionPolicy(DiffusionSettings settings, ILogger<Diffus
     {
         ArgumentNullException.ThrowIfNull(uniteLegale);
 
-        (StatutDiffusion statut, TypePersonne type) =
+        (StatutDiffusion statut, TypePersonne typeForLevel) =
             Effective(uniteLegale.Siren, uniteLegale.StatutDiffusion, uniteLegale.TypePersonne);
-        NiveauDiffusion niveau = NiveauFor(statut, type);
+        NiveauDiffusion niveau = NiveauFor(statut, typeForLevel);
 
         if (statut == StatutDiffusion.Inconnu && logger.IsEnabled(LogLevel.Warning))
         {
@@ -62,7 +65,7 @@ internal sealed class DiffusionPolicy(DiffusionSettings settings, ILogger<Diffus
                 "Diffusion : statut absent ou non reconnu pour le SIREN {Siren} (type {TypePersonne}) — "
                 + "traité comme restreint (fail-closed), niveau {Niveau}.",
                 uniteLegale.Siren.Value,
-                type,
+                uniteLegale.TypePersonne,
                 niveau);
         }
 
@@ -106,7 +109,8 @@ internal sealed class DiffusionPolicy(DiffusionSettings settings, ILogger<Diffus
             StatutDiffusion: statut,
             Niveau: niveau,
             Masked: masked,
-            TypePersonne: unitInformation ? type : null,
+            // Type lu au registre (ou Inconnu), jamais celui supposé pour fixer le niveau d'une opposition locale.
+            TypePersonne: unitInformation ? uniteLegale.TypePersonne : null,
             Denomination: identity ? uniteLegale.Denomination : null,
             FormeJuridique: unitInformation ? uniteLegale.FormeJuridique : null,
             ActivitePrincipale: unitInformation ? CopyNaf(uniteLegale.ActivitePrincipale) : null,
@@ -144,7 +148,9 @@ internal sealed class DiffusionPolicy(DiffusionSettings settings, ILogger<Diffus
 
     /// <summary>
     /// Alertes F-019 : pour une entité restreinte, les changements sont transmis <b>sans leurs valeurs</b> (nom du
-    /// champ seulement), quel que soit le mode et le champ.
+    /// champ seulement) ; réduite à son SIREN (<see cref="NiveauDiffusion.SirenSeul"/>, mode strict), elle ne produit
+    /// <b>aucune</b> alerte — dire qu'un champ masqué a changé serait déjà en diffuser une information. Le cliché, lui,
+    /// suit forme et activité quel que soit le mode (aucune alerte parasite à une bascule de mode).
     /// </summary>
     public static IReadOnlyList<CompanyFavoriteChange> ForAlert(
         UniteLegaleDiffusable view,
@@ -153,9 +159,30 @@ internal sealed class DiffusionPolicy(DiffusionSettings settings, ILogger<Diffus
         ArgumentNullException.ThrowIfNull(view);
         ArgumentNullException.ThrowIfNull(changes);
 
+        if (view.Niveau == NiveauDiffusion.SirenSeul)
+        {
+            return [];
+        }
+
         return view.IsRestricted
             ? [.. changes.Select(change => CompanyFavoriteChange.Withheld(change.Field))]
             : changes;
+    }
+
+    /// <summary>
+    /// Vrai pour un SIREN de la liste d'opposition locale (<see cref="DiffusionSettings.SirensRestreints"/>).
+    /// </summary>
+    public bool IsLocallyOpposed(Siren siren) => settings.SirensRestreints.Contains(siren);
+
+    /// <summary>
+    /// Nom validé d'un favori tel qu'il peut être servi ou réutilisé (liste et export des favoris, titres BODACC,
+    /// matching de veille) : <see cref="CompanyFavorite.NameSnapshot"/>, sauf pour un SIREN de la liste d'opposition
+    /// locale — défense en profondeur de la retenue appliquée au démarrage (doc 04 §12.5.4).
+    /// </summary>
+    public string? ValidatedName(CompanyFavorite favorite)
+    {
+        ArgumentNullException.ThrowIfNull(favorite);
+        return IsLocallyOpposed(favorite.Siren) ? null : favorite.NameSnapshot;
     }
 
     /// <summary>
@@ -181,25 +208,15 @@ internal sealed class DiffusionPolicy(DiffusionSettings settings, ILogger<Diffus
     }
 
     /// <summary>
-    /// Statut et type effectifs : l'opposition locale force la diffusion partielle d'une personne physique.
+    /// Statut effectif et type retenu pour le niveau : l'opposition locale force la diffusion partielle, au niveau
+    /// d'une personne physique (identité masquée en mode minimal). Rien n'est journalisé ici : l'appartenance d'un
+    /// SIREN à la liste révélerait une opposition adressée à Atlas (seule sa taille l'est, au démarrage).
     /// </summary>
-    private (StatutDiffusion Statut, TypePersonne Type) Effective(
+    private (StatutDiffusion Statut, TypePersonne TypeForLevel) Effective(
         Siren siren,
         StatutDiffusion statut,
-        TypePersonne type)
-    {
-        if (!settings.SirensRestreints.Contains(siren))
-        {
-            return (statut, type);
-        }
-
-        if (logger.IsEnabled(LogLevel.Debug))
-        {
-            logger.LogDebug("Diffusion : SIREN {Siren} restreint par la liste d'opposition locale.", siren.Value);
-        }
-
-        return (StatutDiffusion.Partielle, TypePersonne.Physique);
-    }
+        TypePersonne type) =>
+        IsLocallyOpposed(siren) ? (StatutDiffusion.Partielle, TypePersonne.Physique) : (statut, type);
 
     /// <summary>
     /// Part conservable, indépendante du mode : identité complète pour une entité diffusible ; forme juridique et

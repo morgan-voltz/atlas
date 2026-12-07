@@ -61,8 +61,13 @@ internal static class DiffusionTestKit
     public static DiffusableCompanyReader Reader(
         ICompanyDataProvider provider,
         DiffusionMode mode = DiffusionMode.Minimale,
-        ILogger<DiffusableCompanyReader>? logger = null) =>
-        new(provider, Policy(mode), logger ?? NullLogger<DiffusableCompanyReader>.Instance);
+        ILogger<DiffusableCompanyReader>? logger = null,
+        RestrictedSirenObservations? observations = null) =>
+        new(
+            provider,
+            Policy(mode),
+            observations ?? new RestrictedSirenObservations(),
+            logger ?? NullLogger<DiffusableCompanyReader>.Instance);
 
     /// <summary>Fiche renvoyée par le fournisseur simulé pour <paramref name="company"/>.Siren.</summary>
     public static void StubSheet(ICompanyDataProvider provider, UniteLegale company) =>

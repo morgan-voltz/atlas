@@ -1,3 +1,4 @@
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Veille.GetTimeline;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Favorites;
@@ -6,6 +7,7 @@ using Atlas.Domain.Veille;
 using Atlas.Shared.Result;
 using FluentAssertions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Veille;
 
@@ -23,7 +25,8 @@ public sealed class GetTimelineHandlerTests
         StubValidatedSirens("552032534");
     }
 
-    private GetTimelineHandler CreateHandler() => new(_itemRepo, _eventRepo, _favoriteRepo);
+    private GetTimelineHandler CreateHandler(DiffusionPolicy? policy = null) =>
+        new(_itemRepo, _eventRepo, _favoriteRepo, policy ?? Policy());
 
     private void StubValidatedSirens(params string[] sirens) =>
         _favoriteRepo.GetSirensWithNameAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>())

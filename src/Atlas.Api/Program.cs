@@ -5,6 +5,7 @@ using Atlas.Api.Security;
 using Atlas.Api.Veille;
 using Atlas.Application;
 using Atlas.Application.Common;
+using Atlas.Application.Favorites.ApplyLocalOppositionList;
 using Atlas.Domain.Notifications;
 using Atlas.Infrastructure.Bodacc;
 using Atlas.Infrastructure.Cache;
@@ -187,6 +188,29 @@ if (builder.Configuration.GetValue("Database:MigrateOnStartup", false))
     using IServiceScope migrationScope = app.Services.CreateScope();
     AtlasDbContext database = migrationScope.ServiceProvider.GetRequiredService<AtlasDbContext>();
     await database.Database.MigrateAsync();
+}
+
+// Liste d'opposition locale (doc 04 §12.5.5) : appliquée aux données conservées de tous les suiveurs AVANT toute
+// requête et tout job (noms retirés, clichés retenus, événements neutralisés, mentions supprimées). Un échec empêche le
+// démarrage plutôt que de servir l'identité d'une personne qui s'est opposée. Compteurs seulement dans le journal.
+if (diffusionSettings.SirensRestreints.Count > 0)
+{
+    await using AsyncServiceScope oppositionScope = app.Services.CreateAsyncScope();
+    Atlas.Shared.Result.Result<LocalOppositionListSummary> applied = await oppositionScope.ServiceProvider
+        .GetRequiredService<MediatR.ISender>()
+        .Send(new ApplyLocalOppositionListCommand());
+    if (applied.IsSuccess && app.Logger.IsEnabled(LogLevel.Information))
+    {
+        LocalOppositionListSummary summary = applied.Value!;
+        app.Logger.LogInformation(
+            "Liste d'opposition locale appliquée aux données conservées : {Favorites} favori(s) retenu(s), "
+            + "{Events} événement(s) neutralisé(s), {Mentions} mention(s) supprimée(s), "
+            + "{Skipped} suiveur(s) ignoré(s).",
+            summary.FavoritesWithheld,
+            summary.EventsNeutralized,
+            summary.MentionsRemoved,
+            summary.UsersSkipped);
+    }
 }
 
 if (app.Environment.IsDevelopment())

@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Domain.Bodacc;
 using Atlas.Domain.Common;
 using Atlas.Domain.Companies;
@@ -16,7 +17,8 @@ internal sealed class PollBodaccForFavoritesHandler(
     IBodaccProvider bodacc,
     IDateTimeProvider clock,
     PerUserSaver userSaver,
-    ILogger<PollBodaccForFavoritesHandler> logger)
+    ILogger<PollBodaccForFavoritesHandler> logger,
+    DiffusionPolicy policy)
     : IRequestHandler<PollBodaccForFavoritesCommand, Result<BodaccPollSummary>>
 {
     /// <summary>Étape nommée dans la journalisation d'un compte ignoré (<see cref="PerUserSaver"/>).</summary>
@@ -101,15 +103,16 @@ internal sealed class PollBodaccForFavoritesHandler(
                     }
 
                     // Nom validé (invariant de NameSnapshot, doc 04 §12.5) : sans lui — entreprise en diffusion
-                    // restreinte, non évaluée ou non réévaluable — le titre ne cite que le SIREN et l'extrait, qui
-                    // nomme le commerçant, n'est pas conservé.
-                    string companyLabel = favorite.NameSnapshot ?? favorite.Siren.Value;
+                    // restreinte, non évaluée, non réévaluable ou de la liste d'opposition locale — le titre ne cite
+                    // que le SIREN et l'extrait, qui nomme le commerçant, n'est pas conservé.
+                    string? validatedName = policy.ValidatedName(favorite);
                     var favoriteEvent = FavoriteEvent.Record(
                         favorite.UserId,
                         favorite.Siren,
                         FavoriteEventType.BodaccPublished,
-                        title: FavoriteEventTexts.BodaccTitle(announcement.TypeLabel, companyLabel),
-                        summary: favorite.NameSnapshot is null ? null : announcement.Excerpt,
+                        title: FavoriteEventTexts.BodaccTitle(
+                            announcement.TypeLabel, validatedName ?? favorite.Siren.Value),
+                        summary: validatedName is null ? null : announcement.Excerpt,
                         now: announcement.PublishedAt,
                         externalId: announcement.AnnouncementId);
 

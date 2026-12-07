@@ -166,6 +166,34 @@ public sealed class DiffusionPolicyTests
     }
 
     [Theory]
+    [InlineData(TypePersonne.Morale)]
+    [InlineData(TypePersonne.Physique)]
+    [InlineData(TypePersonne.Inconnu)]
+    public void The_local_opposition_list_exposes_the_type_read_from_the_registry(TypePersonne registryType)
+    {
+        // Le niveau d'une personne physique est imposé, mais une société de la liste n'est pas présentée comme un
+        // « entrepreneur individuel » (licence RNE art. 4.4 : ne pas induire en erreur).
+        DiffusionPolicy policy = Policy(DiffusionMode.Minimale, logger: null, EiSiren.Value);
+
+        UniteLegaleDiffusable view = policy.Apply(Company(EiSiren, StatutDiffusion.Diffusible, registryType));
+
+        view.Niveau.Should().Be(NiveauDiffusion.IdentiteMasquee);
+        view.TypePersonne.Should().Be(registryType);
+    }
+
+    [Fact]
+    public void Membership_of_the_local_opposition_list_is_never_logged()
+    {
+        var logger = new RecordingLogger<DiffusionPolicy>();
+        DiffusionPolicy policy = Policy(DiffusionMode.Minimale, logger, EiSiren.Value);
+
+        policy.Apply(Company(EiSiren, StatutDiffusion.Inconnu, TypePersonne.Physique));
+        policy.ApplyToSummary(Summary(EiSiren, StatutDiffusion.Diffusible, TypePersonne.Physique));
+
+        logger.Mentions(EiSiren.Value).Should().BeFalse("seule la taille de la liste est journalisée, au démarrage");
+    }
+
+    [Theory]
     [InlineData(DiffusionMode.Minimale, StatutDiffusion.Diffusible, TypePersonne.Physique, true)]
     [InlineData(DiffusionMode.Minimale, StatutDiffusion.Partielle, TypePersonne.Morale, true)]
     [InlineData(DiffusionMode.Minimale, StatutDiffusion.Inconnu, TypePersonne.Morale, true)]
@@ -191,6 +219,21 @@ public sealed class DiffusionPolicyTests
         IReadOnlyList<CompanyFavoriteChange> alert = DiffusionPolicy.ForAlert(view, changes);
 
         alert.Should().BeEquivalentTo([CompanyFavoriteChange.Withheld("NafCode"), CompanyFavoriteChange.Withheld("Denomination")]);
+    }
+
+    [Theory]
+    [InlineData(TypePersonne.Morale)]
+    [InlineData(TypePersonne.Physique)]
+    public void An_entity_reduced_to_its_siren_produces_no_alert(TypePersonne type)
+    {
+        // Mode strict : seuls SIREN et statut sont diffusés ; dire qu'un champ masqué a changé en diffuserait déjà
+        // une information (le cliché continue de suivre forme et activité, sans alerte).
+        UniteLegaleDiffusable view =
+            Policy(DiffusionMode.Stricte).Apply(Company(PmSiren, StatutDiffusion.Partielle, type));
+        CompanyFavoriteChange[] changes = [new("NafCode", "4322A", "4321A")];
+
+        view.Niveau.Should().Be(NiveauDiffusion.SirenSeul);
+        DiffusionPolicy.ForAlert(view, changes).Should().BeEmpty();
     }
 
     [Fact]

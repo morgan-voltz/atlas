@@ -119,4 +119,14 @@ internal sealed class FavoriteEventRepository(AtlasDbContext dbContext) : IFavor
         dbContext.FavoriteEvents
             .Where(evt => evt.UserId == userId && evt.Siren == siren)
             .ExecuteDeleteAsync(ct);
+
+    public async Task<IReadOnlyList<FavoriteEvent>> GetBySirensAsync(
+        IReadOnlyCollection<Siren> sirens,
+        CancellationToken ct = default) =>
+        // Suivi volontaire : la retenue neutralise ces événements, enregistrés suiveur par suiveur.
+        sirens.Count == 0
+            ? []
+            : await dbContext.FavoriteEvents
+                .Where(evt => sirens.Contains(evt.Siren))
+                .ToListAsync(ct);
 }

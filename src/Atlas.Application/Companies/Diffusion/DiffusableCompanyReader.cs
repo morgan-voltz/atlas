@@ -12,9 +12,15 @@ namespace Atlas.Application.Companies.Diffusion;
 /// vues produites par <see cref="DiffusionPolicy"/> et applique lui-même les capacités de la vue (pièces,
 /// téléchargement), en défense en profondeur des contrôles des handlers.
 /// </summary>
+/// <remarks>
+/// Toute fiche évaluée restreinte est notée dans <see cref="RestrictedSirenObservations"/> (aucune écriture ici : le
+/// job nocturne appelle ce lecteur en parallèle) ; ces observations sont appliquées aux données conservées de tous les
+/// suiveurs en fin de requête (doc 04 §12.5.4).
+/// </remarks>
 internal sealed class DiffusableCompanyReader(
     ICompanyDataProvider provider,
     DiffusionPolicy policy,
+    RestrictedSirenObservations observations,
     ILogger<DiffusableCompanyReader> logger)
 {
     /// <summary>Fiche d'une unité légale, réduite à ce que son niveau de diffusion autorise.</summary>
@@ -24,9 +30,18 @@ internal sealed class DiffusableCompanyReader(
         CancellationToken ct)
     {
         Result<UniteLegale> company = await provider.GetBySirenAsync(siren, credentials, ct);
-        return company.IsFailure
-            ? Result<UniteLegaleDiffusable>.Fail(company.Error!)
-            : Result<UniteLegaleDiffusable>.Ok(policy.Apply(company.Value!));
+        if (company.IsFailure)
+        {
+            return Result<UniteLegaleDiffusable>.Fail(company.Error!);
+        }
+
+        UniteLegaleDiffusable view = policy.Apply(company.Value!);
+        if (view.IsRestricted)
+        {
+            observations.Observe(view.Siren);
+        }
+
+        return Result<UniteLegaleDiffusable>.Ok(view);
     }
 
     /// <summary>

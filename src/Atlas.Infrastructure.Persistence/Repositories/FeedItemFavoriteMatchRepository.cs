@@ -76,4 +76,11 @@ internal sealed class FeedItemFavoriteMatchRepository(AtlasDbContext dbContext)
             .Where(m => !dbContext.CompanyFavorites.Any(favorite =>
                 favorite.UserId == m.UserId && favorite.Siren == m.Siren && favorite.NameSnapshot != null))
             .ExecuteDeleteAsync(ct);
+
+    public Task<int> RemoveForSirensAsync(IReadOnlyCollection<Siren> sirens, CancellationToken ct = default) =>
+        sirens.Count == 0
+            ? Task.FromResult(0)
+            : dbContext.FeedItemFavoriteMatches
+                .Where(m => sirens.Contains(m.Siren))
+                .ExecuteDeleteAsync(ct);
 }

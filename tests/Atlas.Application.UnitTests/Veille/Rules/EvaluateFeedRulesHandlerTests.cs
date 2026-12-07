@@ -1,4 +1,5 @@
 using Atlas.Application.Common.Services;
+using Atlas.Application.Companies.Diffusion;
 using Atlas.Application.Veille.Rules.EvaluateFeedRules;
 using Atlas.Domain.Common;
 using Atlas.Domain.Users;
@@ -8,6 +9,7 @@ using FluentAssertions;
 using MediatR;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using static Atlas.Application.UnitTests.Companies.Diffusion.DiffusionTestKit;
 
 namespace Atlas.Application.UnitTests.Veille.Rules;
 
@@ -31,10 +33,11 @@ public sealed class EvaluateFeedRulesHandlerTests
         _sources.GetActiveAsync(Arg.Any<CancellationToken>()).Returns([]);
     }
 
-    private EvaluateFeedRulesHandler CreateHandler() => new(
+    private EvaluateFeedRulesHandler CreateHandler(DiffusionPolicy? policy = null) => new(
         _rules, _items, _sources, _favoriteMatches, _users, _clock,
         new PerUserSaver(_unitOfWork, _users, NullLogger<PerUserSaver>.Instance), _publisher,
-        NullLogger<EvaluateFeedRulesHandler>.Instance);
+        NullLogger<EvaluateFeedRulesHandler>.Instance,
+        policy ?? Policy());
 
     private static User CreateUser(UserId userId)
     {

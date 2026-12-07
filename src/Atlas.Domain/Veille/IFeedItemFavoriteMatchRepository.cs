@@ -45,4 +45,10 @@ public interface IFeedItemFavoriteMatchRepository
     /// lie un article à un SIREN. Recalculées par le matching dès qu'un nom validé revient. Idempotent.
     /// </summary>
     Task<int> RemoveWithoutValidatedNameAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Supprime immédiatement (hors unité de travail) les mentions de ces SIREN, tous utilisateurs confondus :
+    /// entreprises évaluées en diffusion restreinte, dont aucun suiveur ne garde le nom (doc 04 §12.5.4). Idempotent.
+    /// </summary>
+    Task<int> RemoveForSirensAsync(IReadOnlyCollection<Siren> sirens, CancellationToken ct = default);
 }

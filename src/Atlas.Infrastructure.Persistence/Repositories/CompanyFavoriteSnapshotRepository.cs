@@ -31,4 +31,14 @@ internal sealed class CompanyFavoriteSnapshotRepository(AtlasDbContext dbContext
             .Select(favorite => favorite.UserId)
             .Distinct()
             .ToListAsync(ct);
+
+    public async Task<IReadOnlyList<CompanyFavoriteSnapshot>> GetBySirensAsync(
+        IReadOnlyCollection<Siren> sirens,
+        CancellationToken ct = default) =>
+        // Suivi volontaire : la retenue de l'identité modifie ces clichés.
+        sirens.Count == 0
+            ? []
+            : await dbContext.CompanyFavoriteSnapshots
+                .Where(snap => sirens.Contains(snap.Siren))
+                .ToListAsync(ct);
 }

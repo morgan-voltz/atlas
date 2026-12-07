@@ -108,7 +108,7 @@ public class SearchCompaniesByNameHandlerTests
         var handler = new SearchCompaniesByNameHandler(
             _credentials,
             _crypto,
-            new DiffusableCompanyReader(_provider, Policy(), logger),
+            new DiffusableCompanyReader(_provider, Policy(), new RestrictedSirenObservations(), logger),
             Substitute.For<MediatR.IPublisher>());
 
         await handler.Handle(new SearchCompaniesByNameQuery(Guid.NewGuid(), "dupont jean"), CancellationToken.None);

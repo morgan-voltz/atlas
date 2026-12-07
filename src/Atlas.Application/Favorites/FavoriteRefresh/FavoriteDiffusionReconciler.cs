@@ -18,10 +18,14 @@ namespace Atlas.Application.Favorites.FavoriteRefresh;
 /// cliché sans identité si restreinte ; événements d'une entreprise restreinte neutralisés ; alertes sans
 /// valeurs.</item>
 /// <item>Entreprise non réévaluable (compte INPI absent ou refusé, SIREN introuvable, échecs transitoires au-delà de
-/// <see cref="MaxEvaluationAge"/>) : nom retiré et identité du cliché retenue — rien n'est détruit, tout revient sans
-/// alerte quand l'évaluation redevient possible ; événements et mentions sont masqués par les gardes de lecture.</item>
+/// <see cref="MaxEvaluationAge"/>) : nom retiré et identité du cliché retenue, qui reviennent sans alerte quand
+/// l'évaluation redevient possible ; les événements restent en base, affichés neutres par la garde de lecture.</item>
 /// <item>Mentions : supprimées dès qu'elles ne visent plus un favori au nom validé
-/// (<see cref="PurgeMentionsWithoutValidatedNameAsync"/>, après l'enregistrement des noms).</item>
+/// (<see cref="PurgeMentionsWithoutValidatedNameAsync"/>, après l'enregistrement des noms) — y compris pour un favori
+/// non réévaluable. Au retour du nom, le matching ne recalcule que celles des 30 derniers jours (sa fenêtre) : les
+/// plus anciennes sont perdues.</item>
+/// <item>Une évaluation « restreinte » vaut pour <b>tous</b> les suiveurs du SIREN : en fin de traitement, les
+/// observations du lecteur sont appliquées à chacun par <see cref="StoredIdentityWithholder"/>.</item>
 /// </list>
 /// </remarks>
 internal sealed class FavoriteDiffusionReconciler(
@@ -112,8 +116,9 @@ internal sealed class FavoriteDiffusionReconciler(
     }
 
     /// <summary>
-    /// Favori non réévaluable : nom retiré, identité du cliché retenue. Événements et mentions ne sont pas détruits
-    /// (gardes de lecture). Renvoie <c>true</c> si quelque chose a été retiré.
+    /// Favori non réévaluable (ou entreprise évaluée restreinte pour un autre suiveur) : nom retiré, identité du
+    /// cliché retenue. Les événements ne sont pas touchés ici ; les mentions sont purgées ensuite faute de nom validé.
+    /// Renvoie <c>true</c> si quelque chose a été retiré.
     /// </summary>
     public static bool Withhold(CompanyFavorite favorite, CompanyFavoriteSnapshot? snapshot)
     {
@@ -125,6 +130,27 @@ internal sealed class FavoriteDiffusionReconciler(
     }
 
     /// <summary>
+    /// Neutralise des événements déjà enregistrés d'une entreprise restreinte (libellés de
+    /// <see cref="FavoriteEventTexts.Neutral"/>). Renvoie le nombre d'événements modifiés.
+    /// </summary>
+    public static int Neutralize(IEnumerable<FavoriteEvent> favoriteEvents)
+    {
+        ArgumentNullException.ThrowIfNull(favoriteEvents);
+
+        int neutralized = 0;
+        foreach (FavoriteEvent favoriteEvent in favoriteEvents)
+        {
+            (string title, string? summary) = FavoriteEventTexts.Neutral(favoriteEvent);
+            if (favoriteEvent.Neutralize(title, summary))
+            {
+                neutralized++;
+            }
+        }
+
+        return neutralized;
+    }
+
+    /// <summary>
     /// Supprime les mentions qui ne visent plus un favori au nom validé (à appeler après l'enregistrement).
     /// </summary>
     public Task<int> PurgeMentionsWithoutValidatedNameAsync(CancellationToken ct) =>
@@ -132,11 +158,7 @@ internal sealed class FavoriteDiffusionReconciler(
 
     private async Task NeutralizeEventsAsync(UserId userId, Siren siren, CancellationToken ct)
     {
-        foreach (FavoriteEvent favoriteEvent in await events.GetForUserAndSirenAsync(userId, siren, ct))
-        {
-            (string title, string? summary) = FavoriteEventTexts.Neutral(favoriteEvent);
-            favoriteEvent.Neutralize(title, summary);
-        }
+        Neutralize(await events.GetForUserAndSirenAsync(userId, siren, ct));
     }
 }
 

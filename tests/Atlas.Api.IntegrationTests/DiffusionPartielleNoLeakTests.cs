@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Atlas.Application.Favorites.FavoriteRefresh;
 using Atlas.Application.Favorites.PollBodacc;
+using Atlas.Application.Veille.MatchFavoritesInFeedItems;
 using Atlas.Domain.Bodacc;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Favorites;
@@ -42,6 +43,14 @@ public sealed class DiffusionPartielleNoLeakTests(AtlasApiFactory factory)
     private const string Pm = "000000026";
     private const string Diffusible = "000000034";
     private const string EiActeId = "acte-zz-1";
+
+    // SIREN propres aux scénarios de propagation (base partagée par la collection) : aucun autre test ne les suit.
+    private const string LeakedShapeEi = "000000075";
+    private const string StrictEi = "000000083";
+    private const string Opposable = "000000067";
+    private const string OpposableName = "ZZOPPOSABLE";
+    private const string StatusChangeEi = "000000059";
+    private const string StatusChangeName = "ZZDUPONTEI";
     private static readonly string[] Sentinels = ["ZZSENTINELLE", "ZZRUE", "ZZDIRIGEANT"];
     private static readonly byte[] PdfBytes = Encoding.ASCII.GetBytes("%PDF-1.7\n%atlas-test\n%%EOF");
 
@@ -186,6 +195,157 @@ public sealed class DiffusionPartielleNoLeakTests(AtlasApiFactory factory)
         (await client.GetStringAsync("/companies?name=zz")).Should().NotContain(Diffusible);
     }
 
+    [Fact]
+    public async Task The_shape_that_leaked_is_masked()
+    {
+        // Variante réellement servie le 06/12 par l'ancien adaptateur : bloc personnePhysique sans clé personneMorale,
+        // nom dans identite.entrepreneur, forme juridique 1000, sans adresse (doc 04 §12.5.5).
+        await using WebApplicationFactory<Program> host = Host(new CapturingLogSink());
+        StubRegistry(eiNaf: "4322A");
+        Json($"/companies/{LeakedShapeEi}", $$"""
+            { "siren": "{{LeakedShapeEi}}", "formality": { "diffusionINSEE": "P", "content": {
+              "personnePhysique": { "identite": {
+                "entrepreneur": { "descriptionPersonne": { "nom": "ZZSENTINELLE", "prenoms": ["ZZPRENOM"] } },
+                "formeJuridique": "1000" } } } } }
+            """);
+        (HttpClient client, _) = await ConnectedClientAsync(host);
+
+        string sheet = await client.GetStringAsync($"/companies/{LeakedShapeEi}");
+
+        AssertNoSentinel(sheet);
+        JsonElement company = JsonDocument.Parse(sheet).RootElement;
+        company.GetProperty("formeJuridique").GetString().Should().Be("1000");
+        company.GetProperty("diffusion").GetProperty("niveau").GetString().Should().Be("IdentiteMasquee");
+        company.GetProperty("diffusion").GetProperty("typePersonne").GetString().Should().Be("Physique");
+        (await client.GetAsync($"/companies/{LeakedShapeEi}/report.pdf")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Strict_mode_sends_no_alert_for_a_company_reduced_to_its_siren()
+    {
+        // Seuls SIREN et statut sont diffusés : dire qu'un champ masqué (activité) a changé en diffuserait déjà une
+        // information. Le cliché suit forme et activité sans alerte (aucune alerte parasite à une bascule de mode).
+        await using WebApplicationFactory<Program> host = Host(new CapturingLogSink(), mode: "Stricte");
+        StubStrictEi(naf: "4322A");
+        (HttpClient client, Guid userId) = await ConnectedClientAsync(host);
+        (await client.PostAsJsonAsync("/favorites/companies", new { siren = StrictEi }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        await SendAsync(host, new RefreshFavoritesCommand());
+        StubStrictEi(naf: "4321A");
+        await SendAsync(host, new RefreshFavoritesCommand());
+
+        factory.Emails.FavoriteChanges.Should().NotContain(email => email.Siren == StrictEi);
+        (await client.GetStringAsync("/feed/timeline?pageSize=50")).Should().NotContain("NafCode");
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+        var userKey = new UserId(userId);
+        CompanyFavoriteSnapshot snapshot = await db.CompanyFavoriteSnapshots.SingleAsync(s => s.UserId == userKey);
+        snapshot.NafCode.Should().Be("4321A", "le cliché suit l'activité, quel que soit le mode");
+        snapshot.IdentityWithheld.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task An_opposition_added_to_the_local_list_is_applied_to_stored_data_at_restart()
+    {
+        // Opposition (art. 21 RGPD) adressée à Atlas pour une entreprise que le registre dit diffusible : l'exploitant
+        // ajoute le SIREN à la liste et redémarre. Avant toute requête, les données conservées de tous ses suiveurs
+        // sont retenues ; les jobs n'en recréent pas (doc 04 §12.5.4-5).
+        StubOpposable();
+        string email;
+        Guid userId;
+        await using (WebApplicationFactory<Program> before = Host(new CapturingLogSink()))
+        {
+            HttpClient client;
+            (client, userId, email) = await ConnectedClientWithEmailAsync(before);
+            (await client.PostAsJsonAsync("/favorites/companies", new { siren = Opposable }))
+                .StatusCode.Should().Be(HttpStatusCode.NoContent);
+            await SendAsync(before, new RefreshFavoritesCommand());
+            await SeedArticleAsync(before, new UserId(userId), $"{OpposableName} lève des fonds");
+            await SeedEventAsync(before, new UserId(userId), Opposable, $"Mise à jour de {OpposableName}");
+            await SendAsync(before, new MatchFavoritesInFeedItemsCommand());
+            (await client.GetStringAsync("/favorites/companies"))
+                .Should().Contain(OpposableName, "témoin : nom validé");
+            (await client.GetStringAsync("/feed/timeline?pageSize=50"))
+                .Should().Contain($"\"name\":\"{OpposableName}\"");
+        }
+
+        var bodacc = new FakeBodacc();
+        bodacc.Announce(Opposable, $"Commerçant : {OpposableName}, 1 RUE ZZOPPOSITION, Nantes");
+        await using WebApplicationFactory<Program> after = Host(
+            new CapturingLogSink(),
+            bodacc: bodacc,
+            configure: builder => builder.UseSetting("Diffusion:SirensRestreints:0", Opposable));
+        HttpClient opposed = await LoginAsync(after, email);
+
+        // Données conservées retenues au démarrage, avant toute lecture de la fiche et tout job.
+        var userKey = new UserId(userId);
+        await using (AsyncServiceScope scope = after.Services.CreateAsyncScope())
+        {
+            AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+            (await db.CompanyFavorites.SingleAsync(f => f.UserId == userKey)).NameSnapshot.Should().BeNull();
+            (await db.CompanyFavoriteSnapshots.SingleAsync(s => s.UserId == userKey))
+                .IdentityWithheld.Should().BeTrue();
+            (await db.FavoriteEvents.SingleAsync(e => e.UserId == userKey))
+                .Title.Should().Be($"Mise à jour de {Opposable}");
+            (await db.FeedItemFavoriteMatches.CountAsync(m => m.UserId == userKey)).Should().Be(0);
+        }
+
+        // Les jobs ne recréent ni nom, ni extrait BODACC, ni mention.
+        await SendAsync(after, new PollBodaccForFavoritesCommand());
+        await SendAsync(after, new MatchFavoritesInFeedItemsCommand());
+
+        (await opposed.GetStringAsync("/favorites/companies")).Should().NotContain(OpposableName);
+        (await opposed.GetStringAsync("/favorites/companies/export")).Should().NotContain(OpposableName);
+        string timeline = await opposed.GetStringAsync("/feed/timeline?pageSize=50");
+        timeline.Should().NotContain($"\"name\":\"{OpposableName}\"").And.NotContain($"Mise à jour de {OpposableName}")
+            .And.NotContain("ZZOPPOSITION").And.Contain($"BODACC : Vente — {Opposable}");
+        await using (AsyncServiceScope scope = after.Services.CreateAsyncScope())
+        {
+            AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+            (await db.FavoriteEvents.Where(e => e.UserId == userKey).Select(e => e.Summary).ToListAsync())
+                .Should().OnlyContain(summary => summary == null || !summary.Contains("ZZOPPOSITION"));
+            (await db.FeedItemFavoriteMatches.CountAsync(m => m.UserId == userKey)).Should().Be(0);
+        }
+    }
+
+    [Fact]
+    public async Task A_restriction_seen_by_a_live_read_is_applied_to_every_follower_at_once()
+    {
+        // L'entrepreneur s'oppose : le registre passe de « O » à « P ». Dès qu'une fiche le lit (ici celle d'un autre
+        // utilisateur), aucun suiveur ne garde son nom, et le matching ne lie plus d'article à son SIREN — sans
+        // attendre le job nocturne ni la réévaluation de chaque suiveur avec son propre compte INPI (doc 04 §12.5.4).
+        await using WebApplicationFactory<Program> host = Host(new CapturingLogSink());
+        StubStatusChange("O");
+        (HttpClient alice, _) = await ConnectedClientAsync(host);
+        (HttpClient bob, Guid bobId) = await ConnectedClientAsync(host);
+        foreach (HttpClient follower in new[] { alice, bob })
+        {
+            (await follower.PostAsJsonAsync("/favorites/companies", new { siren = StatusChangeEi }))
+                .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        await SendAsync(host, new RefreshFavoritesCommand());
+        (await bob.GetStringAsync("/favorites/companies")).Should().Contain(StatusChangeName, "témoin : nom validé");
+
+        StubStatusChange("P");
+        JsonElement sheet = await alice.GetFromJsonAsync<JsonElement>($"/companies/{StatusChangeEi}");
+        sheet.GetProperty("denomination").ValueKind.Should().Be(JsonValueKind.Null);
+
+        await SeedArticleAsync(host, new UserId(bobId), $"{StatusChangeName} condamné pour travail dissimulé");
+        await SendAsync(host, new MatchFavoritesInFeedItemsCommand());
+
+        (await bob.GetStringAsync("/favorites/companies")).Should().NotContain(StatusChangeName);
+        (await alice.GetStringAsync("/favorites/companies")).Should().NotContain(StatusChangeName);
+        (await bob.GetStringAsync("/feed/timeline?pageSize=50")).Should().NotContain($"\"siren\":\"{StatusChangeEi}\"");
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+        Siren siren = Siren.Create(StatusChangeEi).Value;
+        (await db.CompanyFavoriteSnapshots.Where(s => s.Siren == siren).Select(s => s.IdentityWithheld).ToListAsync())
+            .Should().Equal(true, true);
+        (await db.FeedItemFavoriteMatches.CountAsync(m => m.Siren == siren)).Should().Be(0);
+    }
+
     [Theory]
     [InlineData("Diffusion:Mode", "Strcte")]
     [InlineData("Diffusion:Mode", "")]
@@ -206,7 +366,8 @@ public sealed class DiffusionPartielleNoLeakTests(AtlasApiFactory factory)
     private WebApplicationFactory<Program> Host(
         CapturingLogSink logs,
         string? mode = null,
-        Action<IWebHostBuilder>? configure = null) =>
+        Action<IWebHostBuilder>? configure = null,
+        FakeBodacc? bodacc = null) =>
         factory.WithWebHostBuilder(builder =>
         {
             if (mode is not null)
@@ -219,9 +380,48 @@ public sealed class DiffusionPartielleNoLeakTests(AtlasApiFactory factory)
             {
                 services.AddSingleton<ILogEventSink>(logs);
                 services.RemoveAll<IBodaccProvider>();
-                services.AddSingleton<IBodaccProvider>(new SentinelBodacc());
+                services.AddSingleton<IBodaccProvider>(bodacc ?? FakeBodacc.WithSentinel());
             });
         });
+
+    /// <summary>
+    /// Entrepreneur individuel en diffusion partielle suivi en mode strict ; activité <paramref name="naf"/>.
+    /// </summary>
+    private void StubStrictEi(string naf) =>
+        Json($"/companies/{StrictEi}", $$"""
+            {
+              "siren": "{{StrictEi}}",
+              "formality": { "diffusionINSEE": "P", "typePersonne": "P", "content": { "personnePhysique": {
+                "identite": {
+                  "entrepreneur": { "descriptionPersonne": { "nom": "ZZSENTINELLE" } },
+                  "entreprise": { "formeJuridique": "1000" } },
+                "entreprise": { "activitePrincipale": { "codeNAF": "{{naf}}" } } } } }
+            }
+            """);
+
+    /// <summary>Entreprise diffusible (« O ») qui fera l'objet d'une opposition adressée à Atlas.</summary>
+    private void StubOpposable() =>
+        Json($"/companies/{Opposable}", $$"""
+            {
+              "siren": "{{Opposable}}",
+              "formality": { "diffusionINSEE": "O", "typePersonne": "M", "content": { "personneMorale": {
+                "identite": { "entreprise": { "denomination": "{{OpposableName}}", "formeJuridique": "5710" } },
+                "adresseEntreprise": {
+                  "adresse": { "numVoie": "1", "voie": "ZZOPPOSITION", "commune": "Nantes" } } } } }
+            }
+            """);
+
+    /// <summary>Entrepreneur individuel dont le statut de diffusion passe de « O » à « P ».</summary>
+    private void StubStatusChange(string statut) =>
+        Json($"/companies/{StatusChangeEi}", $$"""
+            {
+              "siren": "{{StatusChangeEi}}",
+              "formality": { "diffusionINSEE": "{{statut}}", "typePersonne": "P", "content": { "personnePhysique": {
+                "identite": {
+                  "entrepreneur": { "descriptionPersonne": { "nom": "{{StatusChangeName}}" } },
+                  "entreprise": { "formeJuridique": "1000" } } } } }
+            }
+            """);
 
     /// <summary>INPI simulé : EI « P », PM « P », entreprise « O », page de recherche, pièces et PDF.</summary>
     private void StubRegistry(string eiNaf)
@@ -324,18 +524,23 @@ public sealed class DiffusionPartielleNoLeakTests(AtlasApiFactory factory)
 
     private async Task<(HttpClient Client, Guid UserId)> ConnectedClientAsync(WebApplicationFactory<Program> host)
     {
-        HttpClient client = host.CreateClient();
+        (HttpClient client, Guid userId, _) = await ConnectedClientWithEmailAsync(host);
+        return (client, userId);
+    }
+
+    private async Task<(HttpClient Client, Guid UserId, string Email)> ConnectedClientWithEmailAsync(
+        WebApplicationFactory<Program> host)
+    {
+        HttpClient anonymous = host.CreateClient();
         string email = $"diffusion-{Guid.NewGuid():N}@example.com";
 
-        (await client.PostAsJsonAsync("/auth/register", new { email, password = Password }))
+        (await anonymous.PostAsJsonAsync("/auth/register", new { email, password = Password }))
             .StatusCode.Should().Be(HttpStatusCode.OK);
         Guid userId = factory.Emails.LastUserId;
         string token = Uri.EscapeDataString(factory.Emails.LastVerificationToken!);
-        (await client.GetAsync($"/auth/verify-email?userId={userId}&token={token}"))
+        (await anonymous.GetAsync($"/auth/verify-email?userId={userId}&token={token}"))
             .StatusCode.Should().Be(HttpStatusCode.OK);
-        HttpResponseMessage login = await client.PostAsJsonAsync("/auth/login", new { email, password = Password });
-        string accessToken = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString()!;
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        HttpClient client = await LoginAsync(host, email);
 
         factory.Inpi
             .Given(Request.Create().WithPath("/sso/login").UsingPost())
@@ -344,24 +549,77 @@ public sealed class DiffusionPartielleNoLeakTests(AtlasApiFactory factory)
         (await client.PostAsJsonAsync("/inpi/connection", new { username = "diffusion-inpi", password = "inpi-pass" }))
             .StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        return (client, userId);
+        return (client, userId, email);
+    }
+
+    private static async Task<HttpClient> LoginAsync(WebApplicationFactory<Program> host, string email)
+    {
+        HttpClient client = host.CreateClient();
+        HttpResponseMessage login = await client.PostAsJsonAsync("/auth/login", new { email, password = Password });
+        login.StatusCode.Should().Be(HttpStatusCode.OK);
+        JsonElement tokens = await login.Content.ReadFromJsonAsync<JsonElement>();
+        string accessToken = tokens.GetProperty("accessToken").GetString()!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        return client;
+    }
+
+    /// <summary>Article public d'une source suivie par l'utilisateur.</summary>
+    private static async Task SeedArticleAsync(WebApplicationFactory<Program> host, UserId userId, string title)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        FeedSource source = FeedSource.Create(
+            "Presse", $"https://leak.test/{Guid.NewGuid():N}/feed", FeedSourceType.Rss, TimeSpan.FromMinutes(30), now)
+            .Value!;
+        await db.FeedSources.AddAsync(source);
+        await db.FeedItems.AddAsync(
+            FeedItem.Create(source.Id, title, $"https://leak.test/{Guid.NewGuid():N}", null, now, null, now));
+        await db.VeilleSubscriptions.AddAsync(VeilleSubscription.Create(userId, source.Id, now));
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Événement F-019 écrit pendant que le nom était validé.</summary>
+    private static async Task SeedEventAsync(
+        WebApplicationFactory<Program> host,
+        UserId userId,
+        string siren,
+        string title)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+        AtlasDbContext db = scope.ServiceProvider.GetRequiredService<AtlasDbContext>();
+        await db.FavoriteEvents.AddAsync(FavoriteEvent.Record(
+            userId, Siren.Create(siren).Value, FavoriteEventType.RneChanged, title, "Champ modifié : Adresse.",
+            DateTimeOffset.UtcNow.AddDays(-2)));
+        await db.SaveChangesAsync();
     }
 
     private static void AssertNoSentinel(string text) =>
         text.Should().NotContainAny(Sentinels, "aucune identité d'une entreprise en diffusion partielle ne doit sortir");
 
-    /// <summary>BODACC simulé : une annonce par SIREN de test, dont l'extrait nomme le commerçant.</summary>
-    private sealed class SentinelBodacc : IBodaccProvider
+    /// <summary>BODACC simulé : une annonce par SIREN annoncé, dont l'extrait nomme le commerçant.</summary>
+    private sealed class FakeBodacc : IBodaccProvider
     {
+        private readonly ConcurrentDictionary<string, string> _excerpts = new();
+
+        public static FakeBodacc WithSentinel()
+        {
+            var bodacc = new FakeBodacc();
+            bodacc.Announce(Ei, "Commerçant : ZZSENTINELLE ZZPRENOM, 12 RUE ZZRUE, Lyon");
+            return bodacc;
+        }
+
+        public void Announce(string siren, string excerpt) => _excerpts[siren] = excerpt;
+
         public Task<Result<IReadOnlyList<BodaccAnnouncement>>> GetAnnouncementsAsync(
             Siren siren,
             DateTimeOffset since,
             int limit,
             CancellationToken ct = default)
         {
-            IReadOnlyList<BodaccAnnouncement> announcements = siren.Value == Ei
-                ? [new BodaccAnnouncement($"ZZ-{Guid.NewGuid():N}", DateTimeOffset.UtcNow.AddDays(-1), "Vente", null,
-                    "Commerçant : ZZSENTINELLE ZZPRENOM, 12 RUE ZZRUE, Lyon")]
+            IReadOnlyList<BodaccAnnouncement> announcements = _excerpts.TryGetValue(siren.Value, out string? excerpt)
+                ? [new BodaccAnnouncement(
+                    $"ZZ-{Guid.NewGuid():N}", DateTimeOffset.UtcNow.AddDays(-1), "Vente", null, excerpt)]
                 : [];
             return Task.FromResult(Result<IReadOnlyList<BodaccAnnouncement>>.Ok(announcements));
         }
