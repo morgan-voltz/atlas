@@ -309,8 +309,7 @@ internal sealed class RunBulkDownloadHandler(
             notice.Append("- ").Append(siren.Value).Append(" : ").AppendLine(reason switch
             {
                 BulkExclusion.DiffusionRestreinte =>
-                    "diffusion restreinte (statut de diffusion partielle ou non communiqué) ; "
-                    + "seul le SIREN est diffusé.",
+                    "documents non inclus — diffusion restreinte (statut de diffusion partielle ou non communiqué).",
                 _ => "introuvable au Registre national des entreprises.",
             });
         }

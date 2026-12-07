@@ -466,7 +466,9 @@ public class BulkDownloadHandlersTests
             SirenIs(EiSiren.Value), Arg.Any<CompanyAttachment>(), Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>());
         ZipEntries(captured()).Should().BeEquivalentTo($"{Siren1}/acte-1.pdf", "LISEZMOI.txt");
         string notice = ZipText(captured(), "LISEZMOI.txt");
-        notice.Should().Contain($"{EiSiren.Value} : diffusion restreinte").And.NotContain(Sentinel);
+        notice.Should().Contain($"{EiSiren.Value} : documents non inclus — diffusion restreinte")
+            .And.NotContain(Sentinel)
+            .And.NotContain("seul le SIREN", "une personne morale restreinte garde son nom en mode minimal");
         logger.Messages(LogLevel.Warning).Should().Contain(message => message.Contains(EiSiren.Value, StringComparison.Ordinal));
         logger.Entries.Should().NotContain(entry => entry.Message.Contains(Sentinel, StringComparison.Ordinal));
     }

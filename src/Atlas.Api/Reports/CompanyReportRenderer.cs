@@ -208,8 +208,9 @@ public static class CompanyReportRenderer
     };
 
     /// <summary>
-    /// Mention d'une entreprise en diffusion restreinte. Elle n'affirme pas la cause : un statut partiel peut venir
-    /// d'une opposition de la personne comme d'une mesure de sécurité du siège (art. R. 123-232-1 C. com.).
+    /// Mention d'une entreprise en diffusion restreinte. Elle n'affirme pas la cause : l'opposition peut porter sur
+    /// l'identité de la personne (al. 2 de l'art. R. 123-232-1 C. com.) ou sur le siège ou un établissement
+    /// (al. 3). Les textes « entrepreneur individuel » ne dépendent que du type de personne lu au registre.
     /// </summary>
     private static string? RestrictionNotice(CompanyDto company)
     {

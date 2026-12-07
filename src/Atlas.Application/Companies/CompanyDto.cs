@@ -35,8 +35,9 @@ public sealed record DirigeantDto(string Nom, string? Qualite);
 /// <param name="Niveau">« FicheComplete », « AdresseMasquee », « IdentiteMasquee » ou « SirenSeul ».</param>
 /// <param name="TypePersonne">« Physique », « Morale » ou « Inconnu » ; <c>null</c> si masqué (mode strict).</param>
 /// <param name="MaskedFields">
-/// Chemins JSON des champs masqués (<c>denomination</c>, <c>adresse.line</c>, <c>dirigeants</c>…) : distingue un champ
-/// masqué d'un champ absent du registre.
+/// Chemins JSON des catégories retenues par le niveau appliqué (<c>denomination</c>, <c>adresse.line</c>,
+/// <c>dirigeants</c>…), qu'une valeur existe ou non au registre (leur existence n'est pas révélée). Un champ vide
+/// hors de cette liste est absent du registre.
 /// </param>
 /// <param name="DocumentsListable">Liste des pièces disponible (type et date, libellés neutres hors fiche
 /// complète).</param>
