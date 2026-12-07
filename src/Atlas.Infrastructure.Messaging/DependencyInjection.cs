@@ -14,6 +14,11 @@ namespace Atlas.Infrastructure.Messaging;
 
 public static class DependencyInjection
 {
+    // Libellés des plateformes push dans les journaux et les erreurs des clients HTTP.
+    private const string FcmPlatform = "FCM";
+    private const string ApnsPlatform = "APNs";
+    private const string WnsPlatform = "WNS";
+
     public static IServiceCollection AddMessagingInfrastructure(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -44,8 +49,11 @@ public static class DependencyInjection
 
         // ── Push (F-020) ──────────────────────────────────────────────────────────────
         // Chaque plateforme configurée enregistre son IPlatformPushDispatcher ;
-        // CompositeNotificationDispatcher fan-out vers tous. En l'absence de
+        // CompositeNotificationDispatcher les appelle l'un après l'autre. En l'absence de
         // plateforme configurée : fallback LoggingNotificationDispatcher (dev).
+        // Sécurité (docs/17 §14) : un client HTTP nommé par usage (PushHttpClients), durci (aucune
+        // redirection, journalisation HTTP sans URL) ; les clients d'envoi n'émettent que vers les
+        // destinations de leur plateforme (PushEndpoints), où partent leurs identifiants.
 
         services.Configure<FcmOptions>(configuration.GetSection(FcmOptions.SectionName));
         services.Configure<ApnsOptions>(configuration.GetSection(ApnsOptions.SectionName));
@@ -66,47 +74,62 @@ public static class DependencyInjection
 
         if (fcmEnabled)
         {
-            services.AddHttpClient<IFcmAccessTokenProvider, FcmAccessTokenProvider>((_, client) =>
-            {
-                client.Timeout = TimeSpan.FromSeconds(fcm.TimeoutSeconds);
-            });
+            services
+                .AddHttpClient<IFcmAccessTokenProvider, FcmAccessTokenProvider>(
+                    PushHttpClients.FcmToken,
+                    (_, client) => client.Timeout = TimeSpan.FromSeconds(fcm.TimeoutSeconds))
+                .HardenForPush(FcmPlatform);
 
-            services.AddHttpClient<IPlatformPushDispatcher, FcmNotificationDispatcher>((provider, client) =>
-            {
-                FcmOptions runtime = provider.GetRequiredService<IOptions<FcmOptions>>().Value;
-                client.BaseAddress = new Uri("https://fcm.googleapis.com");
-                client.Timeout = TimeSpan.FromSeconds(runtime.TimeoutSeconds);
-            });
+            services
+                .AddHttpClient<IPlatformPushDispatcher, FcmNotificationDispatcher>(
+                    PushHttpClients.Fcm,
+                    (provider, client) =>
+                    {
+                        FcmOptions runtime = provider.GetRequiredService<IOptions<FcmOptions>>().Value;
+                        client.BaseAddress = PushEndpoints.FcmBaseAddress;
+                        client.Timeout = TimeSpan.FromSeconds(runtime.TimeoutSeconds);
+                    })
+                .HardenForPush(FcmPlatform)
+                .RestrictToPushEndpoints(FcmPlatform, PushEndpoints.IsFcm);
         }
 
         if (apnsEnabled)
         {
             services.AddSingleton<IApnsAccessTokenProvider, ApnsAccessTokenProvider>();
 
-            services.AddHttpClient<IPlatformPushDispatcher, ApnsNotificationDispatcher>((provider, client) =>
-            {
-                ApnsOptions runtime = provider.GetRequiredService<IOptions<ApnsOptions>>().Value;
-                client.BaseAddress = new Uri(runtime.UseSandbox
-                    ? "https://api.sandbox.push.apple.com"
-                    : "https://api.push.apple.com");
-                client.Timeout = TimeSpan.FromSeconds(runtime.TimeoutSeconds);
-                client.DefaultRequestVersion = HttpVersion.Version20;
-                client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrHigher;
-            });
+            services
+                .AddHttpClient<IPlatformPushDispatcher, ApnsNotificationDispatcher>(
+                    PushHttpClients.Apns,
+                    (provider, client) =>
+                    {
+                        ApnsOptions runtime = provider.GetRequiredService<IOptions<ApnsOptions>>().Value;
+                        client.BaseAddress = runtime.UseSandbox
+                            ? PushEndpoints.ApnsSandboxBaseAddress
+                            : PushEndpoints.ApnsBaseAddress;
+                        client.Timeout = TimeSpan.FromSeconds(runtime.TimeoutSeconds);
+                        client.DefaultRequestVersion = HttpVersion.Version20;
+                        client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrHigher;
+                    })
+                .HardenForPush(ApnsPlatform)
+                .RestrictToPushEndpoints(ApnsPlatform, PushEndpoints.IsApns);
         }
 
         if (wnsEnabled)
         {
-            services.AddHttpClient<IWnsAccessTokenProvider, WnsAccessTokenProvider>((_, client) =>
-            {
-                client.Timeout = TimeSpan.FromSeconds(wns.TimeoutSeconds);
-            });
+            services
+                .AddHttpClient<IWnsAccessTokenProvider, WnsAccessTokenProvider>(
+                    PushHttpClients.WnsToken,
+                    (_, client) => client.Timeout = TimeSpan.FromSeconds(wns.TimeoutSeconds))
+                .HardenForPush(WnsPlatform);
 
-            // L'URL du push WNS est l'ChannelUri de chaque device — pas de BaseAddress partagée.
-            services.AddHttpClient<IPlatformPushDispatcher, WnsNotificationDispatcher>((_, client) =>
-            {
-                client.Timeout = TimeSpan.FromSeconds(wns.TimeoutSeconds);
-            });
+            // L'URL du push WNS est le ChannelUri de chaque device — pas de BaseAddress partagée ; seul le domaine
+            // notify.windows.com est joignable (le jeton d'accès WNS du serveur part dans l'en-tête Authorization).
+            services
+                .AddHttpClient<IPlatformPushDispatcher, WnsNotificationDispatcher>(
+                    PushHttpClients.Wns,
+                    (_, client) => client.Timeout = TimeSpan.FromSeconds(wns.TimeoutSeconds))
+                .HardenForPush(WnsPlatform)
+                .RestrictToPushEndpoints(WnsPlatform, PushEndpoints.IsWns);
         }
 
         if (fcmEnabled || apnsEnabled || wnsEnabled)

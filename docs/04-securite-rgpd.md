@@ -4,7 +4,7 @@
 > **Disclaimer** : ce document est rédigé par un dev pour un dev. Il pose 90% du chemin technique et conceptuel. Avant la mise en production avec de vrais utilisateurs payants, **une revue par un avocat data privacy est fortement recommandée** (compter 500–1500€ pour une analyse complète + rédaction des CGU/politique de confidentialité).
 
 **Version** : 1.1
-**Date de dernière mise à jour** : 6 décembre 2026 (révocation des sessions à l'effacement, §5.4.3 et §8.1)
+**Date de dernière mise à jour** : 6 décembre 2026 (révocation des sessions à l'effacement, §5.4.3 et §8.1 ; notifications push : SSRF WNS et journaux HTTP, §5.5 et §5.7)
 
 ---
 
@@ -277,7 +277,7 @@ Si plusieurs services backend communiquent (futur) : **mTLS** (mutual TLS), où 
 | **A07 — Auth Failures** | Argon2id, 2FA, lockout après 5 échecs de mot de passe (le second facteur n'est freiné que par le rate limiting par IP, sans limite par compte : dette, `docs/17` §15), captcha si nécessaire |
 | **A08 — Software Integrity Failures** | Signature des packages NuGet, supply chain verification |
 | **A09 — Logging & Monitoring Failures** | Serilog structuré, alerting, audit trail |
-| **A10 — SSRF** | Validation stricte des URLs externes, allowlist plutôt que blocklist |
+| **A10 — SSRF** | Validation stricte des URLs externes, allowlist plutôt que blocklist. Push (F-020, `docs/17` §14) : un ChannelUri WNS n'est accepté et ne reçoit le jeton d'accès WNS du serveur que s'il est en `https` sur `notify.windows.com` ou l'un de ses sous-domaines (règle Microsoft), hôte en ASCII, sans IP littérale, port exotique ni identifiants ; chaque client HTTP du push n'émet que vers les hôtes de son service et ne suit aucune redirection |
 
 ### 5.6 Headers de sécurité HTTP
 
@@ -308,6 +308,7 @@ Règles :
 - Logger les **IDs**, jamais les valeurs sensibles
 - Masquer automatiquement les emails, téléphones, IPs (utilisable en Serilog Enricher custom)
 - Aucun mot de passe, token, ou credential dans les logs (même temporaire pour debug)
+- **URL sortantes porteuses de secrets** : la journalisation par défaut d'`IHttpClientFactory` écrit l'URI de chaque requête (niveau `Information`, portée comprise ; .NET ne masque que la requête de l'URL, et un interrupteur global lève ce masquage). Un client dont le chemin ou l'URL porte un secret — push APNs (`/3/device/{token}`), ChannelUri WNS — retire ces journaux (`RemoveAllLoggers`) et journalise l'hôte seul (`PushHttpClientLogger`, `docs/17` §14). Un filtre de niveau ne suffit pas : Serilog (`UseSerilog`) ignore les filtres Microsoft.Extensions.Logging. Limite : la **trace** d'activité `System.Net.Http` (`url.full`) garde le chemin de l'URL (seule la requête est masquée), donc le token APNs ; rien n'est exporté aujourd'hui (aucun projet ne référence OpenTelemetry), mais le jour où un traçage HTTP sortant sera activé, réécrire `url.full` pour les hôtes push (`docs/17` §14, « Limites »)
 - Rétention courte (90 jours par défaut)
 - Logs eux-mêmes chiffrés au repos si possible
 

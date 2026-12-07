@@ -49,6 +49,8 @@ tests {
 docs {
   F-020 — Enregistre un device pour les notifications push.
   Plateformes : `FcmAndroid`, `ApnsIos`, `WindowsWns`, `MacOsApns`.
+  Forme du token vérifiée selon la plateforme (docs/17 §14) : WNS = ChannelUri https sur notify.windows.com
+  (ou un sous-domaine), APNs = hexadécimal, FCM = opaque ; sinon 400 validation.failed.
   Upsert sur le token : un renvoi du même token rafraîchit `LastSeenAt` sans créer de doublon.
   Un token encore enregistré par un AUTRE compte lui est réattribué : nouvel `id`, 200
   (auparavant 500, cf. docs/17 §12).
