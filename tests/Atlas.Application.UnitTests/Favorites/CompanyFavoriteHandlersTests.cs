@@ -109,10 +109,9 @@ public class CompanyFavoriteHandlersTests
     {
         // Double clic : les deux ajouts passent le contrôle, l'index unique refuse le second (docs/17 §16).
         _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.CompanyFavoriteUserSiren);
-        var handler = new AddCompanyFavoriteHandler(_favorites, _clock, _unitOfWork);
 
-        Result result = await handler.Handle(
-            new AddCompanyFavoriteCommand(Guid.NewGuid(), ValidSiren, "Carrefour SA"),
+        Result result = await AddHandler().Handle(
+            new AddCompanyFavoriteCommand(Guid.NewGuid(), ValidSiren),
             CancellationToken.None);
 
         result.Error!.Code.Should().Be("favorites.company_already_favorite");

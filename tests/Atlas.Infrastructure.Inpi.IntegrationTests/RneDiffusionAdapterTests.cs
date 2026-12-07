@@ -69,12 +69,13 @@ public sealed class RneDiffusionAdapterTests : IDisposable
     private RneCompanyProvider CreateProvider()
     {
         var httpClient = new HttpClient { BaseAddress = new Uri(_server.Url! + "/") };
+        IOptions<InpiOptions> inpiOptions = Options.Create(new InpiOptions());
         var authProvider = new InpiAuthenticationProvider(
             new HttpClient { BaseAddress = new Uri(_server.Url! + "/") },
-            Options.Create(new InpiOptions()),
+            inpiOptions,
             _tokenCache,
             new CapturingLogger<InpiAuthenticationProvider>());
-        return new RneCompanyProvider(httpClient, authProvider, _tokenCache, _rneLog);
+        return new RneCompanyProvider(httpClient, authProvider, _tokenCache, inpiOptions, _rneLog);
     }
 
     private void StubLogin() =>

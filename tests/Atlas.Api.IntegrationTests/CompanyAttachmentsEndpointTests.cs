@@ -447,9 +447,13 @@ public sealed class CompanyAttachmentsEndpointTests(AtlasApiFactory factory)
             (MidwaySilentActeId, "actes"),
             (SlowClientActeId, "actes"));
 
-    /// <summary>Liste INPI du SIREN : pièces publiques, déposées le 13/08/2026, rangées dans leur collection.</summary>
+    /// <summary>
+    /// Fiche diffusible et liste INPI du SIREN : pièces publiques, déposées le 13/08/2026, rangées dans leur collection
+    /// (la liste et le téléchargement lisent la fiche d'abord, doc 04 §12.5).
+    /// </summary>
     private void StubSirenList(string siren, params (string Id, string Collection)[] pieces)
     {
+        StubDiffusibleSheet(siren);
         string Items(string collection) => string.Join(",", pieces
             .Where(piece => piece.Collection == collection)
             .Select(piece => $$"""
