@@ -34,7 +34,7 @@ internal sealed class RegisterDeviceHandler(
         var userId = new UserId(request.UserId);
         DateTimeOffset now = clock.UtcNow;
 
-        Guid id = await RegisterAsync(request, userId, platform, now, cancellationToken);
+        Guid id = await RegisterAsync(request, token, userId, platform, now, cancellationToken);
 
         // Course : le même token enregistré au même instant (requête envoyée deux fois, deux comptes sur le même
         // appareil) a passé la même lecture ; l'index unique garde l'enregistrement validé le premier. On rejoue une
@@ -42,7 +42,7 @@ internal sealed class RegisterDeviceHandler(
         if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.DeviceRegistrationToken], cancellationToken)
             is not null)
         {
-            id = await RegisterAsync(request, userId, platform, now, cancellationToken);
+            id = await RegisterAsync(request, token, userId, platform, now, cancellationToken);
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
@@ -50,11 +50,12 @@ internal sealed class RegisterDeviceHandler(
     }
 
     /// <summary>
-    /// Prépare, sans enregistrer, l'enregistrement du token pour le compte (relu à chaque appel) ; rend son
-    /// identifiant.
+    /// Prépare, sans enregistrer, l'enregistrement du token (normalisé par l'appelant) pour le compte (relu à
+    /// chaque appel) ; rend son identifiant.
     /// </summary>
     private async Task<Guid> RegisterAsync(
         RegisterDeviceCommand request,
+        string token,
         UserId userId,
         DevicePlatform platform,
         DateTimeOffset now,
