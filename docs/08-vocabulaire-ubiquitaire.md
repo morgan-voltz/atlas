@@ -813,6 +813,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Enregistrement par compte dans un job de fond | `PerUserSaver` | Enregistre les écritures d'un compte ; compte supprimé entre-temps → écritures abandonnées, job poursuivi ; compte toujours présent → exception relancée (`docs/17` §12) |
 | Lecture bornée d'un corps de réponse INPI | `InpiBodyStream` (bornes : `InpiReadLimits`) | Corps lu en flux sous plafond de taille, délai d'inactivité et budget d'attente cumulée de l'INPI (temps du consommateur exclu) ; borne atteinte ou transport coupé → `InpiBodyReadException` (une `IOException`), journalisée une fois sans contenu (`docs/17` §17) |
 | Format d'image de marque accepté | `TrademarkImageFormat` | Liste blanche JPEG, PNG, GIF, WebP, BMP, TIFF : type annoncé par l'INPI **et** signature (nombre magique) vérifiés ; type servi = celui de la signature (`docs/17` §17) |
+| Téléchargement de pièce servi en flux | `AttachmentStreamResult` (API) | Réponse d'une pièce F-013 copiée au fil de la lecture INPI ; transfert de `Inpi:MaxDocumentTransferSeconds` au plus, client compris ; coupure (source, client parti, durée dépassée) → réponse interrompue (`HttpContext.Abort`), jamais une exception non gérée ; pièce libérée en fin de requête même si son corps n'est jamais écrit (`docs/17` §17) |
 
 ### 12.3 Conventions d'audit
 
@@ -1077,6 +1078,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Address` | §5.7 |
 | `Ape` | §3.5 |
 | `Alert` | §10.3 |
+| `AttachmentStreamResult` | §12.2 |
 | `AuditExport` | §12.9 |
 | `AuditedFact` | §12.9 |
 | `BeneficiaireEffectif` | §5.10 |
