@@ -18,7 +18,18 @@ public static class DependencyInjection
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.Configure<InpiOptions>(configuration.GetSection(InpiOptions.SectionName));
+        // Délais et plafonds de lecture des corps (docs/17 §17) : une valeur nulle ou négative couperait toutes les
+        // lectures INPI — refusée au démarrage plutôt qu'en 502 à chaque appel. La durée de transfert d'une pièce est
+        // aussi plafonnée (24 h) : une valeur démesurée rendrait la borne illusoire, voire invalide pour le minuteur du
+        // transfert (CancelAfter : 49 jours au plus) — une exception à chaque téléchargement.
+        services.AddOptions<InpiOptions>()
+            .Bind(configuration.GetSection(InpiOptions.SectionName))
+            .Validate(
+                options => options.HasValidReadLimits,
+                "Inpi : TimeoutSeconds, MaxJsonBodyBytes, MaxImageBytes, MaxDocumentBytes, DocumentTimeoutSeconds et "
+                + "MaxDocumentTransferSeconds doivent être strictement positifs, MaxDocumentTransferSeconds au plus "
+                + "86400 (24 h).")
+            .ValidateOnStart();
         services.AddMemoryCache();
         // Jetons RNE par compte, partagés entre le test de connexion (F-003) et le client RNE.
         services.AddSingleton<InpiTokenCache>();
@@ -48,7 +59,8 @@ public static class DependencyInjection
     {
         InpiOptions options = provider.GetRequiredService<IOptions<InpiOptions>>().Value;
         client.BaseAddress = new Uri(options.RneBaseUrl);
-        // Le timeout est désormais géré par le pipeline de résilience (par tentative + total).
+        // Le timeout est géré par le pipeline de résilience (par tentative + total) jusqu'aux en-têtes, puis par la
+        // lecture bornée des corps (InpiBodyStream, docs/17 §17) : les adapters n'attendent que les en-têtes.
         client.Timeout = Timeout.InfiniteTimeSpan;
     }
 

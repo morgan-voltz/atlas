@@ -9,15 +9,19 @@ using Atlas.Domain.Veille;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.Extensions.Logging;
 
 namespace Atlas.Infrastructure.Persistence;
 
 public sealed class AtlasDbContext(
     DbContextOptions<AtlasDbContext> options,
-    IPublisher? domainEventPublisher = null)
+    IPublisher? domainEventPublisher = null,
+    ILogger<AtlasDbContext>? logger = null)
     : DbContext(options), IUnitOfWork
 {
     private readonly IPublisher? _domainEventPublisher = domainEventPublisher;
+
+    private readonly ILogger<AtlasDbContext>? _logger = logger;
 
     public DbSet<User> Users => Set<User>();
 
@@ -85,15 +89,54 @@ public sealed class AtlasDbContext(
 
         int affected = await base.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-        if (events.Count > 0 && _domainEventPublisher is not null)
+        await PublishAsync(events, cancellationToken).ConfigureAwait(false);
+        return affected;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Seule l'écriture elle-même est examinée, pas la publication des événements qui la suit : la violation levée par
+    /// un gestionnaire d'événement qui enregistre à son tour n'est jamais prise pour un refus de cet enregistrement-ci.
+    /// La violation reconnue est rattachée à sa règle par <see cref="UniqueConstraintViolations"/> (nom de l'index).
+    /// EF Core journalise quand même l'échec de la commande en <c>Error</c> (<c>Failed executing DbCommand</c>,
+    /// <c>An exception occurred in the database while saving changes…</c>) : la ligne <c>Information</c> écrite ici,
+    /// juste après, signale que ce refus était attendu (<c>docs/17</c> §16).
+    /// </remarks>
+    public async Task<UniqueConstraint?> TrySaveChangesAsync(
+        IReadOnlyCollection<UniqueConstraint> expected,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+
+        List<IDomainEvent> events = CollectAndClearDomainEvents();
+
+        try
         {
-            foreach (IDomainEvent domainEvent in events)
+            await base.SaveChangesAsync(ct).ConfigureAwait(false);
+        }
+        catch (DbUpdateException exception)
+            when (UniqueConstraintViolations.TryResolve(exception, out UniqueConstraint violated, out string indexName)
+                  && expected.Contains(violated))
+        {
+            // Rien n'a été écrit (transaction annulée) : sans cet abandon, le prochain enregistrement de ce contexte
+            // retenterait ces insertions et échouerait de nouveau sur le même index.
+            DiscardPendingChanges();
+
+            if (_logger?.IsEnabled(LogLevel.Information) == true)
             {
-                await _domainEventPublisher.Publish(domainEvent, cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation(
+                    "Écriture concurrente : enregistrement refusé par l'index unique {IndexName} "
+                    + "(règle {UniqueConstraint}), attendu par l'appelant — écritures abandonnées, "
+                    + "réponse métier rendue au lieu d'une erreur 500.",
+                    indexName,
+                    violated);
             }
+
+            return violated;
         }
 
-        return affected;
+        await PublishAsync(events, ct).ConfigureAwait(false);
+        return null;
     }
 
     /// <inheritdoc />
@@ -115,6 +158,19 @@ public sealed class AtlasDbContext(
         foreach (EntityEntry entry in pending)
         {
             entry.State = EntityState.Detached;
+        }
+    }
+
+    private async Task PublishAsync(List<IDomainEvent> events, CancellationToken cancellationToken)
+    {
+        if (events.Count == 0 || _domainEventPublisher is null)
+        {
+            return;
+        }
+
+        foreach (IDomainEvent domainEvent in events)
+        {
+            await _domainEventPublisher.Publish(domainEvent, cancellationToken).ConfigureAwait(false);
         }
     }
 

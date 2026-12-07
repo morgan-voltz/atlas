@@ -5,7 +5,8 @@
 
 **Version** : 1.2
 **Date de dernière mise à jour** : 7 décembre 2026 (licence RNE de l'INPI §1.3 et §2.2, journaux §5.7, politique de
-diffusion §12.5, avis juridique requis §12.6 — ADR-030)
+diffusion §12.5, avis juridique requis §12.6 — ADR-030 ; précédemment, 6 décembre 2026 : révocation des sessions à
+l'effacement, §5.4.3 et §8.1 ; notifications push : SSRF WNS et journaux HTTP, §5.5 et §5.7)
 
 ---
 
@@ -287,7 +288,7 @@ Si plusieurs services backend communiquent (futur) : **mTLS** (mutual TLS), où 
 - **TOTP obligatoire** pour tout compte avec credentials INPI connectés.
 - Conforme RFC 6238 (SHA-1, 6 chiffres, pas de 30 s, tolérance de ±1 pas pour la dérive d'horloge).
 - **Anti-rejeu** (RFC 6238 §5.2, OWASP ASVS) : un code TOTP n'est accepté **qu'une fois**, pour toute opération (activation, défi de connexion, désactivation). Le dernier pas de temps accepté est mémorisé par compte, en base (`users.two_factor_last_accepted_step`) : un code dont le pas est inférieur ou égal est refusé, y compris entre requêtes simultanées et entre instances (compare-and-set atomique). Cette valeur ne révèle que l'instant de la dernière validation 2FA, à 30 s près ; elle disparaît avec le compte. Cf. `docs/17` §11.
-- Codes de secours (10 codes one-time imprimables).
+- Codes de secours (10 codes one-time imprimables, seul leur hash est stocké — SHA-256 sans sel de codes de 64 bits, en deçà de NIST SP 800-63B §5.1.2.2 : dette, `docs/17` §15), acceptés au seul défi de connexion. **Usage unique, y compris en concurrence** : un code n'est accepté qu'en étant consommé par compare-and-set atomique en base (`two_factor_recovery_codes.used_at`), depuis un point unique (`RecoveryCodeVerifier`) — de requêtes simultanées présentant le même code, une seule ouvre une session, quelle que soit l'instance. Un code déjà consommé reçoit la réponse d'un code faux ; le refus est tracé (`Warning` : utilisateur, date de la première consommation), jamais le code ni son hash. Cf. `docs/17` §15.
 - Possibilité future : WebAuthn / passkeys pour une UX moderne.
 
 #### 5.4.3 Sessions
@@ -309,10 +310,10 @@ Si plusieurs services backend communiquent (futur) : **mTLS** (mutual TLS), où 
 | **A04 — Insecure Design** | Threat modeling au début, revues de design |
 | **A05 — Security Misconfiguration** | Templates sécurisés par défaut, headers de sécurité (CSP, X-Frame-Options, etc.) |
 | **A06 — Vulnerable Components** | Dependabot, dotnet-outdated, scan régulier des CVE |
-| **A07 — Auth Failures** | Argon2id, 2FA, lockout après 5 échecs, captcha si nécessaire |
+| **A07 — Auth Failures** | Argon2id, 2FA, lockout après 5 échecs de mot de passe (le second facteur n'est freiné que par le rate limiting par IP, sans limite par compte : dette, `docs/17` §15), captcha si nécessaire |
 | **A08 — Software Integrity Failures** | Signature des packages NuGet, supply chain verification |
 | **A09 — Logging & Monitoring Failures** | Serilog structuré, alerting, audit trail |
-| **A10 — SSRF** | Validation stricte des URLs externes, allowlist plutôt que blocklist |
+| **A10 — SSRF** | Validation stricte des URLs externes, allowlist plutôt que blocklist. Push (F-020, `docs/17` §14) : un ChannelUri WNS n'est accepté et ne reçoit le jeton d'accès WNS du serveur que s'il est en `https` sur `notify.windows.com` ou l'un de ses sous-domaines (règle Microsoft), hôte en ASCII, sans IP littérale, port exotique ni identifiants ; chaque client HTTP du push n'émet que vers les hôtes de son service et ne suit aucune redirection |
 
 ### 5.6 Headers de sécurité HTTP
 
@@ -343,6 +344,7 @@ Règles :
 - Logger les **IDs**, jamais les valeurs sensibles
 - Masquer automatiquement les emails, téléphones, IPs (utilisable en Serilog Enricher custom)
 - Aucun mot de passe, token, ou credential dans les logs (même temporaire pour debug)
+- **URL sortantes porteuses de secrets** : la journalisation par défaut d'`IHttpClientFactory` écrit l'URI de chaque requête (niveau `Information`, portée comprise ; .NET ne masque que la requête de l'URL, et un interrupteur global lève ce masquage). Un client dont le chemin ou l'URL porte un secret — push APNs (`/3/device/{token}`), ChannelUri WNS — retire ces journaux (`RemoveAllLoggers`) et journalise l'hôte seul (`PushHttpClientLogger`, `docs/17` §14). Un filtre de niveau ne suffit pas : Serilog (`UseSerilog`) ignore les filtres Microsoft.Extensions.Logging. Limite : la **trace** d'activité `System.Net.Http` (`url.full`) garde le chemin de l'URL (seule la requête est masquée), donc le token APNs ; rien n'est exporté aujourd'hui (aucun projet ne référence OpenTelemetry), mais le jour où un traçage HTTP sortant sera activé, réécrire `url.full` pour les hôtes push (`docs/17` §14, « Limites »)
 - **Diffusion restreinte (§12.5)** : aucun nom, nom commercial, enseigne, adresse, dirigeant ni extrait BODACC d'une
   entreprise en diffusion restreinte dans un journal — le **SIREN est admis** (identifiant que l'art. R. 123-232-1
   laisse diffuser). Les journaux de la politique, de la recherche, des jobs et du téléchargement en masse ne portent
@@ -374,6 +376,16 @@ Règles :
 | **Secret scanning** | gitleaks, trufflehog | À chaque commit |
 | **Pentest manuel** | Cabinet externe ou freelance | Annuel, avant ouverture publique |
 | **Bug bounty** | YesWeHack, HackerOne | À partir de la phase 3 |
+
+### 5.10 Consommation sûre des API tierces (INPI)
+
+Une réponse de l'INPI — ou d'un équipement placé devant lui (WAF, passerelle) — est une **entrée non fiable**, au même titre qu'une saisie utilisateur (*OWASP API10:2023 — Unsafe Consumption of APIs* ; consommation de ressources : *API4:2023*). Règles appliquées par `Atlas.Infrastructure.Inpi` (détail : `docs/17` §17 et §4.2 M10) :
+
+- **Lectures bornées** : un corps n'est jamais lu sans plafond de taille ni délai. Le pipeline de résilience ne couvre que l'attente des en-têtes ; le corps est ensuite lu sous plafond (JSON 64 Mio, image 10 Mio, pièce 100 Mio), délai d'inactivité et budget d'attente (`Inpi:*`, validés au démarrage). Au-delà : `inpi.unavailable` (502), jamais une requête ou un job bloqué, jamais la mémoire du serveur remplie. Une pièce servie en flux l'est en 30 min au plus, client compris (`Inpi:MaxDocumentTransferSeconds`) : un client qui lit à peine ne retient pas indéfiniment la connexion INPI.
+- **Pas de copie intégrale en mémoire** des documents relayés : les pièces PDF sont servies en flux, après vérification de leur signature.
+- **Jamais de type de contenu relayé tel quel** : ce que l'API sert depuis son origine est vérifié — signature `%PDF-` pour une pièce (servie en `application/pdf`), liste blanche de formats d'image matriciels **et** signature pour une image (servie sous le type de sa signature ; HTML, SVG, JSON refusés). Avec `X-Content-Type-Options: nosniff` (§5.6), le navigateur n'interprète donc jamais un contenu tiers comme document actif.
+- **Noms de fichiers par liste blanche** (archives F-014) : jamais une liste noire dépendante de l'OS du serveur ; ni séparateur (`/`, `\`), ni lecteur (`:`), ni `..`, ni nom de périphérique Windows (`CON`, `NUL`, `COM1`…, préfixé de `_`).
+- **Journaux sans contenu** : un rejet est journalisé avec la route (sans identifiant), le statut, le type, les tailles et la borne franchie — jamais un octet du corps ni le message d'une exception (jeton `sso/login`, données des dirigeants).
 
 ---
 

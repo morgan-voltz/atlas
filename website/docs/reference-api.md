@@ -29,6 +29,11 @@ API REST d'Atlas. Toutes les réponses sont en JSON. Les erreurs suivent le form
     `users.invalid_two_factor_code`, comme pour un code faux. Pour se connecter juste après avoir
     activé le 2FA, attendre le code suivant de l'application d'authentification.
 
+!!! note "Codes de secours"
+    Seul `verify` accepte un code de secours (même champ `code`) ; `enable` et `disable` n'acceptent
+    qu'un code TOTP. Chaque code de secours n'ouvre qu'une session, même présenté au même instant par
+    plusieurs requêtes : déjà utilisé, il reçoit la même réponse `401` qu'un code faux.
+
 **`POST /auth/login`** — réponse sans 2FA :
 
 ```json

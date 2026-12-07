@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 7 décembre 2026 — politique de diffusion (ADR-030, doc 04 §12.5) : bloc `diffusion` de la fiche, `denomination` nullable, `isDiffusible` déprécié, `statutDiffusion` des résultats de recherche, `isDownloadable` des pièces, code `companies.diffusion_restreinte` (403), nom de favori relu côté serveur, `LISEZMOI.txt` du téléchargement en masse, purge des archives expirées, `Cache-Control: no-store`. Précédemment (6 décembre 2026) : révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404).
+**Dernière mise à jour** : 7 décembre 2026 — politique de diffusion (ADR-030, doc 04 §12.5) : bloc `diffusion` de la fiche, `denomination` nullable, `isDiffusible` déprécié, `statutDiffusion` des résultats de recherche, `isDownloadable` des pièces, code `companies.diffusion_restreinte` (403), nom de favori relu côté serveur, `LISEZMOI.txt` du téléchargement en masse, purge des archives expirées, `Cache-Control: no-store`. Précédemment (6 décembre 2026) : révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404) ; forme des tokens push vérifiée selon la plateforme (`POST /devices` : ChannelUri WNS limité au domaine `notify.windows.com`, token APNs hexadécimal) et diffusion séquentielle des notifications ; requêtes concurrentes : 409, succès idempotent ou nouvel essai au lieu de `500` sur les courses « vérifier puis insérer », drapeaux d'état cumulés entre PATCH simultanés (cf. « Requêtes concurrentes »).
 
 ---
 
@@ -40,6 +40,10 @@ Toutes les erreurs métier respectent **RFC 7807 ProblemDetails** :
 
 Mapping `code métier → status HTTP` centralisé dans [`ErrorHttpMapping.cs`](../src/Atlas.Api/Endpoints/ErrorHttpMapping.cs).
 
+### Requêtes concurrentes (courses « vérifier puis insérer »)
+
+Deux requêtes simultanées qui créent la **même valeur unique** (double clic, rejeu client, deux onglets, deux comptes) reçoivent la réponse qu'elles auraient obtenue l'une après l'autre, et non plus un `500` : l'index unique de la base tranche, et la perdante reçoit selon l'endpoint le **409** de son contrôle préalable (`users.email_already_in_use`, `favorites.*_already_favorite`, `veille.veille_pack_code_already_used`, `veille.already_subscribed`), un **succès idempotent** (like) ou est **rejouée** une fois sur l'état laissé par la gagnante (`apply` / `sync` de pack, `POST /feed/sources` sur une URL nouvelle, `PATCH /feed/items/{id}/state`, `POST /devices`, `POST /inpi/connection`). Cas résiduels qui répondent encore `500` : un second conflit pendant le nouvel essai, qui exige une troisième écriture simultanée de la même valeur (par exemple trois comptes enregistrant au même instant le même token push), et le « touch » d'un appareil croisé par le transfert de son token à un autre compte (`docs/17` §12). Détail par endpoint et limites : `docs/17` §16.
+
 ### Sécurité transverse (Lots 2a + 2b)
 
 - **CORS** : seules les origines listées dans `Cors:AllowedOrigins` sont autorisées (jamais `*`).
@@ -65,7 +69,7 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). |
+| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). Email déjà inscrit → `409 users.email_already_in_use`, y compris entre deux inscriptions simultanées (une seule crée le compte et reçoit l'email). |
 | `GET` | `/auth/verify-email?userId=&token=` | 🔓 | Active le compte à partir du lien email. |
 | `POST` | `/auth/resend-verification` | 🔓 🚦 | Renvoie un lien de vérification neuf (valable 24 h). Body `{ email }`. **Réponse uniforme** (anti-énumération) : 200 même si l'email est inconnu ou déjà vérifié. |
 | `POST` | `/auth/forgot-password` | 🔓 🚦 | Demande de réinitialisation. Body `{ email }`. **Réponse uniforme** : 200 même si l'email est inconnu. Envoie un lien (expire sous 1 h). |
@@ -83,7 +87,9 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `POST` | `/auth/2fa/disable` | 🔐 | Désactive la 2FA. Body `{ code }`. |
 | `POST` | `/auth/2fa/verify` | 🔓 🚦 | Valide le code TOTP lors d'une connexion. Body `{ challengeToken, code }`. Retourne `{ accessToken, expiresAt }` + cookie refresh. |
 
-**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Les codes de secours restent acceptés par `verify`. Cf. `docs/17` §11.
+**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Cf. `docs/17` §11.
+
+**Codes de secours à usage unique** : seul `verify` accepte un code de secours (en repli du TOTP, même champ `code`) ; `enable` et `disable` n'acceptent qu'un code TOTP — un code de secours y est refusé sans être consommé. Chaque code de secours n'ouvre qu'une session : rejoué, même avec un défi encore valide, ou présenté au même instant par plusieurs requêtes (une seule aboutit), il reçoit la réponse d'un code faux, `users.invalid_two_factor_code` (401). Cf. `docs/17` §15.
 
 ### Codes d'erreur principaux
 
@@ -94,7 +100,7 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `users.email_not_verified` | 403 | Compte non vérifié |
 | `users.account_locked` | 423 | Trop d'échecs (verrouillage temporaire) |
 | `users.invalid_refresh_token` | 401 | Cookie refresh invalide/expiré |
-| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide |
+| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide **ou déjà utilisé** |
 | `users.invalid_two_factor_challenge` | 401 | Challenge token expiré/invalide |
 | `users.invalid_verification_token` | 400 | Lien de vérification d'email invalide ou expiré (`GET /auth/verify-email`) |
 | `users.invalid_password_reset_token` | 400 | Lien de réinitialisation invalide ou expiré (`POST /auth/reset-password`) |
@@ -111,7 +117,7 @@ Cf. [`InpiEndpoints.cs`](../src/Atlas.Api/Endpoints/InpiEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/inpi/connection` | 🔐 | Stocke les identifiants INPI chiffrés (AES-256-GCM) après test de connexion `/sso/login`. Body `{ username, password }`. |
+| `POST` | `/inpi/connection` | 🔐 | Stocke les identifiants INPI chiffrés (AES-256-GCM) après test de connexion `/sso/login`. Body `{ username, password }`. Remplace les identifiants déjà liés ; deux connexions simultanées d'un compte encore sans identifiants répondent toutes deux `204`, la dernière enregistrée l'emporte. |
 | `GET` | `/inpi/connection` | 🔐 | Statut du compte INPI (`Active`, `Invalid`, `NotConfigured`). Jamais les credentials. |
 | `DELETE` | `/inpi/connection` | 🔐 | Supprime les credentials chiffrés. |
 
@@ -119,7 +125,7 @@ Cf. [`InpiEndpoints.cs`](../src/Atlas.Api/Endpoints/InpiEndpoints.cs).
 |---|---|---|
 | `inpi.invalid_credentials` | 400 | Test `/sso/login` refusé |
 | `inpi.api_access_not_allowed` | 403 | Compte INPI sans droit API |
-| `inpi.unavailable` | 502 | RNE injoignable, en erreur ou trop lent (budget du pipeline de résilience dépassé) ; réponse `/sso/login` illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ou sans jeton — jamais une 500 |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur ou trop lent (budget du pipeline de résilience dépassé) ; réponse `/sso/login` illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7), sans jeton, au-delà du plafond JSON (64 Mio) ou pas reçue en entier dans `Inpi:TimeoutSeconds` (docs/17 §17) — jamais une 500 |
 | `inpi.not_connected` | 409 | Aucun compte INPI lié (pour les endpoints qui en ont besoin) |
 
 ---
@@ -133,7 +139,7 @@ Cf. [`CompaniesEndpoints.cs`](../src/Atlas.Api/Endpoints/CompaniesEndpoints.cs).
 | `GET` | `/companies?name=&page=&pageSize=` | 🔐 | Recherche par dénomination. Pagination. Éléments `{ siren, denomination?, ville?, nafCode?, statutDiffusion }`. **Politique de diffusion** : un entrepreneur individuel (ou un type de personne inconnu) en diffusion restreinte n'est **jamais** listé ; en mode strict, aucune entité restreinte ; en mode minimal, une personne morale restreinte est listée avec son `statutDiffusion` (`Partielle` ou `Inconnu`). Le filtrage porte sur la page INPI : une page peut contenir moins de `pageSize` éléments, `totalCount` = éléments de la page. Aucun terme de recherche n'est journalisé. |
 | `GET` | `/companies/{siren}` | 🔐 | Fiche (identité, NAF, adresse, dirigeants…) **filtrée par la politique de diffusion** (cf. bloc `diffusion` ci-dessous). Publie `SearchPerformedNotification`. Effet de bord : une fiche évaluée **restreinte** (ici comme pour le rapport, les pièces ou l'ajout de favori) retire, en fin de requête, les noms et identités conservés de **tous** les suiveurs du SIREN (doc 04 §12.5.4) — sans jamais faire échouer la lecture. |
 | `GET` | `/companies/{siren}/attachments` | 🔐 | F-013 — liste des actes et bilans (`{ id, type, name, depositedAt?, sizeBytes?, isConfidential, isDownloadable }`), `type` ∈ `Acte` / `Bilan`. Pièces supprimées à la source exclues ; `isConfidential` = confidentialité INPI différente de `Public` (fail-safe : valeur absente ou inconnue comprise) ; `isDownloadable` = pièce publique, de famille connue, d'une entreprise en fiche complète. **La fiche est lue d'abord** (2 appels INPI, rate limiting `expensive`) : SIREN inconnu → `404 companies.not_found` ; mode strict et entité restreinte → `403 companies.diffusion_restreinte` ; hors fiche complète, `name` est un **libellé neutre** (« Acte », « Comptes annuels », « Document »). |
-| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, toujours `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf` ; un corps INPI sans signature `%PDF-` n'est jamais relayé). **Fiche lue d'abord** : hors fiche complète → `403 companies.diffusion_restreinte` avant tout appel de liste ou de pièce (un PDF déposé ne se caviarde pas). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 3 appels INPI (fiche, liste, pièce), d'où la politique de rate limiting **`expensive`** (20 req/min/compte, M3 ; `429` au-delà). |
+| `GET` | `/companies/{siren}/attachments/{id}/download` | 🔐 | F-013 — PDF de la pièce (proxy INPI, toujours `application/pdf`, fichier `{siren}_{acte\|bilan}_{dateDépôt}_{id}.pdf` ; un corps INPI sans signature `%PDF-` n'est jamais relayé). **Fiche lue d'abord** : hors fiche complète → `403 companies.diffusion_restreinte` avant tout appel de liste ou de pièce (un PDF déposé ne se caviarde pas). L'`id` issu de la liste suffit : la famille (route INPI `actes/{id}/download` ou `bilans/{id}/download`) et la confidentialité sont **résolues côté serveur** dans la liste du SIREN — 3 appels INPI (fiche, liste, pièce), d'où la politique de rate limiting **`expensive`** (20 req/min/compte, M3 ; `429` au-delà). **Servi en flux** (`Transfer-Encoding: chunked`, sans `Content-Length`), au fil de la lecture INPI, dès le premier Kio vérifié ; pièce de 100 Mio au plus (`Inpi:MaxDocumentBytes`), transfert de 30 min au plus, client compris (`Inpi:MaxDocumentTransferSeconds`). Une fois le `200` parti, une coupure de l'INPI (muet `Inpi:TimeoutSeconds`, attente cumulée au-delà de `Inpi:DocumentTimeoutSeconds`, plafond franchi) ou un transfert qui dépasse sa durée maximale (client trop lent) **interrompt la réponse** : le client doit traiter un téléchargement incomplet comme un échec — visible en HTTP/1.1 et HTTP/2, pas pour un client HTTP/1.0 (réponse délimitée par la fermeture de la connexion) (docs/17 §17). |
 | `GET` | `/companies/{siren}/report.pdf` | 🔐 | F-022 — rapport PDF (identité, NAF, adresse, dirigeants, documents) **filtré par la politique de diffusion** : fiche masquée et mention du statut (sans en affirmer la cause) hors fiche complète ; `403 companies.diffusion_restreinte` en mode strict pour une entité restreinte. Fichier `atlas-{siren}.pdf`. Rate limiting `expensive`. |
 
 **Bloc `diffusion` de la fiche** (doc 04 §12.5, ADR-030) — un champ masqué vaut `null` (liste vide pour `dirigeants`). `maskedFields` liste les **catégories retenues par le niveau appliqué, qu'une valeur existe ou non au registre** (leur existence n'est pas révélée : une personne morale restreinte sans adresse au registre porte quand même `adresse.line`) ; seul un champ `null` **hors** `maskedFields` est réellement absent du registre :
@@ -170,7 +176,7 @@ Chemins possibles de `maskedFields` : `denomination`, `formeJuridique`, `nafCode
 | `companies.attachment_confidential` | 403 | Pièce non publique (confidentialité INPI ≠ `Public`, fail-safe) : refus décidé par Atlas, sans appel de téléchargement INPI (seule la liste est relue) |
 | `companies.diffusion_restreinte` | 403 | Entreprise en diffusion restreinte (doc 04 §12.5) : téléchargement d'une pièce hors fiche complète, liste des pièces ou rapport PDF en mode strict. Message limité au SIREN |
 | `inpi.api_access_not_allowed` | 403 | L'INPI refuse la liste ou le téléchargement d'une pièce listée `Public` (403 : « l'utilisateur authentifié n'a pas les habilitations nécessaires ») — compte INPI non habilité |
-| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse illisible — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu ou non pris en charge (UTF-7), chaîne lue non décodable (UTF-8 invalide, surrogate UTF-16 isolé : toute la fiche, la page de recherche ou la liste est alors indisponible) — de la fiche, de la recherche, de la liste ou de `/sso/login` ; fiche qui n'est pas un objet JSON ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF |
+| `inpi.unavailable` | 502 | RNE injoignable, en erreur, trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse illisible — corps vide, page HTML, JSON tronqué, jeu de caractères inconnu ou non pris en charge (UTF-7), chaîne lue non décodable (UTF-8 invalide, surrogate UTF-16 isolé : toute la fiche, la page de recherche ou la liste est alors indisponible) — de la fiche, de la recherche, de la liste ou de `/sso/login` ; fiche qui n'est pas un objet JSON ; réponse de liste hors du contrat documenté ; fichier reçu qui n'est pas un PDF ; corps au-delà de son plafond (JSON 64 Mio ; pièce 100 Mio annoncée par `Content-Length` ou franchie avant le premier Kio) ou trop lent (JSON pas reçu en entier dans `Inpi:TimeoutSeconds` ; pièce muette avant son premier Kio) — docs/17 §17 |
 
 ---
 
@@ -182,13 +188,13 @@ Cf. [`TrademarksEndpoints.cs`](../src/Atlas.Api/Endpoints/TrademarksEndpoints.cs
 |---|---|---|---|
 | `GET` | `/trademarks?name=&page=&pageSize=` | 🔐 | Recherche par dénomination (INPI PI). |
 | `GET` | `/trademarks/{depositNumber}` | 🔐 | Notice détaillée (classes de Nice, dates, statut). |
-| `GET` | `/trademarks/{depositNumber}/image` | 🔐 | Proxy binaire de l'image/logo. |
+| `GET` | `/trademarks/{depositNumber}/image` | 🔐 | Proxy binaire de l'image/logo : **JPEG, PNG, GIF, WebP, BMP ou TIFF** seulement — type annoncé par l'INPI **et** signature du fichier vérifiés —, servie sous le type de sa signature (jamais l'en-tête INPI), 10 Mio au plus (`Inpi:MaxImageBytes`). Une page HTML, un SVG, un JSON… reçus en 200 donnent `502 inpi.unavailable` (docs/17 §17). |
 
 | Code | HTTP | Sens |
 |---|---|---|
 | `trademarks.not_found` | 404 | Numéro de dépôt inconnu |
-| `trademarks.image_not_found` | 404 | Pas d'image associée |
-| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable ou en erreur (statut non 2xx) ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ; notice `null` |
+| `trademarks.image_not_found` | 404 | Pas d'image associée (404 ou 204 de l'INPI) |
+| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable, en erreur (statut non 2xx), trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7), au-delà de son plafond (JSON 64 Mio, image 10 Mio) ou pas reçue en entier dans `Inpi:TimeoutSeconds` ; notice `null` ; image d'un type ou d'une signature non acceptés (docs/17 §17) |
 | `inpi.pi_unavailable` | 502 | **Prévu par l'ADR-018, pas encore émis par le code** (`inpi.unavailable` en attendant) : source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
 
 ---
@@ -207,7 +213,7 @@ Cf. [`PatentsEndpoints.cs`](../src/Atlas.Api/Endpoints/PatentsEndpoints.cs). �
 | `patents.invalid_publication_number` | 400 | Format invalide (longueur 4-32, lettres/chiffres/`-`/`.`/`/`) |
 | `patents.not_found` | 404 | Numéro de publication inconnu |
 | `patents.empty_search` | 400 | Aucun critère de recherche fourni |
-| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable ou en erreur (statut non 2xx) ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7) ; notice `null` |
+| `inpi.unavailable` | 502 | Émis à la place d'`inpi.pi_unavailable` (pas encore implémenté) : INPI PI injoignable, en erreur (statut non 2xx), trop lent (budget du pipeline de résilience dépassé) ou circuit ouvert ; réponse 200 illisible (corps vide, page HTML, JSON tronqué ou non décodable, jeu de caractères inconnu ou non pris en charge comme UTF-7), au-delà de son plafond (JSON 64 Mio, image 10 Mio) ou pas reçue en entier dans `Inpi:TimeoutSeconds` ; notice `null` ; image d'un type ou d'une signature non acceptés (docs/17 §17) |
 | `inpi.pi_unavailable` | 502 | **Prévu par l'ADR-018, pas encore émis par le code** (`inpi.unavailable` en attendant) : source INPI Propriété Industrielle injoignable (`apidiffusion` down / dé-enregistrée, timeout). À ne **pas** confondre avec un résultat vide ni avec un problème d'accès. Extension optionnelle `retryAfterSeconds`. Cf. ADR-018. |
 
 ---
@@ -288,13 +294,24 @@ Cf. [`DevicesEndpoints.cs`](../src/Atlas.Api/Endpoints/DevicesEndpoints.cs).
 | `DELETE` | `/devices/{id}` | 🔐 | Désenregistre un device. Refuse les devices d'un autre user (404). |
 | `GET` | `/devices` | 🔐 | Liste de mes devices (sans le token). Tri `lastSeenAt` desc. |
 
+**Forme du token selon la plateforme** (`DeviceRegistration.IsWellFormedToken`, `docs/17` §14) — le serveur adresse l'envoi avec ce token en y joignant ses propres identifiants de service push ; vérifiée sur le token sans les espaces de début et de fin, celui qui est enregistré :
+
+| `platform` | `token` attendu | Refusé (exemples) |
+|---|---|---|
+| `WindowsWns` | **ChannelUri** WNS : URL `https`, port par défaut, sans identifiants ni fragment, hôte en ASCII, `notify.windows.com` ou l'un de ses sous-domaines (règle Microsoft ; ex. `https://db5p.notify.windows.com/?token=…`, `https://wns2-by3p.notify.windows.com/w/?token=…`) | IP littérale, `localhost`, nom interne, autre domaine (`notify.windows.com.attacker.example`), `http`, port explicite autre que 443, `user@…`, hôte non ASCII (homographe, caractère Unicode) |
+| `ApnsIos`, `MacOsApns` | Token APNs en **hexadécimal** (nombre pair de chiffres, 200 au plus), inséré dans le chemin de l'envoi (`/3/device/{token}`) | `/`, `?`, `#`, `%`, `..`, tout caractère non hexadécimal |
+| `FcmAndroid` | Token FCM opaque (non vide, ≤ 4096), transmis dans le corps JSON de l'envoi | — |
+
+Token mal formé → `400 validation.failed` (erreur sur `Token`, message citant la forme attendue). La valeur de `platform` est un nom de `DevicePlatform` (casse indifférente, espaces de début et de fin ignorés) ; toute autre valeur — numérique, définie (`"3"`) ou non (`"42"`), ou liste (`"FcmAndroid, ApnsIos"`) — → `400 devices.invalid_platform`. Aucun client du dépôt n'appelle encore `POST /devices` (client MAUI à venir) ; la collection Bruno enregistre un appareil `FcmAndroid`.
+
 | Code | HTTP | Sens |
 |---|---|---|
 | `devices.not_found` | 404 | Device inconnu OU appartient à un autre user |
-| `devices.invalid_token` | 400 | Token vide |
-| `devices.invalid_platform` | 400 | Plateforme inconnue |
+| `devices.invalid_token` | 400 | Token vide (le validateur répond en pratique `validation.failed`, comme pour un token mal formé) |
+| `devices.invalid_platform` | 400 | Plateforme qui n'est pas un nom de `DevicePlatform` (valeur numérique ou liste comprises) |
+| `validation.failed` | 400 | Token vide, de plus de 4096 caractères ou de forme incompatible avec la plateforme ; étiquette de plus de 128 caractères |
 
-**Dispatch des notifications** : `INotificationDispatcher` → `CompositeNotificationDispatcher` → fan-out vers `FcmNotificationDispatcher` (Android + Web Push), `ApnsNotificationDispatcher` (iOS + macOS) et `WnsNotificationDispatcher` (Windows desktop), selon les plateformes configurées (`Fcm:*`, `Apns:*`, `Wns:*`). Cleanup auto des tokens morts (FCM 404/UNREGISTERED, APNs 410/BadDeviceToken, WNS 410/404).
+**Dispatch des notifications** : `INotificationDispatcher` → `CompositeNotificationDispatcher` → `FcmNotificationDispatcher` (Android + Web Push), `ApnsNotificationDispatcher` (iOS + macOS) et `WnsNotificationDispatcher` (Windows desktop), selon les plateformes configurées (`Fcm:*`, `Apns:*`, `Wns:*`), appelés **l'un après l'autre** (ils partagent le `DbContext` de la portée) ; un échec ou un délai dépassé sur un appareil ou une plateforme n'empêche pas les suivants, seule l'annulation demandée par l'appelant interrompt la diffusion. Cleanup auto des tokens morts (FCM 404/UNREGISTERED, APNs 410/BadDeviceToken, WNS 410/404). Chaque client HTTP du push n'émet que vers les hôtes de son service (`fcm.googleapis.com`, `api.push.apple.com` / `api.sandbox.push.apple.com`, ChannelUri `*.notify.windows.com`), ne suit aucune redirection et ne journalise que l'hôte (jamais le token d'appareil ni le ChannelUri). Un token enregistré avant la vérification de forme et qui ne la respecte pas est supprimé au premier envoi, sans requête (`docs/17` §14).
 
 ---
 
@@ -305,11 +322,11 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/feed/items?page=&pageSize=` | 🔐 | Items RSS récents (toutes sources confondues, non personnalisé). |
-| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). |
+| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). Déjà abonné → `409 veille.already_subscribed`, y compris entre deux ajouts simultanés ; la même URL nouvelle ajoutée au même instant par deux comptes n'est stockée qu'une fois et les deux y sont abonnés (`201` chacun). |
 | `GET` | `/feed/subscriptions` | 🔐 | Mes abonnements de veille. |
 | `DELETE` | `/feed/subscriptions/{id}` | 🔐 | Désabonnement. |
 | `GET` | `/feed/timeline?…` | 🔐 | Timeline mixte personnalisée (RSS + RNE + BODACC). Voir paramètres ci-dessous. |
-| `PATCH` | `/feed/items/{id}/state` | 🔐 | Marque un item lu/favori/archivé. Body `{ isRead?, isFavorite?, isArchived? }`. |
+| `PATCH` | `/feed/items/{id}/state` | 🔐 | Marque un item lu/favori/archivé. Body `{ isRead?, isFavorite?, isArchived? }`. Des PATCH simultanés qui posent des drapeaux différents se cumulent, que l'état existe ou non : un seul état, qui porte chaque drapeau acquitté par un `200` (seuls les drapeaux modifiés sont écrits). Deux PATCH simultanés qui changent le même drapeau en sens contraires : ce drapeau prend l'une des deux valeurs demandées (fusion drapeau par drapeau). |
 | `POST` | `/feed/rules` | 🔐 | F-046 — crée une règle de surveillance. Body `{ name, keywordPattern?, sourceId?, mentionedSiren?, notifyEmail, notifyPush }` (au moins un critère et un canal). `201` + `FeedRuleDto`. |
 | `GET` | `/feed/rules` | 🔐 | Mes règles de surveillance (`FeedRuleDto[]`). |
 | `PATCH` | `/feed/rules/{id}` | 🔐 | Met à jour **ma** règle (body complet + `isActive`). La règle d'un autre utilisateur est traitée comme inexistante : `404 veille.feed_rule_not_found`, comme un id inconnu. |
@@ -406,8 +423,8 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 |---|---|---|---|
 | `GET` | `/veille/packs` | 🔐 | Catalogue des packs **système** actifs, triés par nom : `[{ code, name, description, version, sourceCount }]`. |
 | `GET` | `/veille/packs/mine` | 🔐 | Mes inscriptions aux packs **encore visibles** : `[{ code, name, appliedVersion, currentVersion, updateAvailable, appliedAt }]`. |
-| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack visible (système, publié, ou mon brouillon) : abonne à toutes ses sources (qui **ignorent la limite** F-043). Idempotent. `200 { code, name, subscriptionsAdded, version }`. |
-| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack visible déjà appliqué sur sa version courante. `200 { code, name, subscriptionsAdded, version }`. |
+| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack visible (système, publié, ou mon brouillon) : abonne à toutes ses sources (qui **ignorent la limite** F-043). Idempotent, y compris entre requêtes simultanées. `200 { code, name, subscriptionsAdded, version }`. |
+| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack visible déjà appliqué sur sa version courante. Idempotent, y compris entre requêtes simultanées. `200 { code, name, subscriptionsAdded, version }`. |
 
 | Code | HTTP | Sens |
 |---|---|---|
@@ -424,7 +441,7 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 | `GET` | `/veille/packs/mine/authored` | 🔐 | 200 | Mes packs (brouillons et publiés, désactivés compris), du plus récent au plus ancien : `[VeillePackMarketplaceDto]`. |
 | `PATCH` | `/veille/packs/user/{code}/publish` | 🔐 | 200 | Publie mon pack (`Private` → `Public`). Idempotent. Renvoie le `VeillePackMarketplaceDto`. |
 | `PATCH` | `/veille/packs/user/{code}/unpublish` | 🔐 | 200 | Repasse mon pack en brouillon (`Public` → `Private`) — effet sur les adhérents : cf. règles ci-dessus. Idempotent. |
-| `POST` | `/veille/packs/{code}/like` | 🔐 | 204 | Like d'un pack publié. Idempotent (pas de double comptage). |
+| `POST` | `/veille/packs/{code}/like` | 🔐 | 204 | Like d'un pack publié. Idempotent (pas de double comptage), y compris entre likes simultanés. |
 | `DELETE` | `/veille/packs/{code}/like` | 🔐 | 204 | Retire mon like. Idempotent sur un pack visible ; toujours possible si j'ai un like sur ce pack, même dépublié depuis. |
 | `POST` | `/veille/packs/{code}/report` | 🔐 | 202 | Signale un pack publié (modération *report & review*, sans action automatique). Body `{ reason }` (1 à 500 caractères). Idempotent tant que mon signalement précédent est `Pending`. |
 
@@ -458,7 +475,7 @@ Cf. [`DownloadsEndpoints.cs`](../src/Atlas.Api/Endpoints/DownloadsEndpoints.cs).
 
 **Politique de diffusion** (doc 04 §12.5) : chaque SIREN est d'abord lu en fiche (1 appel INPI de plus par SIREN). Un SIREN hors **fiche complète** (diffusion restreinte, quel que soit le mode) ou **introuvable** est **exclu** de l'archive — ni liste, ni pièce — et signalé par une ligne de `LISEZMOI.txt` à la racine (UTF-8, SIREN seul, jamais un nom) : `- {siren} : documents non inclus — diffusion restreinte (statut de diffusion partielle ou non communiqué).` ou `- {siren} : introuvable au Registre national des entreprises.`
 
-**Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Une pièce ou un SIREN qui échoue — erreur INPI, délai dépassé, exception inattendue — n'arrête pas les autres (best-effort, échecs journalisés côté serveur). Si les échecs ne laissent **aucune** pièce à archiver, le job passe `Failed` (`errorMessage` : nombre d'échecs + première erreur INPI) au lieu de livrer une archive vide.
+**Arborescence du ZIP** : un dossier par SIREN, contenant les documents **publics** retournés par INPI RNE, nommés `{siren}_{acte|bilan}_{dateDépôt}_{id}.pdf` (mêmes règles que le téléchargement unitaire F-013 : pièces dont la confidentialité INPI n'est pas `Public` exclues, pièces supprimées à la source absentes). Noms d'entrées assainis par **liste blanche**, quel que soit l'OS du serveur : `[A-Za-z0-9._-]`, tout autre caractère devient `_`, sans point de tête ni de queue, nom de périphérique Windows (`CON`, `NUL`, `COM1`… avant le premier point) préfixé de `_`, 100 caractères au plus (docs/17 §17). Une pièce ou un SIREN qui échoue — erreur INPI, délai dépassé, exception inattendue, **lecture de la pièce interrompue** (INPI muet, trop lent, plafond franchi : chaque pièce est lue en entier avant d'entrer dans l'archive, jamais tronquée) — n'arrête pas les autres (best-effort, échecs journalisés côté serveur). Si les échecs ne laissent **aucune** pièce à archiver, le job passe `Failed` (`errorMessage` : nombre d'échecs + première erreur INPI) au lieu de livrer une archive vide.
 
 | Code | HTTP | Sens |
 |---|---|---|

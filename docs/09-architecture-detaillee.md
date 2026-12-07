@@ -398,6 +398,7 @@ public interface ICompanyRepository
 | Port | Rôle |
 |---|---|
 | `IUserRepository` | CRUD utilisateurs ; anti-rejeu TOTP : consommation atomique du pas d'un code 2FA (`TryAcceptTwoFactorStepAsync`, compare-and-set, cf. `docs/17` §11.1) |
+| `ITwoFactorRecoveryCodeRepository` | Codes de secours 2FA (hashés) : génération, suppression, et consommation **atomique** d'un code (`TryConsumeAsync`, compare-and-set sur `used_at` — aucune lecture d'un code encore valable n'est offerte). Pour **accepter** un code, passer par `RecoveryCodeVerifier` (Application), seul appelant de la consommation dans tout le code exécuté par l'API, domaine et adapters compris (règle verrouillée par `DependencyRuleTests`, cf. `docs/17` §15) |
 | `IAccountRepository` | CRUD comptes |
 | `ICompanyRepository` | CRUD entreprises (cache local des fiches consultées) |
 | `ITrademarkRepository` | CRUD marques |
@@ -407,7 +408,7 @@ public interface ICompanyRepository
 | `IFeedSourceRepository` | Sources de veille suivies |
 | `IFeedItemRepository` | Items de veille |
 | `IVeilleSubscriptionRepository` | Abonnements à des VeillePacks |
-| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos ; `DiscardPendingChanges` écarte les écritures d'un enregistrement en échec dans un traitement par lots (jobs de fond, `docs/17` §12) |
+| `IUnitOfWork` | Pattern Unit of Work pour transactions multi-repos ; `DiscardPendingChanges` écarte les écritures d'un enregistrement en échec dans un traitement par lots (jobs de fond, `docs/17` §12) ; `TrySaveChangesAsync` rend la `UniqueConstraint` violée quand l'appelant l'attendait (course « vérifier puis insérer » : 409, succès idempotent ou nouvel essai) — seule la persistance connaît les noms d'index et Npgsql (`docs/17` §16) |
 
 ### 5.2 Sources externes (lecture de données métier)
 

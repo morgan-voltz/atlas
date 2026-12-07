@@ -49,7 +49,14 @@ internal sealed class AddCompanyFavoriteHandler(
 
         var favorite = CompanyFavorite.Mark(userId, siren, validatedName, clock.UtcNow);
         await favorites.AddAsync(favorite, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Course (double clic) : l'ajout simultané du même favori a passé le même contrôle → même réponse
+        // (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync([UniqueConstraint.CompanyFavoriteUserSiren], cancellationToken)
+            is not null)
+        {
+            return Result.Fail(CompanyFavoriteErrors.AlreadyFavorite(siren.Value));
+        }
 
         return Result.Ok();
     }

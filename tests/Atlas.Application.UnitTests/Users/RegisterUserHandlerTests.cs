@@ -1,4 +1,5 @@
 using Atlas.Application.Common;
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Users.Register;
 using Atlas.Domain.Common;
 using Atlas.Domain.Notifications;
@@ -40,7 +41,7 @@ public class RegisterUserHandlerTests
         result.IsSuccess.Should().BeTrue();
         await _users.Received(1).AddAsync(Arg.Any<User>(), Arg.Any<CancellationToken>());
         await _accounts.Received(1).AddAsync(Arg.Any<Account>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.UserEmail);
         await _email.Received(1).SendEmailVerificationAsync(
             Arg.Any<EmailAddress>(),
             Arg.Any<UserId>(),
@@ -59,7 +60,21 @@ public class RegisterUserHandlerTests
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("users.email_already_in_use");
         await _users.DidNotReceive().AddAsync(Arg.Any<User>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
+    }
+
+    [Fact]
+    public async Task Handle_answers_email_already_in_use_when_a_concurrent_registration_wins_the_race()
+    {
+        // Les deux inscriptions ont passé le contrôle ; l'index unique sur l'email refuse la seconde (docs/17 §16).
+        _users.ExistsByEmailAsync(Arg.Any<EmailAddress>(), Arg.Any<CancellationToken>()).Returns(false);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.UserEmail);
+
+        Result result = await CreateHandler()
+            .Handle(new RegisterUserCommand("user@example.com", "super-long-password"), CancellationToken.None);
+
+        result.Error!.Code.Should().Be("users.email_already_in_use");
+        await _email.DidNotReceiveWithAnyArgs().SendEmailVerificationAsync(default!, default, default!, default);
     }
 
     [Fact]

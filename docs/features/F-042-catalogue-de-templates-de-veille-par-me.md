@@ -2,6 +2,8 @@
 
 > **Statut** : ✅ Implémenté (MVP 2, 27 mai 2026). Entité `VeillePack` versionnée (champ `Version` incrémenté à chaque évolution), `IVeillePackRepository`, enrôlement / désenrôlement utilisateur, re-sync au upgrade via `VeillePackEnrollment.Version`. Sources système rattachées au pack ; **les sources d'un pack ignorent la limite par utilisateur** des sources libres (F-043). Endpoints `/veille/packs/*`. PR #19.
 
+> **Correctif (6 décembre 2026, `docs/17` §16)** : deux `apply` (ou `sync`) simultanés du même pack répondaient 200 et 500 (index uniques de l'inscription et des abonnements) : la requête perdante est rejouée sur l'état relu ; idempotente, elle répond 200 (`subscriptionsAdded` = 0).
+
 **Description** : bibliothèque de "Packs de veille" pré-curés. À l'inscription ou plus tard, l'utilisateur choisit un ou plusieurs templates correspondant à son métier (Cabinet PI, Expert-comptable, Compliance, Investisseur, Veille concurrentielle B2B, etc.). Les sources sont automatiquement abonnées.
 
 **Valeur user** : friction zéro à l'onboarding. Un user obtient une veille pertinente en 30 secondes au lieu de configurer 2 heures.

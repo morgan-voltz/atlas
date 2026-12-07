@@ -29,7 +29,14 @@ internal sealed class AddPatentFavoriteHandler(
 
         var favorite = PatentFavorite.Mark(userId, parsed.Value, request.Title, clock.UtcNow);
         await favorites.AddAsync(favorite, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Course (double clic) : l'ajout simultané du même favori a passé le même contrôle → même réponse
+        // (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync(
+                [UniqueConstraint.PatentFavoriteUserPublicationNumber], cancellationToken) is not null)
+        {
+            return Result.Fail(PatentFavoriteErrors.AlreadyFavorite(parsed.Value.Value));
+        }
 
         return Result.Ok();
     }

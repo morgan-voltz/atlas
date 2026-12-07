@@ -7,8 +7,10 @@ using Atlas.Application.Companies.GetCompanyBySiren;
 using Atlas.Application.Companies.GetCompanyReport;
 using Atlas.Application.Companies.SearchCompaniesByName;
 using Atlas.Domain.Companies.Attachments;
+using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Shared.Result;
 using MediatR;
+using Microsoft.Extensions.Options;
 
 namespace Atlas.Api.Endpoints;
 
@@ -29,7 +31,7 @@ internal static class CompaniesEndpoints
         // INPI, et la confidentialité sont résolues côté serveur dans la liste du SIREN (cf.
         // DownloadCompanyAttachmentHandler) — 404 si l'id n'y figure pas, 403 si non public.
         // Rate limiting dédié (M3) : liste = 2 appels INPI (fiche + liste) ; téléchargement = 3 appels (fiche, liste,
-        // pièce) et un PDF en mémoire par requête.
+        // pièce) ; le PDF est servi en flux.
         group.MapGet("/{siren}/attachments", GetAttachmentsAsync).RequireRateLimiting(RateLimitOptions.ExpensivePolicy);
         group.MapGet("/{siren}/attachments/{attachmentId}/download", DownloadAttachmentAsync)
             .RequireRateLimiting(RateLimitOptions.ExpensivePolicy);
@@ -78,6 +80,9 @@ internal static class CompaniesEndpoints
         string attachmentId,
         CurrentUser user,
         ISender sender,
+        HttpContext httpContext,
+        IOptions<InpiOptions> inpiOptions,
+        ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
         Result<AttachmentContent> result =
@@ -88,9 +93,12 @@ internal static class CompaniesEndpoints
             return result.Error!.ToProblem();
         }
 
-        AttachmentContent content = result.Value!;
-        // Streamé directement vers le client. ASP.NET dispose le stream à la fin de la réponse.
-        return Results.Stream(content.Stream, content.ContentType, content.FileName);
+        // Servie en flux au fil de la lecture INPI, transfert borné en durée (docs/17 §17).
+        return AttachmentStreamResult.Create(
+            httpContext,
+            result.Value!,
+            inpiOptions.Value.MaxDocumentTransfer,
+            loggerFactory.CreateLogger(typeof(AttachmentStreamResult)));
     }
 
     private static async Task<IResult> DownloadReportPdfAsync(

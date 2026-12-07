@@ -20,9 +20,18 @@ public class DependencyRuleTests
     private static readonly Assembly ApplicationAssembly = typeof(Atlas.Application.DependencyInjection).Assembly;
     private static readonly Assembly ApplicationPremiumAssembly = typeof(Atlas.Application.Premium.AssemblyMarker).Assembly;
     private static readonly Assembly PersistenceAssembly = typeof(Atlas.Infrastructure.Persistence.AtlasDbContext).Assembly;
+    private static readonly Assembly SecurityAssembly = typeof(Atlas.Infrastructure.Security.DependencyInjection).Assembly;
     private static readonly Assembly SharedAssembly = typeof(Atlas.Shared.Result.Result).Assembly;
     private static readonly Assembly WebClientAssembly = typeof(Atlas.Web.Client.AssemblyMarker).Assembly;
     private static readonly Assembly ApiAssembly = typeof(Program).Assembly;
+
+    // Tout le code exécuté par l'API : la composition root et les assemblies Atlas qu'elle référence, transitivement
+    // (domaine compris, et chaque adapter). Périmètre des règles « seul X vérifie ou consomme un code 2FA » : une
+    // indirection placée n'importe où côté serveur (méthode d'extension du domaine, service d'un adapter) y est vue.
+    // Atlas.Application.Premium, référencée par l'API sans y être encore utilisée (squelette F-050, absente des
+    // références compilées), est ajoutée en racine : son code s'exécutera dans l'API dès qu'elle portera des handlers.
+    private static readonly IReadOnlyList<Assembly> ServerAssemblies =
+        MethodReferences.AtlasAssembliesReachableFrom(ApiAssembly, ApplicationPremiumAssembly);
 
     [Fact]
     public void Domain_should_not_depend_on_application_infrastructure_or_api()
@@ -180,11 +189,12 @@ public class DependencyRuleTests
     /// Anti-rejeu TOTP (RFC 6238 §5.2, docs/17 §11.1) : <c>ITotpProvider.TryVerifyCode</c> ne contrôle que la
     /// correspondance cryptographique ; c'est <c>TotpCodeVerifier</c> qui consomme ensuite le pas du code
     /// (<c>IUserRepository.TryAcceptTwoFactorStepAsync</c>). Un handler ou un endpoint qui vérifierait un code avec
-    /// le port lui-même rouvrirait le rejeu sans faire échouer aucun autre test. Hors de l'adapter qui l'implémente
-    /// (<c>Atlas.Infrastructure.Security</c>), seuls <c>TotpCodeVerifier</c> (vérification, point unique) et
+    /// le port lui-même rouvrirait le rejeu sans faire échouer aucun autre test. Dans tout le code serveur hors de
+    /// l'adapter qui l'implémente (<c>Atlas.Infrastructure.Security</c> : l'implémentation et son enregistrement en DI
+    /// dépendent légitimement du port), seuls <c>TotpCodeVerifier</c> (vérification, point unique) et
     /// <c>SetupTwoFactorHandler</c> (génération du secret et de l'URI de provisioning) dépendent du port. Les types
     /// générés par le compilateur (machine à états d'une méthode <c>async</c>, closures) sont rattachés au type qui
-    /// les déclare.
+    /// les déclare. L'adapter, lui, est couvert par la règle de méthode qui suit.
     /// </summary>
     [Fact]
     public void Only_the_totp_code_verifier_and_the_setup_handler_depend_on_the_totp_provider()
@@ -195,11 +205,11 @@ public class DependencyRuleTests
         // Un renommage ne doit pas vider la règle en silence : les types autorisés existent.
         allowed.Should().OnlyContain(name => ApplicationAssembly.GetType(name, false) != null);
 
-        List<string> dependents = Types.InAssemblies([ApplicationAssembly, ApplicationPremiumAssembly, ApiAssembly])
+        List<string> dependents = Types.InAssemblies(ServerAssemblies.Where(assembly => assembly != SecurityAssembly))
             .That()
             .HaveDependencyOn(typeof(ITotpProvider).FullName!)
             .GetTypes()
-            .Select(OutermostDeclaringType)
+            .Select(MethodReferences.OutermostDeclaringType)
             .Select(type => type.FullName!)
             .Distinct()
             .ToList();
@@ -211,14 +221,96 @@ public class DependencyRuleTests
             "les autres types doivent l'injecter au lieu d'ITotpProvider");
     }
 
-    private static Type OutermostDeclaringType(Type type)
+    /// <summary>
+    /// Même anti-rejeu, au niveau de la méthode (corps IL, cf. <see cref="MethodReferences"/>) : dans tout le code
+    /// serveur, adapter compris, seul <c>TotpCodeVerifier</c> appelle <c>ITotpProvider.TryVerifyCode</c> ou son
+    /// implémentation. Ferme ce que la règle de type précédente laisse ouvert : un appel dans l'adapter qui implémente
+    /// le port (sur la classe concrète comprise), qui accepterait un code sans en consommer le pas.
+    /// </summary>
+    [Fact]
+    public void Only_the_totp_code_verifier_verifies_totp_codes()
     {
-        while (type.DeclaringType is not null)
-        {
-            type = type.DeclaringType;
-        }
+        const string verifier = "Atlas.Application.Users.TwoFactor.TotpCodeVerifier";
 
-        return type;
+        // Un renommage ne doit pas vider la règle en silence.
+        ApplicationAssembly.GetType(verifier, false).Should().NotBeNull();
+
+        IReadOnlyList<MethodInfo> verify = MethodReferences.WithImplementations(
+            typeof(ITotpProvider).GetMethod(nameof(ITotpProvider.TryVerifyCode))!,
+            ServerAssemblies);
+
+        // Témoin : l'implémentation de l'adapter est visée, pas seulement l'interface.
+        verify.Should().Contain(method => method.DeclaringType!.Assembly == SecurityAssembly);
+
+        List<string> verifiers = [.. MethodReferences.TypesReferencing(verify, ServerAssemblies).Select(type => type.FullName!)];
+
+        // Témoin : la lecture de l'IL voit bien l'appel du point unique (porté par sa machine à états async).
+        verifiers.Should().Contain(verifier);
+        verifiers.Except([verifier]).Should().BeEmpty(
+            "seul TotpCodeVerifier vérifie un code TOTP (il en consomme le pas : anti-rejeu) ; " +
+            "les autres types doivent l'injecter au lieu d'appeler ITotpProvider.TryVerifyCode");
+    }
+
+    /// <summary>
+    /// Codes de secours à usage unique (docs/17 §15) : un code de secours ne s'accepte qu'en le consommant
+    /// (<c>ITwoFactorRecoveryCodeRepository.TryConsumeAsync</c>, compare-and-set atomique), et seul
+    /// <c>RecoveryCodeVerifier</c>, point d'acceptation unique, appelle cette consommation : il hache le code saisi et
+    /// trace le refus d'un code déjà consommé. Un handler ou un endpoint qui consommerait un code lui-même ouvrirait un
+    /// point d'acceptation hors de l'inventaire (docs/17 §15), sans cette trace. Règle au niveau de la méthode (corps
+    /// IL), pas du type : les handlers d'activation (génération des codes) et de désactivation (suppression)
+    /// dépendent légitimement du même port. Appels portés par un type généré (machine à états d'une méthode
+    /// <c>async</c>, closure) rattachés au type qui le déclare. Périmètre : tout le code serveur, domaine et adapters
+    /// compris, et la consommation est visée sur l'interface comme sur son implémentation — une indirection (méthode
+    /// d'extension du domaine, service d'un adapter, appel direct du dépôt concret dans
+    /// <c>Atlas.Infrastructure.Persistence</c>) est signalée là où elle appelle la consommation.
+    /// </summary>
+    [Fact]
+    public void Only_the_recovery_code_verifier_consumes_recovery_codes()
+    {
+        const string verifier = "Atlas.Application.Users.TwoFactor.RecoveryCodeVerifier";
+
+        // Un renommage ne doit pas vider la règle en silence.
+        ApplicationAssembly.GetType(verifier, false).Should().NotBeNull();
+
+        IReadOnlyList<MethodInfo> consume = MethodReferences.WithImplementations(
+            typeof(ITwoFactorRecoveryCodeRepository).GetMethod(nameof(ITwoFactorRecoveryCodeRepository.TryConsumeAsync))!,
+            ServerAssemblies);
+
+        // Témoin : l'implémentation de l'adapter est visée, pas seulement l'interface.
+        consume.Should().Contain(method => method.DeclaringType!.Assembly == PersistenceAssembly);
+
+        List<string> consumers = [.. MethodReferences.TypesReferencing(consume, ServerAssemblies).Select(type => type.FullName!)];
+
+        // Témoin : la lecture de l'IL voit bien l'appel du point unique (porté par sa machine à états async).
+        consumers.Should().Contain(verifier);
+        consumers.Except([verifier]).Should().BeEmpty(
+            "seul RecoveryCodeVerifier consomme un code de secours (il trace les rejeux) ; " +
+            "les autres types doivent l'injecter au lieu d'appeler ITwoFactorRecoveryCodeRepository.TryConsumeAsync");
+    }
+
+    /// <summary>
+    /// Témoin du périmètre des règles de méthode ci-dessus (code serveur calculé depuis la composition root) : il
+    /// comprend le domaine — où une méthode d'extension d'un port pourrait cacher un appel — et chaque adapter
+    /// <c>Atlas.Infrastructure.*</c>. Un adapter ajouté plus tard est couvert dès qu'il est câblé dans l'API.
+    /// </summary>
+    [Fact]
+    public void Server_code_rules_scan_the_domain_and_every_adapter()
+    {
+        ServerAssemblies.Select(assembly => assembly.GetName().Name!).Should().Contain(
+        [
+            "Atlas.Domain",
+            "Atlas.Application",
+            "Atlas.Application.Premium",
+            "Atlas.Api",
+            "Atlas.Infrastructure.Bodacc",
+            "Atlas.Infrastructure.Cache",
+            "Atlas.Infrastructure.Inpi",
+            "Atlas.Infrastructure.Messaging",
+            "Atlas.Infrastructure.Persistence",
+            "Atlas.Infrastructure.Security",
+            "Atlas.Infrastructure.Storage",
+            "Atlas.Infrastructure.Veille",
+        ]);
     }
 
     private static string Describe(TestResult result) =>

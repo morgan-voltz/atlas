@@ -9,10 +9,9 @@ namespace Atlas.Application.Users.TwoFactor;
 internal sealed class VerifyTwoFactorHandler(
     ITwoFactorChallengeService challengeService,
     IUserRepository userRepository,
-    ITwoFactorRecoveryCodeRepository recoveryCodeRepository,
     TotpCodeVerifier totpCodeVerifier,
+    RecoveryCodeVerifier recoveryCodeVerifier,
     ICryptoService cryptoService,
-    ITokenGenerator tokenGenerator,
     IDateTimeProvider clock,
     IUnitOfWork unitOfWork,
     AuthTokenFactory tokenFactory) : IRequestHandler<VerifyTwoFactorCommand, Result<AuthTokensDto>>
@@ -34,34 +33,20 @@ internal sealed class VerifyTwoFactorHandler(
             return Result<AuthTokensDto>.Fail(UserErrors.InvalidTwoFactorChallenge);
         }
 
-        DateTimeOffset now = clock.UtcNow;
-
         // Un code TOTP déjà accepté (même pas de temps ou antérieur) est refusé : le couple défi + code intercepté ne
-        // rouvre pas de session, et de deux vérifications simultanées du même code, une seule aboutit.
+        // rouvre pas de session, et de deux vérifications simultanées du même code, une seule aboutit. Repli sur un
+        // code de secours, consommé de la même façon (compare-and-set en base) : accepté une seule fois, y compris
+        // quand plusieurs requêtes le présentent en même temps.
         string secret = cryptoService.Decrypt(user.TwoFactorSecret);
-        bool verified = await totpCodeVerifier.VerifyAsync(user.Id, secret, request.Code, cancellationToken);
-
-        if (!verified)
-        {
-            // Repli sur un code de secours à usage unique.
-            string codeHash = tokenGenerator.Hash(request.Code);
-            TwoFactorRecoveryCode? recoveryCode =
-                await recoveryCodeRepository.GetActiveByHashAsync(user.Id, codeHash, cancellationToken);
-
-            if (recoveryCode is not null)
-            {
-                recoveryCode.MarkUsed(now);
-                recoveryCodeRepository.Update(recoveryCode);
-                verified = true;
-            }
-        }
+        bool verified = await totpCodeVerifier.VerifyAsync(user.Id, secret, request.Code, cancellationToken)
+                        || await recoveryCodeVerifier.VerifyAsync(user.Id, request.Code, cancellationToken);
 
         if (!verified)
         {
             return Result<AuthTokensDto>.Fail(UserErrors.InvalidTwoFactorCode);
         }
 
-        AuthTokensDto tokens = await tokenFactory.IssueAsync(user, now, cancellationToken);
+        AuthTokensDto tokens = await tokenFactory.IssueAsync(user, clock.UtcNow, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
         return Result<AuthTokensDto>.Ok(tokens);
