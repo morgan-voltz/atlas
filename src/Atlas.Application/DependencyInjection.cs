@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddValidatorsFromAssembly(assembly, includeInternalTypes: true);
         services.AddScoped<AuthTokenFactory>();
         services.AddScoped<TotpCodeVerifier>();
+        services.AddScoped<RecoveryCodeVerifier>();
         services.AddScoped<VeillePackEnroller>();
         services.AddScoped<PerUserSaver>();
 

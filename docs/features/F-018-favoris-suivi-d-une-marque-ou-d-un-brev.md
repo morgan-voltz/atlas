@@ -4,6 +4,8 @@
 
 > **Correctif (6 décembre 2026, `docs/17` §12)** : `POST /favorites/trademarks` avec un numéro de dépôt de plus de 64 caractères répondait 500 (colonne `deposit_number` en `varchar(64)`, SQLSTATE 22001). `AddTrademarkFavoriteValidator` borne le numéro (après trim) à `TrademarkFavorite.MaxDepositNumberLength` → 400 `validation.failed`.
 
+> **Correctif (6 décembre 2026, `docs/17` §16)** : même course que F-017 pour les marques et les brevets (index uniques par compte et numéro) : `409 favorites.trademark_already_favorite` / `favorites.patent_already_favorite` au lieu de 500.
+
 **Description** : équivalent F-017 pour la PI.
 
 **Valeur user** : suivi d'un portefeuille IP.

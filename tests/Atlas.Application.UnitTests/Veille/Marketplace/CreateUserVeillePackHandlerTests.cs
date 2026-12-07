@@ -1,3 +1,4 @@
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Veille.Marketplace;
 using Atlas.Application.Veille.Marketplace.CreateUserVeillePack;
 using Atlas.Domain.Common;
@@ -47,7 +48,25 @@ public sealed class CreateUserVeillePackHandlerTests
         result.Value.AuthorUserId.Should().Be(userId);
         result.Value.SourceCount.Should().Be(2);
         await _packs.Received(1).AddAsync(Arg.Any<VeillePack>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.VeillePackCode);
+    }
+
+    [Fact]
+    public async Task Handle_returns_code_already_used_when_a_concurrent_creation_wins_the_race()
+    {
+        // Constat d'origine (docs/17 §16) : deux créations simultanées au même code passent le contrôle préalable ;
+        // l'index unique refuse la seconde, qui reçoit le même 409 que le contrôle.
+        Guid userId = Guid.NewGuid();
+        VeilleSubscription mine = VeilleSubscription.Create(new UserId(userId), FeedSourceId.New(), Now);
+        _subs.GetByUserAsync(Arg.Any<UserId>(), Arg.Any<CancellationToken>()).Returns([mine]);
+        _packs.ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.VeillePackCode);
+
+        Result<VeillePackMarketplaceDto> result = await CreateHandler().Handle(
+            new CreateUserVeillePackCommand(userId, "u-ma-veille", "Ma veille", string.Empty, [mine.Id.Value]),
+            CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackCodeAlreadyUsed);
     }
 
     [Fact]
@@ -137,6 +156,6 @@ public sealed class CreateUserVeillePackHandlerTests
         result.Error!.Code.Should().Be("veille.invalid_veille_pack");
         await _packs.DidNotReceive().ExistsByCodeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
         await _packs.DidNotReceive().AddAsync(Arg.Any<VeillePack>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 }

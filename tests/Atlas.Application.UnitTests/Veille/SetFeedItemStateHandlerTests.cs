@@ -1,3 +1,4 @@
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Veille.SetFeedItemState;
 using Atlas.Domain.Common;
 using Atlas.Domain.Users;
@@ -31,7 +32,7 @@ public sealed class SetFeedItemStateHandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.feed_item_not_found");
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]
@@ -49,6 +50,29 @@ public sealed class SetFeedItemStateHandlerTests
         result.Value!.IsFavorite.Should().BeTrue();
         result.Value!.IsArchived.Should().BeFalse();
         await _stateRepo.Received(1).AddAsync(Arg.Any<FeedItemUserState>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.FeedItemUserStateUserItem);
+    }
+
+    [Fact]
+    public async Task Handle_applies_its_flags_to_the_state_created_by_a_concurrent_request()
+    {
+        // Deux premiers changements d'état simultanés : l'autre requête a créé l'état (favori) entre notre lecture et
+        // notre enregistrement (docs/17 §16). Rejouée sur l'état relu, celle-ci y ajoute « lu » sans perdre « favori ».
+        var userId = UserId.New();
+        var itemId = FeedItemId.New();
+        FeedItemUserState concurrent = FeedItemUserState.Create(userId, itemId, Now);
+        concurrent.SetFavorite(true, Now);
+        _itemRepo.ExistsAsync(itemId, Arg.Any<CancellationToken>()).Returns(true);
+        _stateRepo.GetAsync(userId, itemId, Arg.Any<CancellationToken>()).Returns((FeedItemUserState?)null, concurrent);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.FeedItemUserStateUserItem);
+
+        Result<FeedItemStateDto> result = await CreateHandler().Handle(
+            new SetFeedItemStateCommand(userId.Value, itemId.Value, true, null, null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.IsRead.Should().BeTrue();
+        result.Value!.IsFavorite.Should().BeTrue("le drapeau posé par l'autre requête est conservé");
+        _stateRepo.Received(1).Update(concurrent);
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 

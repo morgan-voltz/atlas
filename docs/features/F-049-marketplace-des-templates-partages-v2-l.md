@@ -6,6 +6,8 @@
 
 > **Intégrité des packs (6 décembre 2026, branche `fix/veille-integrite-packs`)** : (1) **espaces de noms disjoints** — le code d'un pack utilisateur commence par `u-`, celui d'un pack système jamais (invariant de `VeillePack`) : un utilisateur ne peut plus prendre le code d'un pack du catalogue, actuel ou futur, et l'amorçage du catalogue (`VeillePackSeeder`) ne modifie plus jamais un pack non système (il appliquait jusqu'ici `BumpVersion` / `SetSources` au pack trouvé par code, même celui d'un utilisateur ; il journalise désormais une erreur) ; (2) **format sûr** des codes (`[a-z0-9]` et tirets simples, ≤ 64 caractères, vérifié sur le code normalisé) — un `/` ou une espace rendait le pack inadressable ; (3) `POST /veille/packs/user` renvoie `Location: /veille/packs/mine/authored` (l'ancien chemin n'avait pas de `GET`) ; (4) la suppression d'un compte décrémente, dans la même transaction, le `LikesCount` des packs qu'il aimait — une seule fois, même si plusieurs suppressions du compte arrivent en même temps (verrou sur la ligne du compte). Détail : `docs/11-api-endpoints.md` § « Codes de pack », `docs/17-audit-securite-perf.md` §13.
 
+> **Courses (6 décembre 2026, `docs/17` §16)** : deux créations de pack simultanées au même code répondaient 201 et 500 (constat d'origine, index unique du code) : la seconde reçoit `409 veille.veille_pack_code_already_used` ; deux likes simultanés du même compte répondent 204 chacun et ne comptent qu'une fois (auparavant : 204 et 500).
+
 **Description** : les utilisateurs peuvent partager leurs templates de veille curés. D'autres users peuvent les adopter en un clic.
 
 **Valeur user** : effet réseau, capitalisation collective, croissance organique. Les pros aiment partager leur expertise.

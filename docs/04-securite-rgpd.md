@@ -4,7 +4,7 @@
 > **Disclaimer** : ce document est rédigé par un dev pour un dev. Il pose 90% du chemin technique et conceptuel. Avant la mise en production avec de vrais utilisateurs payants, **une revue par un avocat data privacy est fortement recommandée** (compter 500–1500€ pour une analyse complète + rédaction des CGU/politique de confidentialité).
 
 **Version** : 1.1
-**Date de dernière mise à jour** : 6 décembre 2026 (révocation des sessions à l'effacement, §5.4.3 et §8.1)
+**Date de dernière mise à jour** : 6 décembre 2026 (révocation des sessions à l'effacement, §5.4.3 et §8.1 ; notifications push : SSRF WNS et journaux HTTP, §5.5 et §5.7)
 
 ---
 
@@ -252,7 +252,7 @@ Si plusieurs services backend communiquent (futur) : **mTLS** (mutual TLS), où 
 - **TOTP obligatoire** pour tout compte avec credentials INPI connectés.
 - Conforme RFC 6238 (SHA-1, 6 chiffres, pas de 30 s, tolérance de ±1 pas pour la dérive d'horloge).
 - **Anti-rejeu** (RFC 6238 §5.2, OWASP ASVS) : un code TOTP n'est accepté **qu'une fois**, pour toute opération (activation, défi de connexion, désactivation). Le dernier pas de temps accepté est mémorisé par compte, en base (`users.two_factor_last_accepted_step`) : un code dont le pas est inférieur ou égal est refusé, y compris entre requêtes simultanées et entre instances (compare-and-set atomique). Cette valeur ne révèle que l'instant de la dernière validation 2FA, à 30 s près ; elle disparaît avec le compte. Cf. `docs/17` §11.
-- Codes de secours (10 codes one-time imprimables).
+- Codes de secours (10 codes one-time imprimables, seul leur hash est stocké — SHA-256 sans sel de codes de 64 bits, en deçà de NIST SP 800-63B §5.1.2.2 : dette, `docs/17` §15), acceptés au seul défi de connexion. **Usage unique, y compris en concurrence** : un code n'est accepté qu'en étant consommé par compare-and-set atomique en base (`two_factor_recovery_codes.used_at`), depuis un point unique (`RecoveryCodeVerifier`) — de requêtes simultanées présentant le même code, une seule ouvre une session, quelle que soit l'instance. Un code déjà consommé reçoit la réponse d'un code faux ; le refus est tracé (`Warning` : utilisateur, date de la première consommation), jamais le code ni son hash. Cf. `docs/17` §15.
 - Possibilité future : WebAuthn / passkeys pour une UX moderne.
 
 #### 5.4.3 Sessions
@@ -274,10 +274,10 @@ Si plusieurs services backend communiquent (futur) : **mTLS** (mutual TLS), où 
 | **A04 — Insecure Design** | Threat modeling au début, revues de design |
 | **A05 — Security Misconfiguration** | Templates sécurisés par défaut, headers de sécurité (CSP, X-Frame-Options, etc.) |
 | **A06 — Vulnerable Components** | Dependabot, dotnet-outdated, scan régulier des CVE |
-| **A07 — Auth Failures** | Argon2id, 2FA, lockout après 5 échecs, captcha si nécessaire |
+| **A07 — Auth Failures** | Argon2id, 2FA, lockout après 5 échecs de mot de passe (le second facteur n'est freiné que par le rate limiting par IP, sans limite par compte : dette, `docs/17` §15), captcha si nécessaire |
 | **A08 — Software Integrity Failures** | Signature des packages NuGet, supply chain verification |
 | **A09 — Logging & Monitoring Failures** | Serilog structuré, alerting, audit trail |
-| **A10 — SSRF** | Validation stricte des URLs externes, allowlist plutôt que blocklist |
+| **A10 — SSRF** | Validation stricte des URLs externes, allowlist plutôt que blocklist. Push (F-020, `docs/17` §14) : un ChannelUri WNS n'est accepté et ne reçoit le jeton d'accès WNS du serveur que s'il est en `https` sur `notify.windows.com` ou l'un de ses sous-domaines (règle Microsoft), hôte en ASCII, sans IP littérale, port exotique ni identifiants ; chaque client HTTP du push n'émet que vers les hôtes de son service et ne suit aucune redirection |
 
 ### 5.6 Headers de sécurité HTTP
 
@@ -308,6 +308,7 @@ Règles :
 - Logger les **IDs**, jamais les valeurs sensibles
 - Masquer automatiquement les emails, téléphones, IPs (utilisable en Serilog Enricher custom)
 - Aucun mot de passe, token, ou credential dans les logs (même temporaire pour debug)
+- **URL sortantes porteuses de secrets** : la journalisation par défaut d'`IHttpClientFactory` écrit l'URI de chaque requête (niveau `Information`, portée comprise ; .NET ne masque que la requête de l'URL, et un interrupteur global lève ce masquage). Un client dont le chemin ou l'URL porte un secret — push APNs (`/3/device/{token}`), ChannelUri WNS — retire ces journaux (`RemoveAllLoggers`) et journalise l'hôte seul (`PushHttpClientLogger`, `docs/17` §14). Un filtre de niveau ne suffit pas : Serilog (`UseSerilog`) ignore les filtres Microsoft.Extensions.Logging. Limite : la **trace** d'activité `System.Net.Http` (`url.full`) garde le chemin de l'URL (seule la requête est masquée), donc le token APNs ; rien n'est exporté aujourd'hui (aucun projet ne référence OpenTelemetry), mais le jour où un traçage HTTP sortant sera activé, réécrire `url.full` pour les hôtes push (`docs/17` §14, « Limites »)
 - Rétention courte (90 jours par défaut)
 - Logs eux-mêmes chiffrés au repos si possible
 

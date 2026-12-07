@@ -1,3 +1,4 @@
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Veille;
 using Atlas.Application.Veille.ApplyVeillePack;
 using Atlas.Application.Veille.SyncVeillePack;
@@ -49,7 +50,7 @@ public sealed class SyncVeillePackHandlerTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("veille.veille_pack_not_enrolled");
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]
@@ -86,7 +87,49 @@ public sealed class SyncVeillePackHandlerTests
         result.Value!.Version.Should().Be(2);
         enrollment.AppliedVersion.Should().Be(2);
         _enrollmentRepo.Received(1).Update(enrollment);
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.VeilleSubscriptionUserSource);
+    }
+
+    [Fact]
+    public async Task Handle_is_replayed_once_on_the_state_left_by_a_concurrent_synchronisation()
+    {
+        // L'autre synchronisation a créé l'abonnement manquant entre nos lectures et notre enregistrement
+        // (docs/17 §16) : rejouée sur l'inscription relue, celle-ci n'ajoute rien et réussit.
+        VeillePack pack = PackAtVersion(2, 1);
+        VeillePackEnrollment stale = VeillePackEnrollment.Create(UserId.New(), pack.Id, 1, Now);
+        VeillePackEnrollment reread = VeillePackEnrollment.Create(UserId.New(), pack.Id, 2, Now);
+        _packRepo.GetByCodeAsync("cabinet-pi", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(Arg.Any<UserId>(), pack.Id, Arg.Any<CancellationToken>()).Returns(stale, reread);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), Arg.Any<FeedSourceId>(), Arg.Any<CancellationToken>())
+            .Returns(false, true);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.VeilleSubscriptionUserSource);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new SyncVeillePackCommand(Guid.NewGuid(), "cabinet-pi"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SubscriptionsAdded.Should().Be(0);
+        _enrollmentRepo.Received(1).Update(reread);
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_returns_not_enrolled_when_the_enrollment_vanished_before_the_replay()
+    {
+        // Course perdue puis inscription effacée en cascade (compte ou pack supprimé) avant le nouvel essai.
+        VeillePack pack = PackAtVersion(2, 1);
+        VeillePackEnrollment stale = VeillePackEnrollment.Create(UserId.New(), pack.Id, 1, Now);
+        _packRepo.GetByCodeAsync("cabinet-pi", Arg.Any<CancellationToken>()).Returns(pack);
+        _enrollmentRepo.GetAsync(Arg.Any<UserId>(), pack.Id, Arg.Any<CancellationToken>())
+            .Returns(stale, (VeillePackEnrollment?)null);
+        _subscriptionRepo.ExistsAsync(Arg.Any<UserId>(), Arg.Any<FeedSourceId>(), Arg.Any<CancellationToken>()).Returns(false);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.VeilleSubscriptionUserSource);
+
+        Result<ApplyVeillePackResult> result =
+            await CreateHandler().Handle(new SyncVeillePackCommand(Guid.NewGuid(), "cabinet-pi"), CancellationToken.None);
+
+        result.Error.Should().Be(VeilleErrors.VeillePackNotEnrolled);
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     // ---- F-049 : visibilité, vérifiée AVANT l'inscription ----
@@ -130,7 +173,7 @@ public sealed class SyncVeillePackHandlerTests
         result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
         await _subscriptionRepo.DidNotReceive().AddAsync(Arg.Any<VeilleSubscription>(), Arg.Any<CancellationToken>());
         _enrollmentRepo.DidNotReceive().Update(Arg.Any<VeillePackEnrollment>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]

@@ -30,7 +30,14 @@ internal sealed class AddTrademarkFavoriteHandler(
 
         var favorite = TrademarkFavorite.Mark(userId, depositNumber, request.Name, clock.UtcNow);
         await favorites.AddAsync(favorite, cancellationToken);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Course (double clic) : l'ajout simultané du même favori a passé le même contrôle → même réponse
+        // (docs/17 §16).
+        if (await unitOfWork.TrySaveChangesAsync(
+                [UniqueConstraint.TrademarkFavoriteUserDepositNumber], cancellationToken) is not null)
+        {
+            return Result.Fail(TrademarkFavoriteErrors.AlreadyFavorite(depositNumber.Value));
+        }
 
         return Result.Ok();
     }

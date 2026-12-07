@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404) ; forme des tokens push vérifiée selon la plateforme (`POST /devices` : ChannelUri WNS limité au domaine `notify.windows.com`, token APNs hexadécimal) et diffusion séquentielle des notifications ; requêtes concurrentes : 409, succès idempotent ou nouvel essai au lieu de `500` sur les courses « vérifier puis insérer », drapeaux d'état cumulés entre PATCH simultanés (cf. « Requêtes concurrentes »).
 
 ---
 
@@ -40,6 +40,10 @@ Toutes les erreurs métier respectent **RFC 7807 ProblemDetails** :
 
 Mapping `code métier → status HTTP` centralisé dans [`ErrorHttpMapping.cs`](../src/Atlas.Api/Endpoints/ErrorHttpMapping.cs).
 
+### Requêtes concurrentes (courses « vérifier puis insérer »)
+
+Deux requêtes simultanées qui créent la **même valeur unique** (double clic, rejeu client, deux onglets, deux comptes) reçoivent la réponse qu'elles auraient obtenue l'une après l'autre, et non plus un `500` : l'index unique de la base tranche, et la perdante reçoit selon l'endpoint le **409** de son contrôle préalable (`users.email_already_in_use`, `favorites.*_already_favorite`, `veille.veille_pack_code_already_used`, `veille.already_subscribed`), un **succès idempotent** (like) ou est **rejouée** une fois sur l'état laissé par la gagnante (`apply` / `sync` de pack, `POST /feed/sources` sur une URL nouvelle, `PATCH /feed/items/{id}/state`, `POST /devices`, `POST /inpi/connection`). Cas résiduels qui répondent encore `500` : un second conflit pendant le nouvel essai, qui exige une troisième écriture simultanée de la même valeur (par exemple trois comptes enregistrant au même instant le même token push), et le « touch » d'un appareil croisé par le transfert de son token à un autre compte (`docs/17` §12). Détail par endpoint et limites : `docs/17` §16.
+
 ### Sécurité transverse (Lots 2a + 2b)
 
 - **CORS** : seules les origines listées dans `Cors:AllowedOrigins` sont autorisées (jamais `*`).
@@ -64,7 +68,7 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). |
+| `POST` | `/auth/register` | 🔓 🚦 | Inscription. Body `{ email, password }`. Envoie un email de vérification (lien valable 24 h, `Auth:EmailVerificationTokenLifetime`). Email déjà inscrit → `409 users.email_already_in_use`, y compris entre deux inscriptions simultanées (une seule crée le compte et reçoit l'email). |
 | `GET` | `/auth/verify-email?userId=&token=` | 🔓 | Active le compte à partir du lien email. |
 | `POST` | `/auth/resend-verification` | 🔓 🚦 | Renvoie un lien de vérification neuf (valable 24 h). Body `{ email }`. **Réponse uniforme** (anti-énumération) : 200 même si l'email est inconnu ou déjà vérifié. |
 | `POST` | `/auth/forgot-password` | 🔓 🚦 | Demande de réinitialisation. Body `{ email }`. **Réponse uniforme** : 200 même si l'email est inconnu. Envoie un lien (expire sous 1 h). |
@@ -82,7 +86,9 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `POST` | `/auth/2fa/disable` | 🔐 | Désactive la 2FA. Body `{ code }`. |
 | `POST` | `/auth/2fa/verify` | 🔓 🚦 | Valide le code TOTP lors d'une connexion. Body `{ challengeToken, code }`. Retourne `{ accessToken, expiresAt }` + cookie refresh. |
 
-**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Les codes de secours restent acceptés par `verify`. Cf. `docs/17` §11.
+**Codes TOTP à usage unique** (RFC 6238 §5.2) : un code accepté par `enable`, `verify` ou `disable` ne l'est plus — ni rejoué, même avec un défi encore valide, ni présenté au même instant par une autre requête (une seule aboutit) — et un code d'un pas antérieur au dernier accepté est refusé aussi. Réponse identique à un code faux : `users.invalid_two_factor_code` (401). Conséquence côté client : un code qui vient de servir (activation suivie d'une connexion dans les mêmes 30 s, double soumission) est refusé ; il faut le code suivant de l'application d'authentification. Cf. `docs/17` §11.
+
+**Codes de secours à usage unique** : seul `verify` accepte un code de secours (en repli du TOTP, même champ `code`) ; `enable` et `disable` n'acceptent qu'un code TOTP — un code de secours y est refusé sans être consommé. Chaque code de secours n'ouvre qu'une session : rejoué, même avec un défi encore valide, ou présenté au même instant par plusieurs requêtes (une seule aboutit), il reçoit la réponse d'un code faux, `users.invalid_two_factor_code` (401). Cf. `docs/17` §15.
 
 ### Codes d'erreur principaux
 
@@ -93,7 +99,7 @@ Cf. [`AuthEndpoints.cs`](../src/Atlas.Api/Endpoints/AuthEndpoints.cs) et [`AuthC
 | `users.email_not_verified` | 403 | Compte non vérifié |
 | `users.account_locked` | 423 | Trop d'échecs (verrouillage temporaire) |
 | `users.invalid_refresh_token` | 401 | Cookie refresh invalide/expiré |
-| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide |
+| `users.invalid_two_factor_code` | 401 | Code TOTP invalide **ou déjà utilisé** (anti-rejeu), ou code de secours invalide **ou déjà utilisé** |
 | `users.invalid_two_factor_challenge` | 401 | Challenge token expiré/invalide |
 | `users.invalid_verification_token` | 400 | Lien de vérification d'email invalide ou expiré (`GET /auth/verify-email`) |
 | `users.invalid_password_reset_token` | 400 | Lien de réinitialisation invalide ou expiré (`POST /auth/reset-password`) |
@@ -110,7 +116,7 @@ Cf. [`InpiEndpoints.cs`](../src/Atlas.Api/Endpoints/InpiEndpoints.cs).
 
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/inpi/connection` | 🔐 | Stocke les identifiants INPI chiffrés (AES-256-GCM) après test de connexion `/sso/login`. Body `{ username, password }`. |
+| `POST` | `/inpi/connection` | 🔐 | Stocke les identifiants INPI chiffrés (AES-256-GCM) après test de connexion `/sso/login`. Body `{ username, password }`. Remplace les identifiants déjà liés ; deux connexions simultanées d'un compte encore sans identifiants répondent toutes deux `204`, la dernière enregistrée l'emporte. |
 | `GET` | `/inpi/connection` | 🔐 | Statut du compte INPI (`Active`, `Invalid`, `NotConfigured`). Jamais les credentials. |
 | `DELETE` | `/inpi/connection` | 🔐 | Supprime les credentials chiffrés. |
 
@@ -260,13 +266,24 @@ Cf. [`DevicesEndpoints.cs`](../src/Atlas.Api/Endpoints/DevicesEndpoints.cs).
 | `DELETE` | `/devices/{id}` | 🔐 | Désenregistre un device. Refuse les devices d'un autre user (404). |
 | `GET` | `/devices` | 🔐 | Liste de mes devices (sans le token). Tri `lastSeenAt` desc. |
 
+**Forme du token selon la plateforme** (`DeviceRegistration.IsWellFormedToken`, `docs/17` §14) — le serveur adresse l'envoi avec ce token en y joignant ses propres identifiants de service push ; vérifiée sur le token sans les espaces de début et de fin, celui qui est enregistré :
+
+| `platform` | `token` attendu | Refusé (exemples) |
+|---|---|---|
+| `WindowsWns` | **ChannelUri** WNS : URL `https`, port par défaut, sans identifiants ni fragment, hôte en ASCII, `notify.windows.com` ou l'un de ses sous-domaines (règle Microsoft ; ex. `https://db5p.notify.windows.com/?token=…`, `https://wns2-by3p.notify.windows.com/w/?token=…`) | IP littérale, `localhost`, nom interne, autre domaine (`notify.windows.com.attacker.example`), `http`, port explicite autre que 443, `user@…`, hôte non ASCII (homographe, caractère Unicode) |
+| `ApnsIos`, `MacOsApns` | Token APNs en **hexadécimal** (nombre pair de chiffres, 200 au plus), inséré dans le chemin de l'envoi (`/3/device/{token}`) | `/`, `?`, `#`, `%`, `..`, tout caractère non hexadécimal |
+| `FcmAndroid` | Token FCM opaque (non vide, ≤ 4096), transmis dans le corps JSON de l'envoi | — |
+
+Token mal formé → `400 validation.failed` (erreur sur `Token`, message citant la forme attendue). La valeur de `platform` est un nom de `DevicePlatform` (casse indifférente, espaces de début et de fin ignorés) ; toute autre valeur — numérique, définie (`"3"`) ou non (`"42"`), ou liste (`"FcmAndroid, ApnsIos"`) — → `400 devices.invalid_platform`. Aucun client du dépôt n'appelle encore `POST /devices` (client MAUI à venir) ; la collection Bruno enregistre un appareil `FcmAndroid`.
+
 | Code | HTTP | Sens |
 |---|---|---|
 | `devices.not_found` | 404 | Device inconnu OU appartient à un autre user |
-| `devices.invalid_token` | 400 | Token vide |
-| `devices.invalid_platform` | 400 | Plateforme inconnue |
+| `devices.invalid_token` | 400 | Token vide (le validateur répond en pratique `validation.failed`, comme pour un token mal formé) |
+| `devices.invalid_platform` | 400 | Plateforme qui n'est pas un nom de `DevicePlatform` (valeur numérique ou liste comprises) |
+| `validation.failed` | 400 | Token vide, de plus de 4096 caractères ou de forme incompatible avec la plateforme ; étiquette de plus de 128 caractères |
 
-**Dispatch des notifications** : `INotificationDispatcher` → `CompositeNotificationDispatcher` → fan-out vers `FcmNotificationDispatcher` (Android + Web Push), `ApnsNotificationDispatcher` (iOS + macOS) et `WnsNotificationDispatcher` (Windows desktop), selon les plateformes configurées (`Fcm:*`, `Apns:*`, `Wns:*`). Cleanup auto des tokens morts (FCM 404/UNREGISTERED, APNs 410/BadDeviceToken, WNS 410/404).
+**Dispatch des notifications** : `INotificationDispatcher` → `CompositeNotificationDispatcher` → `FcmNotificationDispatcher` (Android + Web Push), `ApnsNotificationDispatcher` (iOS + macOS) et `WnsNotificationDispatcher` (Windows desktop), selon les plateformes configurées (`Fcm:*`, `Apns:*`, `Wns:*`), appelés **l'un après l'autre** (ils partagent le `DbContext` de la portée) ; un échec ou un délai dépassé sur un appareil ou une plateforme n'empêche pas les suivants, seule l'annulation demandée par l'appelant interrompt la diffusion. Cleanup auto des tokens morts (FCM 404/UNREGISTERED, APNs 410/BadDeviceToken, WNS 410/404). Chaque client HTTP du push n'émet que vers les hôtes de son service (`fcm.googleapis.com`, `api.push.apple.com` / `api.sandbox.push.apple.com`, ChannelUri `*.notify.windows.com`), ne suit aucune redirection et ne journalise que l'hôte (jamais le token d'appareil ni le ChannelUri). Un token enregistré avant la vérification de forme et qui ne la respecte pas est supprimé au premier envoi, sans requête (`docs/17` §14).
 
 ---
 
@@ -277,11 +294,11 @@ Cf. [`FeedEndpoints.cs`](../src/Atlas.Api/Endpoints/FeedEndpoints.cs).
 | Méthode | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/feed/items?page=&pageSize=` | 🔐 | Items RSS récents (toutes sources confondues, non personnalisé). |
-| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). |
+| `POST` | `/feed/sources` | 🔐 | Ajout libre d'une source RSS/Atom. Body `{ url, name? }`. Anti-SSRF (rejet IP privées, loopback, 169.254/16). `url` ≤ 2048 caractères (sinon `400` `validation.failed`), y compris sous sa forme normalisée, celle qui est enregistrée (`/` ajouté à un chemin vide…) : sinon `400` `veille.invalid_feed_source`, avant tout fetch (auparavant : `500`). Déjà abonné → `409 veille.already_subscribed`, y compris entre deux ajouts simultanés ; la même URL nouvelle ajoutée au même instant par deux comptes n'est stockée qu'une fois et les deux y sont abonnés (`201` chacun). |
 | `GET` | `/feed/subscriptions` | 🔐 | Mes abonnements de veille. |
 | `DELETE` | `/feed/subscriptions/{id}` | 🔐 | Désabonnement. |
 | `GET` | `/feed/timeline?…` | 🔐 | Timeline mixte personnalisée (RSS + RNE + BODACC). Voir paramètres ci-dessous. |
-| `PATCH` | `/feed/items/{id}/state` | 🔐 | Marque un item lu/favori/archivé. Body `{ isRead?, isFavorite?, isArchived? }`. |
+| `PATCH` | `/feed/items/{id}/state` | 🔐 | Marque un item lu/favori/archivé. Body `{ isRead?, isFavorite?, isArchived? }`. Des PATCH simultanés qui posent des drapeaux différents se cumulent, que l'état existe ou non : un seul état, qui porte chaque drapeau acquitté par un `200` (seuls les drapeaux modifiés sont écrits). Deux PATCH simultanés qui changent le même drapeau en sens contraires : ce drapeau prend l'une des deux valeurs demandées (fusion drapeau par drapeau). |
 | `POST` | `/feed/rules` | 🔐 | F-046 — crée une règle de surveillance. Body `{ name, keywordPattern?, sourceId?, mentionedSiren?, notifyEmail, notifyPush }` (au moins un critère et un canal). `201` + `FeedRuleDto`. |
 | `GET` | `/feed/rules` | 🔐 | Mes règles de surveillance (`FeedRuleDto[]`). |
 | `PATCH` | `/feed/rules/{id}` | 🔐 | Met à jour **ma** règle (body complet + `isActive`). La règle d'un autre utilisateur est traitée comme inexistante : `404 veille.feed_rule_not_found`, comme un id inconnu. |
@@ -376,8 +393,8 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 |---|---|---|---|
 | `GET` | `/veille/packs` | 🔐 | Catalogue des packs **système** actifs, triés par nom : `[{ code, name, description, version, sourceCount }]`. |
 | `GET` | `/veille/packs/mine` | 🔐 | Mes inscriptions aux packs **encore visibles** : `[{ code, name, appliedVersion, currentVersion, updateAvailable, appliedAt }]`. |
-| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack visible (système, publié, ou mon brouillon) : abonne à toutes ses sources (qui **ignorent la limite** F-043). Idempotent. `200 { code, name, subscriptionsAdded, version }`. |
-| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack visible déjà appliqué sur sa version courante. `200 { code, name, subscriptionsAdded, version }`. |
+| `POST` | `/veille/packs/{code}/apply` | 🔐 | S'inscrire à un pack visible (système, publié, ou mon brouillon) : abonne à toutes ses sources (qui **ignorent la limite** F-043). Idempotent, y compris entre requêtes simultanées. `200 { code, name, subscriptionsAdded, version }`. |
+| `POST` | `/veille/packs/{code}/sync` | 🔐 | Re-synchroniser un pack visible déjà appliqué sur sa version courante. Idempotent, y compris entre requêtes simultanées. `200 { code, name, subscriptionsAdded, version }`. |
 
 | Code | HTTP | Sens |
 |---|---|---|
@@ -394,7 +411,7 @@ Un pack est **visible** par l'appelant s'il est **actif** et : système, **ou** 
 | `GET` | `/veille/packs/mine/authored` | 🔐 | 200 | Mes packs (brouillons et publiés, désactivés compris), du plus récent au plus ancien : `[VeillePackMarketplaceDto]`. |
 | `PATCH` | `/veille/packs/user/{code}/publish` | 🔐 | 200 | Publie mon pack (`Private` → `Public`). Idempotent. Renvoie le `VeillePackMarketplaceDto`. |
 | `PATCH` | `/veille/packs/user/{code}/unpublish` | 🔐 | 200 | Repasse mon pack en brouillon (`Public` → `Private`) — effet sur les adhérents : cf. règles ci-dessus. Idempotent. |
-| `POST` | `/veille/packs/{code}/like` | 🔐 | 204 | Like d'un pack publié. Idempotent (pas de double comptage). |
+| `POST` | `/veille/packs/{code}/like` | 🔐 | 204 | Like d'un pack publié. Idempotent (pas de double comptage), y compris entre likes simultanés. |
 | `DELETE` | `/veille/packs/{code}/like` | 🔐 | 204 | Retire mon like. Idempotent sur un pack visible ; toujours possible si j'ai un like sur ce pack, même dépublié depuis. |
 | `POST` | `/veille/packs/{code}/report` | 🔐 | 202 | Signale un pack publié (modération *report & review*, sans action automatique). Body `{ reason }` (1 à 500 caractères). Idempotent tant que mon signalement précédent est `Pending`. |
 

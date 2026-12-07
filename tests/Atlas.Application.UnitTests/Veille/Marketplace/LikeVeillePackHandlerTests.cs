@@ -1,3 +1,4 @@
+using Atlas.Application.UnitTests.Common;
 using Atlas.Application.Veille.Marketplace.LikeVeillePack;
 using Atlas.Domain.Common;
 using Atlas.Domain.Users;
@@ -42,7 +43,24 @@ public sealed class LikeVeillePackHandlerTests
         // M7 : l'incrément est atomique côté repository (et non plus un read-modify-write sur l'entité).
         await _packs.Received(1).IncrementLikesAsync(pack.Id, Arg.Any<CancellationToken>());
         await _likes.Received(1).AddAsync(Arg.Any<VeillePackLike>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldHaveSavedOnceExpectingAsync(UniqueConstraint.VeillePackLikeUserPack);
+    }
+
+    [Fact]
+    public async Task Handle_succeeds_without_counting_twice_when_a_concurrent_like_wins_the_race()
+    {
+        // Double clic : les deux likes passent le contrôle, l'index unique n'en garde qu'un et seule la requête qui
+        // l'a enregistré incrémente le compteur (docs/17 §16).
+        VeillePack pack = PublishedPack(new UserId(Guid.NewGuid()));
+        _packs.GetByCodeAsync("p", Arg.Any<CancellationToken>()).Returns(pack);
+        _likes.ExistsAsync(Arg.Any<UserId>(), Arg.Any<VeillePackId>(), Arg.Any<CancellationToken>()).Returns(false);
+        _unitOfWork.LosesNextInsertRaceOn(UniqueConstraint.VeillePackLikeUserPack);
+
+        Result result = await CreateHandler().Handle(
+            new LikeVeillePackCommand(Guid.NewGuid(), "p"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _packs.DidNotReceive().IncrementLikesAsync(Arg.Any<VeillePackId>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -93,7 +111,7 @@ public sealed class LikeVeillePackHandlerTests
         result.Error.Should().Be(VeilleErrors.VeillePackNotFound);
         await _likes.DidNotReceive().AddAsync(Arg.Any<VeillePackLike>(), Arg.Any<CancellationToken>());
         await _packs.DidNotReceive().IncrementLikesAsync(Arg.Any<VeillePackId>(), Arg.Any<CancellationToken>());
-        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+        await _unitOfWork.ShouldNotHaveSavedAsync();
     }
 
     [Fact]

@@ -53,6 +53,8 @@ public class VerifyTwoFactorHandlerTests
         result.Value!.AccessToken.Should().Be("access-token");
         await _refreshTokens.Received(1).AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
         await _users.Received(1).TryAcceptTwoFactorStepAsync(user.Id, Step, Arg.Any<CancellationToken>());
+        await _recoveryCodes.DidNotReceive().TryConsumeAsync(
+            Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -65,8 +67,7 @@ public class VerifyTwoFactorHandlerTests
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         GivenTotpMatches("123456", Step);
         _users.TryAcceptTwoFactorStepAsync(user.Id, Step, Arg.Any<CancellationToken>()).Returns(false);
-        _recoveryCodes.GetActiveByHashAsync(Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns((TwoFactorRecoveryCode?)null);
+        GivenNoUnusedRecoveryCode();
 
         Result<AuthTokensDto> result = await CreateHandler()
             .Handle(new VerifyTwoFactorCommand("challenge", "123456"), CancellationToken.None);
@@ -82,18 +83,39 @@ public class VerifyTwoFactorHandlerTests
     public async Task Handle_falls_back_to_recovery_code_and_consumes_it()
     {
         User user = EnabledUser();
-        var recoveryCode = TwoFactorRecoveryCode.Create(user.Id, "code-hash", Now);
         _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _totp.TryVerifyCode(Arg.Any<string>(), Arg.Any<string>(), out Arg.Any<long>()).Returns(false);
-        _recoveryCodes.GetActiveByHashAsync(user.Id, "code-hash", Arg.Any<CancellationToken>()).Returns(recoveryCode);
+        _recoveryCodes.TryConsumeAsync(user.Id, "code-hash", Now, Arg.Any<CancellationToken>()).Returns(true);
 
         Result<AuthTokensDto> result = await CreateHandler()
             .Handle(new VerifyTwoFactorCommand("challenge", "recovery"), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        recoveryCode.IsUsed.Should().BeTrue();
-        _recoveryCodes.Received(1).Update(recoveryCode);
+        await _recoveryCodes.Received(1).TryConsumeAsync(user.Id, "code-hash", Now, Arg.Any<CancellationToken>());
+        await _refreshTokens.Received(1).AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Handle_with_an_already_consumed_recovery_code_issues_no_tokens()
+    {
+        // Code de secours rejoué, ou présenté au même instant par une autre requête qui l'a consommé la première : le
+        // compare-and-set ne touche aucune ligne, la session ne s'ouvre pas — même erreur qu'un code faux.
+        User user = EnabledUser();
+        _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        _totp.TryVerifyCode(Arg.Any<string>(), Arg.Any<string>(), out Arg.Any<long>()).Returns(false);
+        _recoveryCodes.TryConsumeAsync(user.Id, "code-hash", Now, Arg.Any<CancellationToken>()).Returns(false);
+        _recoveryCodes.GetUsedAtAsync(user.Id, "code-hash", Arg.Any<CancellationToken>()).Returns(Now.AddMinutes(-5));
+
+        Result<AuthTokensDto> result = await CreateHandler()
+            .Handle(new VerifyTwoFactorCommand("challenge", "recovery"), CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("users.invalid_two_factor_code");
+        _jwt.DidNotReceive().Issue(Arg.Any<UserId>(), Arg.Any<EmailAddress>());
+        await _refreshTokens.DidNotReceive().AddAsync(Arg.Any<RefreshToken>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -131,6 +153,8 @@ public class VerifyTwoFactorHandlerTests
         await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
         await _users.DidNotReceive()
             .TryAcceptTwoFactorStepAsync(Arg.Any<UserId>(), Arg.Any<long>(), Arg.Any<CancellationToken>());
+        await _recoveryCodes.DidNotReceive().TryConsumeAsync(
+            Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -140,8 +164,7 @@ public class VerifyTwoFactorHandlerTests
         _challenge.ValidateChallengeAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((UserId?)user.Id);
         _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
         _totp.TryVerifyCode(Arg.Any<string>(), Arg.Any<string>(), out Arg.Any<long>()).Returns(false);
-        _recoveryCodes.GetActiveByHashAsync(Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns((TwoFactorRecoveryCode?)null);
+        GivenNoUnusedRecoveryCode();
 
         Result<AuthTokensDto> result = await CreateHandler()
             .Handle(new VerifyTwoFactorCommand("challenge", "000000"), CancellationToken.None);
@@ -153,9 +176,20 @@ public class VerifyTwoFactorHandlerTests
     private VerifyTwoFactorHandler CreateHandler()
     {
         var factory = new AuthTokenFactory(_jwt, _tokens, _refreshTokens, _settings);
-        var verifier = new TotpCodeVerifier(_totp, _users, NullLogger<TotpCodeVerifier>.Instance);
+        var totpVerifier = new TotpCodeVerifier(_totp, _users, NullLogger<TotpCodeVerifier>.Instance);
+        var recoveryVerifier =
+            new RecoveryCodeVerifier(_recoveryCodes, _tokens, _clock, NullLogger<RecoveryCodeVerifier>.Instance);
         return new VerifyTwoFactorHandler(
-            _challenge, _users, _recoveryCodes, verifier, _crypto, _tokens, _clock, _unitOfWork, factory);
+            _challenge, _users, totpVerifier, recoveryVerifier, _crypto, _clock, _unitOfWork, factory);
+    }
+
+    private void GivenNoUnusedRecoveryCode()
+    {
+        _recoveryCodes.TryConsumeAsync(
+                Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
+            .Returns(false);
+        _recoveryCodes.GetUsedAtAsync(Arg.Any<UserId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns((DateTimeOffset?)null);
     }
 
     private void GivenTotpMatches(string code, long timeStep) =>
