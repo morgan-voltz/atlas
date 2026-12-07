@@ -7,8 +7,10 @@ using Atlas.App.Models;
 using Atlas.App.Presentation.Controls;
 using Atlas.App.Services;
 using Atlas.Shared.Result;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using DomainSiren = Atlas.Domain.Companies.Siren;
@@ -45,7 +47,7 @@ public sealed partial class RecherchePage : Page
         _debounce.Tick += OnDebounceTick;
         this.Loaded += (_, _) =>
         {
-            ListDetail.BackRequested += (_, _) => ClearSelection();
+            ListDetail.BackRequested += (_, _) => OnBackToList();
             Detail.ProfilRequested += (_, _) => this.Frame?.Navigate(typeof(ProfilPage));
             ShowMessage(IdleMessage);
         };
@@ -161,8 +163,10 @@ public sealed partial class RecherchePage : Page
         DirectAccessTitle.Text = title;
         AutomationProperties.SetName(DirectAccess, $"{title} : ouvrir la fiche");
         DirectAccess.Visibility = Visibility.Visible;
-        // L'app montre ce qu'elle a compris (doc 12 §7).
-        ShowMessage("SIREN détecté — accès direct à la fiche.");
+        // L'app montre ce qu'elle a compris (doc 12 §7) ; annoncé, avec l'action proposée, au lecteur d'écran.
+        ShowMessage(
+            $"SIREN {DiffusionPresentation.FormatSiren(siren)} détecté — accès direct à la fiche avec le bouton "
+            + "« Ouvrir la fiche ».");
     }
 
     private void OnDirectAccess(object sender, RoutedEventArgs e)
@@ -174,6 +178,19 @@ public sealed partial class RecherchePage : Page
 
         Detail.Siren = _directSiren;
         ListDetail.HasSelection = true;
+        // Format réduit : le bouton activé vient d'être masqué avec la liste — le focus passe au retour (WCAG 2.4.3).
+        ListDetail.FocusBackButton();
+    }
+
+    /// <summary>
+    /// Retour à la liste (format réduit) : le bouton de retour, qui avait le focus, est masqué avec le détail. Le focus
+    /// revient sur l'accès direct s'il est proposé, sinon sur le champ de recherche (WCAG 2.4.3, doc 06 §5.4).
+    /// </summary>
+    private void OnBackToList()
+    {
+        ClearSelection();
+        Control target = DirectAccess.Visibility == Visibility.Visible ? DirectAccess : Query;
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => target.Focus(FocusState.Programmatic));
     }
 
     private void OnResultTapped(object sender, TappedRoutedEventArgs e)
@@ -207,17 +224,33 @@ public sealed partial class RecherchePage : Page
 
     private void ShowMessage(string message)
     {
-        StatusText.Text = message;
-        StatusText.Visibility = Visibility.Visible;
+        SetStatus(message, announceRepeat: false);
         RetryButton.Visibility = Visibility.Collapsed;
     }
 
     private void ShowError(string message)
     {
         ResetCards();
+        SetStatus(message, announceRepeat: true);
+        RetryButton.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Affiche un message d'état et l'annonce aux technologies d'assistance (région live « polite », WCAG 4.1.3), sans
+    /// déplacer le focus ni interrompre la frappe (doc 12 §7). L'invite de repos n'est pas annoncée ; un message déjà
+    /// affiché ne l'est à nouveau que si <paramref name="announceRepeat"/> (erreur qui persiste après « Réessayer »).
+    /// </summary>
+    private void SetStatus(string message, bool announceRepeat)
+    {
+        bool changed = StatusText.Visibility != Visibility.Visible || StatusText.Text != message;
         StatusText.Text = message;
         StatusText.Visibility = Visibility.Visible;
-        RetryButton.Visibility = Visibility.Visible;
+        if ((changed || announceRepeat) && message != IdleMessage)
+        {
+            (FrameworkElementAutomationPeer.FromElement(StatusText)
+                ?? FrameworkElementAutomationPeer.CreatePeerForElement(StatusText))
+                ?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
     }
 
     private void HideStatus()

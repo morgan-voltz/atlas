@@ -1,4 +1,5 @@
 using System;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
@@ -70,6 +71,19 @@ public sealed partial class ListDetailView : UserControl
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e) => ApplyLayout();
 
     private void OnBack(object sender, RoutedEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// Format réduit : donne le focus au bouton de retour quand le détail remplace la liste. L'élément qui avait le
+    /// focus vient d'être masqué avec elle ; sans cela, le focus se perd (WCAG 2.4.3, doc 06 §5.4). Sans effet en
+    /// format large, où la liste reste affichée. Différé après la mise en page qui rend le bouton visible.
+    /// </summary>
+    public void FocusBackButton()
+    {
+        if (BackButton.Visibility == Visibility.Visible)
+        {
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => BackButton.Focus(FocusState.Programmatic));
+        }
+    }
 
     private void ApplyLayout()
     {
