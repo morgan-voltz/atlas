@@ -20,10 +20,13 @@ internal static class RneDiffusionFixtures
     public const string JsonNull = "null";
 
     /// <summary>
-    /// Forme de la fiche de l'incident du 06/12/2026 (entrepreneur individuel en diffusion partielle, telle que
-    /// constatée) : dénomination = nom de la personne (bloc <c>entrepreneur</c>), forme juridique 1000, aucune adresse,
-    /// aucun dirigeant ; <c>"personneMorale": null</c> comme dans l'annexe 2 de la doc INPI. <paramref name="statut"/>
-    /// est la valeur brute de <c>formality.diffusionINSEE</c> (<see cref="Absent"/> = champ omis).
+    /// Forme <b>supposée</b> (non constatée : le JSON réel n'a pas été conservé) de la fiche de l'incident du
+    /// 06/12/2026 — entrepreneur individuel en diffusion partielle. Elle reproduit ce que l'ancien adaptateur a servi :
+    /// dénomination = nom de la personne (bloc <c>entrepreneur</c>), forme juridique 1000, aucune adresse, aucun
+    /// dirigeant. Le bloc <c>personnePhysique</c> n'est accompagné d'<b>aucune</b> clé <c>personneMorale</c> : avec
+    /// <c>"personneMorale": null</c> (annexe 2 de la doc INPI, cf. <see cref="EntrepreneurIndividuel"/>), l'ancien
+    /// adaptateur ne lisait rien et n'aurait pas pu servir ce nom. <paramref name="statut"/> est la valeur brute de
+    /// <c>formality.diffusionINSEE</c> (<see cref="Absent"/> = champ omis).
     /// </summary>
     public static string IncidentEntrepreneurIndividuel(string? statut, string siren = EiSiren) => $$"""
     {
@@ -32,7 +35,6 @@ internal static class RneDiffusionFixtures
         {{StatutProperty(statut)}}
         "content": {
           "natureCreation": { "formeJuridique": "1000" },
-          "personneMorale": null,
           "personnePhysique": {
             "identite": {
               "entreprise": null,
@@ -49,7 +51,8 @@ internal static class RneDiffusionFixtures
 
     /// <summary>
     /// Entrepreneur individuel complet (adresse, activité, dirigeant), <c>typePersonne</c> « P » et opposition à la
-    /// prospection (<c>diffusionCommerciale</c> à <c>false</c>).
+    /// prospection (<c>diffusionCommerciale</c> à <c>false</c>), avec les blocs nuls de l'annexe 2 de la doc INPI
+    /// (<c>"personneMorale": null</c>, <c>"exploitation": null</c>) placés avant <c>personnePhysique</c>.
     /// </summary>
     public static string EntrepreneurIndividuel(string? statut, string siren = EiSiren) => $$"""
     {
@@ -59,6 +62,8 @@ internal static class RneDiffusionFixtures
         "typePersonne": "P",
         "diffusionCommerciale": false,
         "content": {
+          "personneMorale": null,
+          "exploitation": null,
           "personnePhysique": {
             "identite": {
               "entrepreneur": { "descriptionPersonne": { "nom": "ZZSENTINELLE", "prenoms": ["ZZPRENOM"] } },

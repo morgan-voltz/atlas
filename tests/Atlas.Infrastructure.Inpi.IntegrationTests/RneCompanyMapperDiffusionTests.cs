@@ -28,7 +28,8 @@ public sealed class RneCompanyMapperDiffusionTests
     [InlineData(Absent, StatutDiffusion.Inconnu)]
     public void The_incident_shape_is_read_fail_closed(string? rawStatut, StatutDiffusion expected)
     {
-        // Forme de la fiche du 06/12 : avant correctif, seul « N » restreignait, et seulement sur le premier chemin lu.
+        // Forme qui a fuité le 06/12 (bloc personnePhysique sans clé personneMorale) : avant correctif, seul « N »
+        // restreignait, et seulement sur le premier chemin lu — le nom était servi pour « P » ou un statut absent.
         UniteLegale company = Map(IncidentEntrepreneurIndividuel(rawStatut));
 
         company.StatutDiffusion.Should().Be(expected);
@@ -106,8 +107,8 @@ public sealed class RneCompanyMapperDiffusionTests
     [Fact]
     public void A_null_personne_morale_block_no_longer_hides_the_personne_physique_block()
     {
-        // Annexe 2 de la doc INPI : "personneMorale": null pour une personne physique. Avant correctif, l'entité
-        // résolue était ce null JSON et aucun champ n'était lu.
+        // Annexe 2 de la doc INPI : "personneMorale": null (et "exploitation": null) avant le bloc personnePhysique.
+        // Avant correctif, l'entité résolue était ce null JSON et aucun champ n'était lu (ni nom, ni adresse, ni NAF).
         UniteLegale company = Map(EntrepreneurIndividuel("P"));
 
         company.Denomination.Should().Be("ZZSENTINELLE");
