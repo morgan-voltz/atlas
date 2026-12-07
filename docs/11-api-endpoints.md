@@ -3,7 +3,7 @@
 > **Périmètre** : tous les endpoints HTTP exposés par `Atlas.Api`, groupés par domaine fonctionnel.
 > Document **vivant** : à mettre à jour à chaque PR qui ajoute, modifie ou supprime un endpoint.
 
-**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404).
+**Dernière mise à jour** : 6 décembre 2026 — révocation des sessions d'un compte supprimé ou suspendu (401 sur tous les endpoints 🔐) ; section F-049 (marketplace des packs de veille) et règles de visibilité des packs (correctif de contrôle d'accès) ; erreurs 500 évitables : réattribution d'un token push (`POST /devices`), bornes du numéro de dépôt (`POST /favorites/trademarks`) et de l'URL normalisée (`POST /feed/sources`) ; codes TOTP à usage unique (anti-rejeu, `/auth/2fa/*`) ; liens d'email invalides en 400 (doc alignée sur le code) ; intégrité des packs (codes utilisateurs dans l'espace `u-` et au format sûr, `Location` de création, likes à la suppression de compte) ; règles de surveillance `/feed/rules` documentées (règle d'autrui = 404) ; forme des tokens push vérifiée selon la plateforme (`POST /devices` : ChannelUri WNS limité au domaine `notify.windows.com`, token APNs hexadécimal) et diffusion séquentielle des notifications.
 
 ---
 
@@ -260,13 +260,24 @@ Cf. [`DevicesEndpoints.cs`](../src/Atlas.Api/Endpoints/DevicesEndpoints.cs).
 | `DELETE` | `/devices/{id}` | 🔐 | Désenregistre un device. Refuse les devices d'un autre user (404). |
 | `GET` | `/devices` | 🔐 | Liste de mes devices (sans le token). Tri `lastSeenAt` desc. |
 
+**Forme du token selon la plateforme** (`DeviceRegistration.IsWellFormedToken`, `docs/17` §14) — le serveur adresse l'envoi avec ce token en y joignant ses propres identifiants de service push ; vérifiée sur le token sans les espaces de début et de fin, celui qui est enregistré :
+
+| `platform` | `token` attendu | Refusé (exemples) |
+|---|---|---|
+| `WindowsWns` | **ChannelUri** WNS : URL `https`, port par défaut, sans identifiants ni fragment, hôte en ASCII, `notify.windows.com` ou l'un de ses sous-domaines (règle Microsoft ; ex. `https://db5p.notify.windows.com/?token=…`, `https://wns2-by3p.notify.windows.com/w/?token=…`) | IP littérale, `localhost`, nom interne, autre domaine (`notify.windows.com.attacker.example`), `http`, port explicite autre que 443, `user@…`, hôte non ASCII (homographe, caractère Unicode) |
+| `ApnsIos`, `MacOsApns` | Token APNs en **hexadécimal** (nombre pair de chiffres, 200 au plus), inséré dans le chemin de l'envoi (`/3/device/{token}`) | `/`, `?`, `#`, `%`, `..`, tout caractère non hexadécimal |
+| `FcmAndroid` | Token FCM opaque (non vide, ≤ 4096), transmis dans le corps JSON de l'envoi | — |
+
+Token mal formé → `400 validation.failed` (erreur sur `Token`, message citant la forme attendue). La valeur de `platform` est un nom de `DevicePlatform` (casse indifférente, espaces de début et de fin ignorés) ; toute autre valeur — numérique, définie (`"3"`) ou non (`"42"`), ou liste (`"FcmAndroid, ApnsIos"`) — → `400 devices.invalid_platform`. Aucun client du dépôt n'appelle encore `POST /devices` (client MAUI à venir) ; la collection Bruno enregistre un appareil `FcmAndroid`.
+
 | Code | HTTP | Sens |
 |---|---|---|
 | `devices.not_found` | 404 | Device inconnu OU appartient à un autre user |
-| `devices.invalid_token` | 400 | Token vide |
-| `devices.invalid_platform` | 400 | Plateforme inconnue |
+| `devices.invalid_token` | 400 | Token vide (le validateur répond en pratique `validation.failed`, comme pour un token mal formé) |
+| `devices.invalid_platform` | 400 | Plateforme qui n'est pas un nom de `DevicePlatform` (valeur numérique ou liste comprises) |
+| `validation.failed` | 400 | Token vide, de plus de 4096 caractères ou de forme incompatible avec la plateforme ; étiquette de plus de 128 caractères |
 
-**Dispatch des notifications** : `INotificationDispatcher` → `CompositeNotificationDispatcher` → fan-out vers `FcmNotificationDispatcher` (Android + Web Push), `ApnsNotificationDispatcher` (iOS + macOS) et `WnsNotificationDispatcher` (Windows desktop), selon les plateformes configurées (`Fcm:*`, `Apns:*`, `Wns:*`). Cleanup auto des tokens morts (FCM 404/UNREGISTERED, APNs 410/BadDeviceToken, WNS 410/404).
+**Dispatch des notifications** : `INotificationDispatcher` → `CompositeNotificationDispatcher` → `FcmNotificationDispatcher` (Android + Web Push), `ApnsNotificationDispatcher` (iOS + macOS) et `WnsNotificationDispatcher` (Windows desktop), selon les plateformes configurées (`Fcm:*`, `Apns:*`, `Wns:*`), appelés **l'un après l'autre** (ils partagent le `DbContext` de la portée) ; un échec ou un délai dépassé sur un appareil ou une plateforme n'empêche pas les suivants, seule l'annulation demandée par l'appelant interrompt la diffusion. Cleanup auto des tokens morts (FCM 404/UNREGISTERED, APNs 410/BadDeviceToken, WNS 410/404). Chaque client HTTP du push n'émet que vers les hôtes de son service (`fcm.googleapis.com`, `api.push.apple.com` / `api.sandbox.push.apple.com`, ChannelUri `*.notify.windows.com`), ne suit aucune redirection et ne journalise que l'hôte (jamais le token d'appareil ni le ChannelUri). Un token enregistré avant la vérification de forme et qui ne la respecte pas est supprimé au premier envoi, sans requête (`docs/17` §14).
 
 ---
 

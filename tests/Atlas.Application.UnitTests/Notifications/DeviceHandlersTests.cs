@@ -15,6 +15,11 @@ public class DeviceHandlersTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 28, 10, 0, 0, TimeSpan.Zero);
 
+    // Tokens bien formés (docs/17 §14) : APNs en hexadécimal — accepté aussi comme token FCM, opaque —, WNS en ChannelUri.
+    private const string SharedToken = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    private const string ApnsToken = "6f1c0a3e9b2d4f8a7c5e1b3d9f2a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a";
+    private const string WnsChannelUri = "https://db5p.notify.windows.com/?token=AwYAAAB";
+
     private readonly IDeviceRegistrationRepository _devices = Substitute.For<IDeviceRegistrationRepository>();
     private readonly IDateTimeProvider _clock = Substitute.For<IDateTimeProvider>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
@@ -48,6 +53,72 @@ public class DeviceHandlersTests
 
         result.IsFailure.Should().BeTrue();
         result.Error!.Code.Should().Be("devices.invalid_platform");
+    }
+
+    [Theory]
+    [InlineData("42")] // Enum.TryParse : plateforme inexistante, enregistrée sans contrôle
+    [InlineData("3")] // Enum.TryParse : WindowsWns
+    [InlineData("FcmAndroid, ApnsIos")] // Enum.TryParse : 1 | 2 = WindowsWns
+    public async Task Register_fails_when_platform_is_not_a_platform_name(string platform)
+    {
+        // Le token est un ChannelUri valide : avant correctif, « 3 » et « FcmAndroid, ApnsIos » enregistraient un
+        // appareil WindowsWns alors que le client n'avait nommé aucune plateforme (docs/11 : un nom de DevicePlatform).
+        var handler = new RegisterDeviceHandler(_devices, _clock, _unitOfWork);
+
+        Result<Guid> result = await handler.Handle(
+            new RegisterDeviceCommand(Guid.NewGuid(), platform, WnsChannelUri, null),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("devices.invalid_platform");
+        await _devices.DidNotReceive().AddAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("WindowsWns", "http://169.254.169.254/latest/meta-data/iam/security-credentials/")]
+    [InlineData("WindowsWns", "https://attacker.example/?token=AwYAAAB")]
+    [InlineData("WindowsWns", "https://a\u200Db.notify.windows.com/?token=AwYAAAB")] // Uri.IdnHost lèverait
+    [InlineData("WindowsWns", "https://db5p.notify.windows.com\uFF0Fattacker.example/?token=AwYAAAB")]
+    [InlineData("ApnsIos", "../../../3/device/x")]
+    [InlineData("MacOsApns", "tok-mac")]
+    public async Task Register_fails_with_invalid_token_when_its_form_does_not_match_the_platform(
+        string platform,
+        string token)
+    {
+        // Filet du validateur (docs/17 §14) : appelé sans pipeline MediatR, le handler ne doit ni enregistrer ce token
+        // ni laisser DeviceRegistration.Register lever une exception (500).
+        var handler = new RegisterDeviceHandler(_devices, _clock, _unitOfWork);
+
+        Result<Guid> result = await handler.Handle(
+            new RegisterDeviceCommand(Guid.NewGuid(), platform, token, null),
+            CancellationToken.None);
+
+        result.IsFailure.Should().BeTrue();
+        result.Error!.Code.Should().Be("devices.invalid_token");
+        await _devices.DidNotReceive().GetByTokenAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _devices.DidNotReceive().AddAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("windowswns", WnsChannelUri, DevicePlatform.WindowsWns)]
+    [InlineData("ApnsIos", ApnsToken, DevicePlatform.ApnsIos)]
+    [InlineData("MacOsApns", ApnsToken, DevicePlatform.MacOsApns)]
+    public async Task Register_persists_a_well_formed_wns_or_apns_token(
+        string platform,
+        string token,
+        DevicePlatform expected)
+    {
+        var handler = new RegisterDeviceHandler(_devices, _clock, _unitOfWork);
+
+        Result<Guid> result = await handler.Handle(
+            new RegisterDeviceCommand(Guid.NewGuid(), platform, token, null),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        await _devices.Received(1).AddAsync(
+            Arg.Is<DeviceRegistration>(d => d.Platform == expected && d.Token == token),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -103,20 +174,20 @@ public class DeviceHandlersTests
         Guid previousOwnerId = Guid.NewGuid();
         Guid currentUserId = Guid.NewGuid();
         var previous = DeviceRegistration.Register(
-            new UserId(previousOwnerId), DevicePlatform.ApnsIos, "shared-token", "iPhone d'Alice", Now.AddDays(-30));
-        _devices.GetByTokenAsync("shared-token", Arg.Any<CancellationToken>()).Returns(previous);
+            new UserId(previousOwnerId), DevicePlatform.ApnsIos, SharedToken, "iPhone d'Alice", Now.AddDays(-30));
+        _devices.GetByTokenAsync(SharedToken, Arg.Any<CancellationToken>()).Returns(previous);
 
         var handler = new RegisterDeviceHandler(_devices, _clock, _unitOfWork);
 
         Result<Guid> result = await handler.Handle(
-            new RegisterDeviceCommand(currentUserId, "FcmAndroid", " shared-token ", "Pixel de Bob"),
+            new RegisterDeviceCommand(currentUserId, "FcmAndroid", $" {SharedToken} ", "Pixel de Bob"),
             CancellationToken.None);
 
         // L'ancien enregistrement est retiré (l'appareil ne reçoit plus les notifications de l'ancien compte), par une
         // suppression ensembliste sur le token normalisé : pas par l'entité lue, qui a pu disparaître entre-temps…
         result.IsSuccess.Should().BeTrue();
         await _devices.Received(1).DeleteByTokenOfOtherUsersAsync(
-            "shared-token", new UserId(currentUserId), Arg.Any<CancellationToken>());
+            SharedToken, new UserId(currentUserId), Arg.Any<CancellationToken>());
         await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
 
         // … et un enregistrement neuf est créé pour le compte courant, sans rien reprendre de l'ancien.
@@ -125,7 +196,7 @@ public class DeviceHandlersTests
             Arg.Is<DeviceRegistration>(d =>
                 d.Id.Value == result.Value
                 && d.UserId == new UserId(currentUserId)
-                && d.Token == "shared-token"
+                && d.Token == SharedToken
                 && d.Platform == DevicePlatform.FcmAndroid
                 && d.Label == "Pixel de Bob"
                 && d.RegisteredAt == Now
@@ -157,7 +228,7 @@ public class DeviceHandlersTests
     {
         Guid attackerId = Guid.NewGuid();
         Guid ownerId = Guid.NewGuid();
-        var device = DeviceRegistration.Register(new UserId(ownerId), DevicePlatform.ApnsIos, "apns-token", null, Now);
+        var device = DeviceRegistration.Register(new UserId(ownerId), DevicePlatform.ApnsIos, ApnsToken, null, Now);
         _devices.GetByIdAsync(device.Id, Arg.Any<CancellationToken>()).Returns(device);
 
         var handler = new UnregisterDeviceHandler(_devices, _unitOfWork);
@@ -175,7 +246,8 @@ public class DeviceHandlersTests
     public async Task Unregister_removes_user_device()
     {
         Guid userId = Guid.NewGuid();
-        var device = DeviceRegistration.Register(new UserId(userId), DevicePlatform.WindowsWns, "wns-token", "PC bureau", Now);
+        var device = DeviceRegistration.Register(
+            new UserId(userId), DevicePlatform.WindowsWns, WnsChannelUri, "PC bureau", Now);
         _devices.GetByIdAsync(device.Id, Arg.Any<CancellationToken>()).Returns(device);
 
         var handler = new UnregisterDeviceHandler(_devices, _unitOfWork);
@@ -197,7 +269,7 @@ public class DeviceHandlersTests
             .Returns(new List<DeviceRegistration>
             {
                 DeviceRegistration.Register(new UserId(userId), DevicePlatform.FcmAndroid, "tok1", "Pixel", Now.AddDays(-2)),
-                DeviceRegistration.Register(new UserId(userId), DevicePlatform.ApnsIos, "tok2", "iPhone", Now),
+                DeviceRegistration.Register(new UserId(userId), DevicePlatform.ApnsIos, ApnsToken, "iPhone", Now),
             });
 
         Result<IReadOnlyList<DeviceRegistrationDto>> result = await new GetMyDevicesHandler(_devices)

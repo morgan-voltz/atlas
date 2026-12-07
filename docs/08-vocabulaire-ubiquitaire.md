@@ -750,6 +750,18 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Définition | Notification spécifique générée automatiquement à partir d'une `WatchRule` ou d'un changement détecté sur un favori. |
 | Distinction | `Notification` est générique, `Alert` est issu d'une règle automatique |
 
+### 10.4 DeviceRegistration (appareil inscrit au push)
+
+| | |
+|---|---|
+| Nom canonique | `DeviceRegistration` |
+| Type | Entité |
+| Langue | EN |
+| Définition | Appareil d'un utilisateur inscrit aux notifications push (F-020) : plateforme (`DevicePlatform`), **token push**, étiquette facultative. Le token appartient au compte connecté sur l'appareil (`docs/17` §12). |
+| `DevicePlatform` (enum) | `FcmAndroid`, `ApnsIos`, `WindowsWns`, `MacOsApns` |
+| Token push | Jeton délivré par le service push (FCM, APNs, WNS) à l'installation de l'app ; jamais renvoyé par l'API ni journalisé. Sa forme dépend de la plateforme (`DeviceRegistration.IsWellFormedToken`, `docs/17` §14) : **ChannelUri** WNS, token APNs hexadécimal, token FCM opaque |
+| ChannelUri | Terme Microsoft : URL propre à un appareil Windows, à laquelle le serveur poste la notification WNS avec son jeton d'accès. Toujours `https` sur `notify.windows.com` ou l'un de ses sous-domaines (`DeviceRegistration.WnsChannelDomain`), hôte en ASCII ; secret porteur |
+
 ---
 
 ## 11. Sources de données externes (ports et adapters)
@@ -811,6 +823,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Lien (URL) | `Uri` natif .NET | Pas de wrapper custom |
 | Abandon des écritures en attente | `IUnitOfWork.DiscardPendingChanges` | Après un enregistrement en échec qu'un traitement par lots choisit d'écarter : les écritures en attente ne sont plus suivies, donc plus retentées (`docs/17` §12) |
 | Enregistrement par compte dans un job de fond | `PerUserSaver` | Enregistre les écritures d'un compte ; compte supprimé entre-temps → écritures abandonnées, job poursuivi ; compte toujours présent → exception relancée (`docs/17` §12) |
+| Client HTTP du push | `PushHttpClients` (Infrastructure) | Un client nommé par usage (envoi FCM / APNs / WNS, échange de jeton FCM / WNS), durci par `HardenForPush` (aucune redirection, pas de cookies, journal `PushHttpClientLogger` : hôte seul) ; les clients d'envoi sont restreints par `RestrictToPushEndpoints` aux destinations de leur service (`PushEndpoints`, garde `PushEndpointGuardHandler`) — `docs/17` §14 |
 
 ### 12.3 Conventions d'audit
 
@@ -1083,6 +1096,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `CompanyStatus` | §5.9 |
 | `Curation` | §12.8 |
 | `Design` | §6.4 |
+| `DeviceRegistration` | §10.4 |
 | `Dirigeant` | §5.5 |
 | `Document` | §7.1 |
 | `EdgeKind` | §12.12 |
@@ -1114,6 +1128,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Patent` | §6.3 |
 | `PatentFascicle` | §7.4 |
 | `PerUserSaver` | §12.2 |
+| `PushHttpClients` | §12.2 |
 | `Result<T>` | §12.2 |
 | `SearchQuery` | §8.1 |
 | `SectorMappingRule` | §12.8 |
