@@ -9,8 +9,8 @@ namespace Atlas.Application.Users.TwoFactor;
 /// cryptographique avec le secret (RFC 6238, fenêtre ±1 pas), puis consommation du pas de temps du code. Un code n'est
 /// accepté qu'une fois (RFC 6238 §5.2) : un pas égal ou antérieur au dernier pas accepté pour le compte est refusé,
 /// y compris entre requêtes simultanées (cf. <see cref="IUserRepository.TryAcceptTwoFactorStepAsync"/>). Les codes de
-/// secours suivent leur propre chemin, à usage unique en séquence seulement : pas entre requêtes simultanées
-/// (dette connue, cf. docs/17 §11.1).
+/// secours ont leur propre point unique, <see cref="RecoveryCodeVerifier"/>, à usage unique selon le même principe
+/// (compare-and-set en base, docs/17 §15).
 /// </summary>
 internal sealed class TotpCodeVerifier(
     ITotpProvider totpProvider,

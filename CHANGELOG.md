@@ -1124,7 +1124,27 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
   d'architecture (seuls `TotpCodeVerifier` et le setup dépendent d'`ITotpProvider`). Bruno `02-2FA` et
   `10-2FA-Flow` adaptés : un code inédit par étape (aide de collection `atlas.freshTotp`), d'où jusqu'à
   30 s d'attente du pas suivant par dossier. Constat annexe, non corrigé : les codes de secours ne
-  sont pas à usage unique en concurrence. Détail : `docs/17` §11.
+  sont pas à usage unique en concurrence (corrigé ensuite, entrée suivante). Détail : `docs/17` §11.
+- **Codes de secours 2FA à usage unique en concurrence (6 décembre 2026)** : un code de secours
+  n'était à usage unique qu'en séquence — `VerifyTwoFactorHandler` le lisait, le marquait utilisé puis
+  l'enregistrait avec la session, sans condition sur `used_at` : 8 vérifications simultanées du même
+  code ouvraient 8 sessions. Il est désormais consommé par compare-and-set atomique en base
+  (`UPDATE … SET used_at = @now WHERE … AND used_at IS NULL`,
+  `ITwoFactorRecoveryCodeRepository.TryConsumeAsync`, valable entre instances, **sans migration**),
+  depuis un point d'acceptation unique (`RecoveryCodeVerifier`) : de requêtes simultanées portant le
+  même code, une seule aboutit ; un code déjà consommé reçoit la réponse d'un code faux
+  (`users.invalid_two_factor_code`, 401) et le refus est journalisé en `Warning` (utilisateur, date de
+  la première consommation), jamais le code ni son hash. Le port n'offre plus de lecture d'un code
+  encore valable (`GetActiveByHashAsync`, `Update`, `TwoFactorRecoveryCode.MarkUsed` et `IsUsed`
+  supprimés) ; seul `RecoveryCodeVerifier` appelle la consommation, dans tout le code exécuté par
+  l'API — domaine et adapters compris, sur l'interface comme sur son implémentation (test
+  d'architecture au niveau de la méthode, par lecture de l'IL, contre-épreuves permanentes
+  `MethodReferencesTests`) ; l'anti-rejeu TOTP reçoit le même verrou (`ITotpProvider.TryVerifyCode`
+  réservé à `TotpCodeVerifier`). Inventaire : seul `/auth/2fa/verify` accepte un code de secours ;
+  `enable` et `disable` n'acceptent qu'un code TOTP. Contrat HTTP inchangé. Constats annexes, non
+  corrigés (dettes du §15) : force brute du second facteur freinée par IP seulement, sans limite par
+  compte ; deux activations simultanées peuvent laisser deux lots de codes valables ; codes de 64 bits
+  hachés en SHA-256 sans sel ; champ du code en pavé numérique côté clients. Détail : `docs/17` §15.
 - **Lien de vérification d'email valable 24 jours au lieu de 24 h (6 décembre 2026)** :
   `Auth:EmailVerificationTokenLifetime` valait `"24:00:00"`, que `TimeSpan` lit « j:hh:mm » dès que la
   première composante atteint 24, soit 24 jours ; ramené à `"1.00:00:00"`. Inspection de toutes les
@@ -1150,6 +1170,35 @@ appel authentifié réel (cf. roadmap, statuts 🟡).
     répondent `404 veille.feed_rule_not_found`, comme un id inconnu ; `veille.feed_rule_forbidden` (403) est
     supprimé.
   Détail : `docs/17` §13, `docs/11` (« Codes de pack », `/feed/rules`).
+- **Notifications push (F-020 — 6 décembre 2026)** :
+  - **SSRF et fuite du jeton d'accès WNS** : le token d'un appareil `WindowsWns` n'était vérifié que comme URI
+    absolue, puis recevait le toast avec `Authorization: Bearer <jeton d'accès WNS du serveur>` — tout compte
+    pouvait y mettre une adresse interne, les métadonnées cloud (`169.254.169.254`) ou son propre serveur. Un
+    ChannelUri doit désormais être en `https`, sur le port par défaut, sans identifiants ni fragment, sur
+    `notify.windows.com` ou l'un de ses sous-domaines (règle documentée par Microsoft), jamais une IP littérale
+    ni un hôte non ASCII : vérifié à l'enregistrement (`POST /devices` → `400 validation.failed`, jamais 500 —
+    `Uri.IdnHost` lève sur certains hôtes Unicode, la règle ne le lit pas), à l'envoi (ligne antérieure non
+    conforme supprimée sans requête ni demande de jeton) et par le client HTTP WNS, qui refuse toute autre
+    destination. Le token APNs doit être hexadécimal (il est inséré dans le chemin de l'envoi), et `platform` doit
+    être un nom de plateforme : « 42 », « 3 » ou « FcmAndroid, ApnsIos » (qu'`Enum.TryParse` lisait `WindowsWns`)
+    sont refusés (`devices.invalid_platform`).
+  - **Clients HTTP du push** : un client nommé par usage. Enregistrés sous le même nom, les dispatchers
+    partageaient leur configuration : avec FCM et APNs configurés, l'envoi FCM était adressé à `api.push.apple.com`
+    avec le jeton OAuth Google — aucun push Android n'aboutissait, et une réponse 404 était lue comme un token mort
+    (appareil Android supprimé, observé avec un service simulé). Chaque client d'envoi n'émet que vers
+    les hôtes de son service ; aucun client du push ne suit de redirection (un 307/308 réémet le corps : toast,
+    assertion signée, secret client) ni ne garde de cookies.
+  - **Diffusion séquentielle** : les dispatchers, lancés en parallèle sur le même `DbContext`, levaient
+    l'exception de concurrence d'EF Core dès deux plateformes configurées (seule la première était servie).
+    Un échec ou un délai dépassé (`HttpClient.Timeout`, qui lève une `TaskCanceledException` sans annulation de
+    l'appelant) sur un appareil ou une plateforme n'empêche plus les suivants et n'interrompt plus le job appelant
+    (rafraîchissement des favoris, règles de veille) ; seule l'annulation demandée l'interrompt.
+  - **Journaux** : la journalisation HTTP par défaut d'`IHttpClientFactory` écrivait l'URI des envois, dont le
+    token d'appareil APNs (`/3/device/{token}`) et l'URL WNS ; remplacée, pour les clients du push, par un journal
+    de l'hôte, du statut et de la durée.
+  Rupture de contrat (`POST /devices`) pour les tokens WNS / APNs mal formés : aucun client du dépôt ne l'appelle
+  encore (client MAUI à venir), la collection Bruno enregistre un appareil FCM. Détail : `docs/17` §14,
+  `docs/11` (« Forme du token selon la plateforme »).
 - **Lot 2a — Durcissement crypto et anti-SSRF** :
   - **Garde-fous au démarrage sur les clés** : `Jwt:PrivateKeyPem` et `Crypto:KeyBase64`
     deviennent obligatoires hors `Development` (validation `ValidateOnStart`). Plus de

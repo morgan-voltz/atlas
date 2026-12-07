@@ -267,7 +267,8 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Code 2FA TOTP | `TotpCode` | Vérifié via `TotpCodeVerifier` (point unique : activation, défi de connexion, désactivation) : correspondance `ITotpProvider` (RFC 6238, fenêtre ±1 pas) **puis** consommation de son pas — un code n'est accepté qu'une fois |
 | Pas de temps TOTP | `timeStep` | « T » de RFC 6238 : ⌊temps Unix / 30 s⌋ du code reconnu, rendu par `ITotpProvider.TryVerifyCode` et consommé par `IUserRepository.TryAcceptTwoFactorStepAsync` |
 | Dernier pas TOTP accepté | `TwoFactorLastAcceptedStep` | Anti-rejeu (RFC 6238 §5.2) : un code dont le pas est inférieur ou égal est refusé. Par compte (pas par secret), ne recule jamais, écrit seulement par compare-and-set atomique (colonne `users.two_factor_last_accepted_step`, propriété fantôme EF) |
-| Code de récupération 2FA | `RecoveryCode` / `TwoFactorRecoveryCode` | 10 codes à usage unique, seul le hash est persisté |
+| Code de récupération 2FA (« code de secours ») | `RecoveryCode` / `TwoFactorRecoveryCode` | 10 codes à usage unique, seul le hash est persisté. Accepté au seul défi de connexion, en repli du TOTP, et seulement en étant consommé : compare-and-set atomique sur `used_at` (`ITwoFactorRecoveryCodeRepository.TryConsumeAsync`) — un code n'ouvre qu'une session, même présenté par des requêtes simultanées |
+| Vérificateur de code de secours | `RecoveryCodeVerifier` | Point unique d'acceptation d'un code de secours (Application, pendant de `TotpCodeVerifier`) : hash du code saisi, consommation atomique, trace `Warning` d'un code déjà consommé (jamais le code). Seul appelant de `TryConsumeAsync` (ni de son implémentation) dans tout le code exécuté par l'API, domaine et adapters compris (règle verrouillée par `DependencyRuleTests`) |
 | Secret TOTP partagé | `TwoFactorSecret` | Chiffré au repos (AES-256-GCM via `ICryptoService`) |
 | Jeton de défi 2FA | `TwoFactorChallengeToken` | JWT court (audience `atlas-2fa`) émis après mot de passe valide, à échanger contre les jetons d'accès via /auth/2fa/verify |
 | Session INPI | `InpiSession` | JWT Bearer RNE (+ expiration) obtenu via `IInpiAuthenticationProvider` ; jamais persisté |
@@ -750,6 +751,18 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Définition | Notification spécifique générée automatiquement à partir d'une `WatchRule` ou d'un changement détecté sur un favori. |
 | Distinction | `Notification` est générique, `Alert` est issu d'une règle automatique |
 
+### 10.4 DeviceRegistration (appareil inscrit au push)
+
+| | |
+|---|---|
+| Nom canonique | `DeviceRegistration` |
+| Type | Entité |
+| Langue | EN |
+| Définition | Appareil d'un utilisateur inscrit aux notifications push (F-020) : plateforme (`DevicePlatform`), **token push**, étiquette facultative. Le token appartient au compte connecté sur l'appareil (`docs/17` §12). |
+| `DevicePlatform` (enum) | `FcmAndroid`, `ApnsIos`, `WindowsWns`, `MacOsApns` |
+| Token push | Jeton délivré par le service push (FCM, APNs, WNS) à l'installation de l'app ; jamais renvoyé par l'API ni journalisé. Sa forme dépend de la plateforme (`DeviceRegistration.IsWellFormedToken`, `docs/17` §14) : **ChannelUri** WNS, token APNs hexadécimal, token FCM opaque |
+| ChannelUri | Terme Microsoft : URL propre à un appareil Windows, à laquelle le serveur poste la notification WNS avec son jeton d'accès. Toujours `https` sur `notify.windows.com` ou l'un de ses sous-domaines (`DeviceRegistration.WnsChannelDomain`), hôte en ASCII ; secret porteur |
+
 ---
 
 ## 11. Sources de données externes (ports et adapters)
@@ -811,6 +824,7 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Lien (URL) | `Uri` natif .NET | Pas de wrapper custom |
 | Abandon des écritures en attente | `IUnitOfWork.DiscardPendingChanges` | Après un enregistrement en échec qu'un traitement par lots choisit d'écarter : les écritures en attente ne sont plus suivies, donc plus retentées (`docs/17` §12) |
 | Enregistrement par compte dans un job de fond | `PerUserSaver` | Enregistre les écritures d'un compte ; compte supprimé entre-temps → écritures abandonnées, job poursuivi ; compte toujours présent → exception relancée (`docs/17` §12) |
+| Client HTTP du push | `PushHttpClients` (Infrastructure) | Un client nommé par usage (envoi FCM / APNs / WNS, échange de jeton FCM / WNS), durci par `HardenForPush` (aucune redirection, pas de cookies, journal `PushHttpClientLogger` : hôte seul) ; les clients d'envoi sont restreints par `RestrictToPushEndpoints` aux destinations de leur service (`PushEndpoints`, garde `PushEndpointGuardHandler`) — `docs/17` §14 |
 | Règle d'unicité | `UniqueConstraint` | Enum du domaine (`Atlas.Domain.Common`) : une valeur par index unique de la base, nommée d'après l'entité et sa clé (`UserEmail`, `VeillePackCode`, `CompanyFavoriteUserSiren`…). Correspondance avec les noms d'index tenue par la persistance (`UniqueConstraintViolations`), exhaustive et verrouillée par test (`docs/17` §16) |
 | Course « vérifier puis insérer » | *check-then-insert race* | Deux requêtes passent le même contrôle d'absence puis insèrent la même valeur unique : l'index unique tranche à l'enregistrement. La perdante reçoit la réponse de son contrôle (409), un succès idempotent ou est rejouée une fois sur l'état relu, au lieu d'un 500 ; cas résiduels (second conflit pendant le nouvel essai, qui exige une troisième écriture simultanée de la même valeur) : `docs/17` §16 |
 | Enregistrement traduisant une course perdue | `IUnitOfWork.TrySaveChangesAsync` | Enregistre ; si la base refuse l'écriture sur une `UniqueConstraint` **attendue** par l'appelant, rien n'est écrit, les écritures en attente sont abandonnées et la règle violée est rendue (`null` = enregistré). Toute autre erreur est relancée telle quelle (`docs/17` §16) |
@@ -1086,6 +1100,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `CompanyStatus` | §5.9 |
 | `Curation` | §12.8 |
 | `Design` | §6.4 |
+| `DeviceRegistration` | §10.4 |
 | `Dirigeant` | §5.5 |
 | `Document` | §7.1 |
 | `EdgeKind` | §12.12 |
@@ -1117,6 +1132,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Patent` | §6.3 |
 | `PatentFascicle` | §7.4 |
 | `PerUserSaver` | §12.2 |
+| `PushHttpClients` | §12.2 |
 | `Result<T>` | §12.2 |
 | `SearchQuery` | §8.1 |
 | `SectorMappingRule` | §12.8 |

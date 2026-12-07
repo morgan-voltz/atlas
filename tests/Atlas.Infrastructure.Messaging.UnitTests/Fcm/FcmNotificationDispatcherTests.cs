@@ -46,7 +46,7 @@ public sealed class FcmNotificationDispatcherTests : IDisposable
         _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>())
             .Returns(new List<DeviceRegistration>
             {
-                DeviceRegistration.Register(userId, DevicePlatform.ApnsIos, "apns-tok", null, Now),
+                DeviceRegistration.Register(userId, DevicePlatform.ApnsIos, "a1b2c3d4", null, Now),
             });
 
         await CreateDispatcher().DispatchAsync(userId, NewPayload(), CancellationToken.None);
@@ -151,6 +151,57 @@ public sealed class FcmNotificationDispatcherTests : IDisposable
         await _devices.Received(1).RemoveAsync(dead, Arg.Any<CancellationToken>());
         await _devices.DidNotReceive().RemoveAsync(good, Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Dispatch_still_sends_to_the_next_device_when_a_request_times_out()
+    {
+        // docs/17 §14 (P8) : HttpClient.Timeout expiré → TaskCanceledException alors que l'appelant n'a rien annulé.
+        // Avant correctif, elle sortait du catch par appareil : les appareils suivants n'étaient pas servis.
+        UserId userId = UserId.New();
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>()).Returns(new List<DeviceRegistration>
+        {
+            NewFcmDevice(userId, "slow-token"),
+            NewFcmDevice(userId, "next-token"),
+        });
+        _handler.Responder = _ => _handler.RequestBodies[^1].Contains("slow-token", StringComparison.Ordinal)
+            ? throw HttpClientTimeout()
+            : new HttpResponseMessage(HttpStatusCode.OK);
+
+        Func<Task> dispatch = () => CreateDispatcher().DispatchAsync(userId, NewPayload(), CancellationToken.None);
+
+        await dispatch.Should().NotThrowAsync();
+        _handler.RequestBodies.Should().HaveCount(2);
+        _handler.RequestBodies[1].Should().Contain("next-token");
+        await _devices.DidNotReceive().RemoveAsync(Arg.Any<DeviceRegistration>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Dispatch_stops_when_the_caller_cancels_during_a_request()
+    {
+        // Seule l'annulation demandée par l'appelant interrompt l'envoi : elle remonte, l'appareil suivant n'est pas servi.
+        using var cancellation = new CancellationTokenSource();
+        UserId userId = UserId.New();
+        _devices.GetByUserAsync(userId, Arg.Any<CancellationToken>()).Returns(new List<DeviceRegistration>
+        {
+            NewFcmDevice(userId, "first-token"),
+            NewFcmDevice(userId, "second-token"),
+        });
+        _handler.Responder = _ =>
+        {
+            cancellation.Cancel();
+            throw new TaskCanceledException("Annulé par l'appelant.", null, cancellation.Token);
+        };
+
+        Func<Task> dispatch = () => CreateDispatcher().DispatchAsync(userId, NewPayload(), cancellation.Token);
+
+        await dispatch.Should().ThrowAsync<OperationCanceledException>();
+        _handler.RequestBodies.Should().ContainSingle();
+    }
+
+    /// <summary>Exception que lève <see cref="HttpClient"/> quand son <c>Timeout</c> expire (l'appelant n'a rien annulé).</summary>
+    private static TaskCanceledException HttpClientTimeout() => new(
+        "The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.",
+        new TimeoutException("The operation was canceled."));
 
     private static NotificationPayload NewPayload(string title = "Test", string body = "Body") =>
         new(title, body, new Dictionary<string, string> { ["type"] = "favorite-change", ["siren"] = "552032534" });
