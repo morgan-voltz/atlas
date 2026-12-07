@@ -17,16 +17,19 @@ tests {
   test("statut 200", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("le favori ajouté est le seul de la liste, avec son snapshot et sa date", function () {
+  test("le favori ajouté est le seul de la liste, avec sa date et sans nom fourni par le client", function () {
     const list = res.getBody();
     expect(list).to.be.an("array").with.lengthOf(1);
     expect(list[0].siren).to.equal(bru.interpolate("{{siren}}"));
-    expect(list[0].name).to.equal(bru.interpolate("{{companyName}}"));
+    // RGPD (docs/04 §12.5) : le nom n'est plus celui envoyé par le client mais relu à l'INPI via la
+    // politique de diffusion ; ce compte jetable n'a pas de session INPI, donc aucun nom n'est retenu.
+    expect(list[0].name).to.equal(null);
     expect(list[0]).to.have.property("addedAt");
   });
 }
 
 docs {
-  F-017 — Mes favoris, tri AddedAt desc. DTO : `{ siren, name?, addedAt }` (`name` = snapshot
-  capturé au marquage).
+  F-017 — Mes favoris, tri AddedAt desc. DTO : `{ siren, name?, addedAt }`. `name` est la
+  dénomination diffusable relue à l'INPI par le serveur au marquage (jamais le nom envoyé par le
+  client) ; `null` sans session INPI ou pour une entité en diffusion restreinte (docs/04 §12.5).
 }
