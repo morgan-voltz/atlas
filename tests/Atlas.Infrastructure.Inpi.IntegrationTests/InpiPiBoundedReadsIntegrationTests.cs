@@ -32,6 +32,12 @@ public sealed class InpiPiBoundedReadsIntegrationTests : IDisposable
 
     private static readonly InpiAccessCredentials Credentials = new("user@inpi.fr", "secret");
 
+    /// <summary>Silence de l'INPI simulé, bien au-delà du délai des tests (1 s).</summary>
+    private static readonly TimeSpan LongSilence = TimeSpan.FromSeconds(4);
+
+    /// <summary>Issue attendue d'un délai de 1 s : bien avant la fin du silence simulé.</summary>
+    private static readonly TimeSpan WellBeforeTheSilenceEnds = TimeSpan.FromSeconds(3);
+
     private readonly WireMockServer _server = WireMockServer.Start();
 
     private readonly CapturingLogger<InpiPiTrademarkProvider> _log = new();
@@ -179,6 +185,57 @@ public sealed class InpiPiBoundedReadsIntegrationTests : IDisposable
         _log.Warnings.Should().ContainSingle().Which.Message.Should().Contain("au-delà du plafond");
     }
 
+    // ── Corps jamais lus : primer CSRF et login (seuls leurs cookies comptent) ──────────────────────────────────
+
+    [Fact]
+    public async Task A_csrf_primer_whose_body_falls_silent_does_not_hold_up_the_session()
+    {
+        // Le primer n'est lu que pour son cookie XSRF-TOKEN. En ResponseContentRead, HttpClient attendait son corps
+        // en entier, sans délai ni plafond, avant de rendre la main : ici 4 s de silence. (WireMock sert un corps en
+        // flux toujours en 200, que le primer tolère comme son 403 habituel.)
+        _server.Given(Request.Create().WithPath("/auth/login").UsingPost().WithHeader("X-CSRF-TOKEN", "Fetch"))
+            .AtPriority(1)
+            .RespondWith(Create("application/json", Now("""{"status":403,"error":"""), Silence(LongSilence))
+                .WithHeader("Set-Cookie", "XSRF-TOKEN=xsrf-primer; Path=/"));
+        _server.Given(Request.Create().WithPath("/auth/login").UsingPost())
+            .AtPriority(2)
+            .RespondWith(Response.Create().WithStatusCode(200)
+                .WithHeader("Set-Cookie", "access_token=abc-token; Path=/; HttpOnly", "XSRF-TOKEN=xsrf-123; Path=/"));
+        StubImage();
+
+        var elapsed = Stopwatch.StartNew();
+        Result<TrademarkImage> result = await CreateProvider(new InpiOptions { TimeoutSeconds = 1 })
+            .GetTrademarkImageAsync(new DepositNumber(DepositNumber), Credentials, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        elapsed.Elapsed.Should().BeLessThan(WellBeforeTheSilenceEnds);
+        LoginRequestsWith("X-XSRF-TOKEN", "xsrf-primer").Should().Be(1, "le cookie du primer a bien servi au login");
+    }
+
+    [Fact]
+    public async Task A_login_whose_body_falls_silent_still_opens_the_session_from_its_cookies()
+    {
+        // Le login n'est lu que pour ses cookies (access_token, XSRF-TOKEN) : son corps ne doit pas être attendu.
+        _server.Given(Request.Create().WithPath("/auth/login").UsingPost().WithHeader("X-CSRF-TOKEN", "Fetch"))
+            .AtPriority(1)
+            .RespondWith(Response.Create().WithStatusCode(403).WithHeader("Set-Cookie", "XSRF-TOKEN=xsrf-primer; Path=/"));
+        _server.Given(Request.Create().WithPath("/auth/login").UsingPost())
+            .AtPriority(2)
+            .RespondWith(Create("application/json", Now("""{"user":{"login":"""), Silence(LongSilence))
+                .WithHeader("Set-Cookie", "access_token=abc-token; Path=/; HttpOnly", "XSRF-TOKEN=xsrf-123; Path=/"));
+        StubImage();
+
+        var elapsed = Stopwatch.StartNew();
+        Result<TrademarkImage> result = await CreateProvider(new InpiOptions { TimeoutSeconds = 1 })
+            .GetTrademarkImageAsync(new DepositNumber(DepositNumber), Credentials, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        elapsed.Elapsed.Should().BeLessThan(WellBeforeTheSilenceEnds);
+        WireMock.IRequestMessage image = _server.LogEntries.Single(entry => entry.RequestMessage!.Path == ImagePath)
+            .RequestMessage!;
+        image.Headers!["Cookie"].Should().ContainSingle().Which.Should().Contain("access_token=abc-token");
+    }
+
     // ── Rejets du pipeline de résilience ──────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -242,6 +299,18 @@ public sealed class InpiPiBoundedReadsIntegrationTests : IDisposable
             .RespondWith(Response.Create()
                 .WithStatusCode(200)
                 .WithHeader("Set-Cookie", "access_token=abc-token; Path=/; HttpOnly", "XSRF-TOKEN=xsrf-123; Path=/"));
+
+    private void StubImage() =>
+        _server.Given(Request.Create().WithPath(ImagePath).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "image/png")
+                .WithBody(Images.Of("png")));
+
+    /// <summary>Logins (hors primer) reçus avec l'en-tête <paramref name="header"/> à <paramref name="value"/>.</summary>
+    private int LoginRequestsWith(string header, string value) =>
+        _server.LogEntries.Count(entry =>
+            entry.RequestMessage!.Path == "/auth/login"
+            && entry.RequestMessage.Headers!.TryGetValue(header, out WireMock.Types.WireMockList<string>? values)
+            && values.Contains(value));
 
     /// <summary>Débuts de fichiers : signatures des formats acceptés, et corps qui n'en sont pas.</summary>
     private static class Images

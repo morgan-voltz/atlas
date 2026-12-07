@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using Atlas.Domain.Companies;
 using Atlas.Domain.Companies.Attachments;
@@ -142,6 +144,24 @@ public sealed class RneBoundedReadsIntegrationTests : IDisposable
         CapturedLogEntry warning = _log.Warnings.Should().ContainSingle().Subject;
         warning.Properties["Operation"].Should().Be("GET companies/{siren}/attachments");
         warning.Message.Should().Contain("budget de lecture");
+    }
+
+    [Fact]
+    public async Task A_not_found_whose_body_falls_silent_is_answered_without_waiting_for_it()
+    {
+        // Le corps d'un 404 n'est jamais lu : seuls les en-têtes sont attendus. En ResponseContentRead, HttpClient
+        // l'attendait en entier, sans délai ni plafond. WireMock ne sert un corps en flux qu'en 200 : transport de test.
+        StubLogin();
+        var rne = new NotFoundWithSlowBodyHandler(LongSilence);
+
+        var elapsed = Stopwatch.StartNew();
+        Result<UniteLegale> result = await CreateProvider(new InpiOptions { TimeoutSeconds = 1 }, rne)
+            .GetBySirenAsync(ParseSiren(Siren), Credentials, CancellationToken.None);
+
+        result.Error!.Code.Should().Be("companies.not_found");
+        elapsed.Elapsed.Should().BeLessThan(WellBeforeTheSilenceEnds);
+        rne.Calls.Should().Be(1);
+        _log.Warnings.Should().BeEmpty();
     }
 
     [Fact]
@@ -342,5 +362,33 @@ public sealed class RneBoundedReadsIntegrationTests : IDisposable
         using var buffer = new MemoryStream();
         await stream.CopyToAsync(buffer);
         return buffer.ToArray();
+    }
+
+    /// <summary>
+    /// Transport RNE de test : 404 aux en-têtes immédiats, dont le corps JSON ne s'achève qu'après
+    /// <paramref name="silence"/>.
+    /// </summary>
+    private sealed class NotFoundWithSlowBodyHandler(TimeSpan silence) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            var body = new ScriptedBodyStream(
+            [
+                (TimeSpan.Zero, Encoding.UTF8.GetBytes("""{"code":404,"message":""")),
+                (silence, Encoding.UTF8.GetBytes("\"Entreprise inconnue\"}")),
+            ]);
+            var response = new HttpResponseMessage(HttpStatusCode.NotFound)
+            {
+                Content = new StreamContent(body),
+                RequestMessage = request,
+            };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            return Task.FromResult(response);
+        }
     }
 }
