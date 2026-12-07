@@ -18,7 +18,8 @@ namespace Atlas.Infrastructure.Inpi.Authentication;
 /// d'un compte puis ses premières requêtes). Une défaillance de transport, y compris un rejet du pipeline de
 /// résilience (délai dépassé, circuit ouvert), donne <see cref="InpiErrors.Unavailable"/> ; une réponse 2xx
 /// inexploitable aussi (corps illisible — vide, HTML, JSON tronqué — ou sans jeton), journalisée sans son contenu
-/// (<see cref="InpiResponseReader"/>) : le jeton n'apparaît jamais dans les logs.
+/// (<see cref="InpiResponseReader"/>) : le jeton n'apparaît jamais dans les logs. Le corps est lu sous les bornes JSON
+/// de <see cref="InpiOptions"/> (taille, délai : docs/17 §17), après des en-têtes seuls couverts par la résilience.
 /// </summary>
 internal sealed class InpiAuthenticationProvider(
     HttpClient httpClient,
@@ -34,10 +35,15 @@ internal sealed class InpiAuthenticationProvider(
         string password,
         CancellationToken ct = default)
     {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "sso/login")
+        {
+            Content = JsonContent.Create(new LoginRequest(username, password)),
+        };
+
         HttpResponseMessage response;
         try
         {
-            response = await httpClient.PostAsJsonAsync("sso/login", new LoginRequest(username, password), ct);
+            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (HttpRequestException)
         {
@@ -72,8 +78,8 @@ internal sealed class InpiAuthenticationProvider(
                 return Result<InpiSession>.Fail(InpiErrors.Unavailable);
             }
 
-            (bool readable, LoginResponse? body) =
-                await InpiResponseReader.TryReadJsonAsync<LoginResponse>(response, logger, LoginOperation, ct);
+            (bool readable, LoginResponse? body) = await InpiResponseReader.TryReadJsonAsync<LoginResponse>(
+                response, options.Value.JsonReadLimits, logger, LoginOperation, ct);
             if (!readable)
             {
                 return Result<InpiSession>.Fail(InpiErrors.Unavailable);

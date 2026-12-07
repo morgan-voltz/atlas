@@ -828,6 +828,9 @@ Les **value objects** sont des types immuables sans identité propre, qui encaps
 | Règle d'unicité | `UniqueConstraint` | Enum du domaine (`Atlas.Domain.Common`) : une valeur par index unique de la base, nommée d'après l'entité et sa clé (`UserEmail`, `VeillePackCode`, `CompanyFavoriteUserSiren`…). Correspondance avec les noms d'index tenue par la persistance (`UniqueConstraintViolations`), exhaustive et verrouillée par test (`docs/17` §16) |
 | Course « vérifier puis insérer » | *check-then-insert race* | Deux requêtes passent le même contrôle d'absence puis insèrent la même valeur unique : l'index unique tranche à l'enregistrement. La perdante reçoit la réponse de son contrôle (409), un succès idempotent ou est rejouée une fois sur l'état relu, au lieu d'un 500 ; cas résiduels (second conflit pendant le nouvel essai, qui exige une troisième écriture simultanée de la même valeur) : `docs/17` §16 |
 | Enregistrement traduisant une course perdue | `IUnitOfWork.TrySaveChangesAsync` | Enregistre ; si la base refuse l'écriture sur une `UniqueConstraint` **attendue** par l'appelant, rien n'est écrit, les écritures en attente sont abandonnées et la règle violée est rendue (`null` = enregistré). Toute autre erreur est relancée telle quelle (`docs/17` §16) |
+| Lecture bornée d'un corps de réponse INPI | `InpiBodyStream` (bornes : `InpiReadLimits`) | Corps lu en flux sous plafond de taille, délai d'inactivité et budget d'attente cumulée de l'INPI (temps du consommateur exclu) ; borne atteinte ou transport coupé → `InpiBodyReadException` (une `IOException`), journalisée une fois sans contenu (`docs/17` §17) |
+| Format d'image de marque accepté | `TrademarkImageFormat` | Liste blanche JPEG, PNG, GIF, WebP, BMP, TIFF : type annoncé par l'INPI **et** signature (nombre magique) vérifiés ; type servi = celui de la signature (`docs/17` §17) |
+| Téléchargement de pièce servi en flux | `AttachmentStreamResult` (API) | Réponse d'une pièce F-013 copiée au fil de la lecture INPI ; transfert de `Inpi:MaxDocumentTransferSeconds` au plus, client compris ; coupure (source, client parti, durée dépassée) → réponse interrompue (`HttpContext.Abort`), jamais une exception non gérée ; pièce libérée en fin de requête même si son corps n'est jamais écrit (`docs/17` §17) |
 
 ### 12.3 Conventions d'audit
 
@@ -1092,6 +1095,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Address` | §5.7 |
 | `Ape` | §3.5 |
 | `Alert` | §10.3 |
+| `AttachmentStreamResult` | §12.2 |
 | `AuditExport` | §12.9 |
 | `AuditedFact` | §12.9 |
 | `BeneficiaireEffectif` | §5.10 |
@@ -1116,6 +1120,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `FormeJuridique` | §5.4 |
 | `GraphEdge` | §12.12 |
 | `IDocumentFactExtractor` (port) | §12.11 |
+| `InpiBodyStream` | §12.2 |
 | `InpiCredentials` | §4.4 |
 | `Integrity` | §12.9 |
 | `IntellectualPropertyAsset` | §6.1 |
@@ -1144,6 +1149,7 @@ Pour navigation rapide. À maintenir au fil des ajouts.
 | `Timeline` | §9.6 |
 | `TraversalPolicy` | §12.12 |
 | `Trademark` | §6.2 |
+| `TrademarkImageFormat` | §12.2 |
 | `TvaNumber` | §3.6 |
 | `UniqueConstraint` | §12.2 |
 | `UniteLegale` | §5.2 |

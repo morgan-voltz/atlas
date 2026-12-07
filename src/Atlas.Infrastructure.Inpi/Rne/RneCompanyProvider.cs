@@ -10,6 +10,7 @@ using Atlas.Infrastructure.Inpi.Authentication;
 using Atlas.Infrastructure.Inpi.Common;
 using Atlas.Shared.Result;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Polly;
 
 namespace Atlas.Infrastructure.Inpi.Rne;
@@ -22,12 +23,15 @@ namespace Atlas.Infrastructure.Inpi.Rne;
 /// distinctes (<see cref="DownloadRoute(AttachmentType, string)"/>). Toute défaillance de transport — y compris un
 /// rejet du pipeline de résilience (délai dépassé, circuit ouvert) — devient <see cref="InpiErrors.Unavailable"/>,
 /// jamais une exception ; de même pour une réponse 2xx inexploitable (corps illisible — vide, HTML, JSON tronqué,
-/// chaîne non décodable — ou hors contrat), journalisée sans son contenu (<see cref="InpiResponseReader"/>).
+/// chaîne non décodable — ou hors contrat), journalisée sans son contenu (<see cref="InpiResponseReader"/>). Les
+/// corps sont lus sous des bornes de taille et de durée (<see cref="InpiOptions"/>, docs/17 §17) : JSON lus en entier,
+/// pièces PDF remises en flux après vérification de leur signature.
 /// </summary>
 internal sealed class RneCompanyProvider(
     HttpClient httpClient,
     IInpiAuthenticationProvider authenticationProvider,
     InpiTokenCache tokenCache,
+    IOptions<InpiOptions> options,
     ILogger<RneCompanyProvider> logger) : ICompanyDataProvider
 {
     // Opérations journalisées : routes RNE sans aucune valeur (ni SIREN, ni terme recherché, ni id de pièce).
@@ -131,8 +135,8 @@ internal sealed class RneCompanyProvider(
                 return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
             }
 
-            (bool readable, JsonElement body) =
-                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, GetBySirenOperation, ct);
+            (bool readable, JsonElement body) = await InpiResponseReader.TryReadJsonAsync<JsonElement>(
+                response, options.Value.JsonReadLimits, logger, GetBySirenOperation, ct);
             if (!readable)
             {
                 return (Result<UniteLegale>.Fail(InpiErrors.Unavailable), false);
@@ -182,8 +186,8 @@ internal sealed class RneCompanyProvider(
                 return (Result<PagedResult<CompanySummary>>.Fail(InpiErrors.Unavailable), false);
             }
 
-            (bool readable, JsonElement body) =
-                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, SearchOperation, ct);
+            (bool readable, JsonElement body) = await InpiResponseReader.TryReadJsonAsync<JsonElement>(
+                response, options.Value.JsonReadLimits, logger, SearchOperation, ct);
             if (!readable)
             {
                 return (Result<PagedResult<CompanySummary>>.Fail(InpiErrors.Unavailable), false);
@@ -262,8 +266,8 @@ internal sealed class RneCompanyProvider(
                 return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
             }
 
-            (bool readable, JsonElement body) =
-                await InpiResponseReader.TryReadJsonAsync<JsonElement>(response, logger, AttachmentsOperation, ct);
+            (bool readable, JsonElement body) = await InpiResponseReader.TryReadJsonAsync<JsonElement>(
+                response, options.Value.JsonReadLimits, logger, AttachmentsOperation, ct);
             if (!readable)
             {
                 return (Result<IReadOnlyList<CompanyAttachment>>.Fail(InpiErrors.Unavailable), false);
@@ -351,23 +355,53 @@ internal sealed class RneCompanyProvider(
             return (Result<AttachmentContent>.Fail(failure), false);
         }
 
-        // Le corps est déjà en mémoire (ResponseContentRead) : on vérifie qu'il s'agit bien d'un PDF avant de le
-        // servir. Le caller est responsable de disposer le Stream.
-        Stream stream = await BufferedContentAsync(response, ct);
-        if (!await IsPdfAsync(stream, ct))
+        // Vrai streaming (docs/17 §17) : la pièce n'est jamais chargée en mémoire. Seul son premier Kio est lu ici,
+        // pour vérifier qu'il s'agit bien d'un PDF avant de la servir ; le reste est lu à la demande du consommateur
+        // (réponse HTTP, archive F-014), sous les bornes de taille et de durée. Le flux remis possède la réponse : le
+        // caller est responsable de le disposer.
+        string operation = DownloadOperation(attachment);
+        InpiBodyStream? body = null;
+        bool handedOver = false;
+        try
         {
-            // Page d'erreur HTML (WAF), JSON d'erreur servi en 200… : jamais relayé sous un nom .pdf.
-            InpiResponseReader.LogUnexpectedBody(
-                logger, DownloadOperation(attachment), response, "un PDF (signature %PDF-)");
-            await stream.DisposeAsync();
-            response.Dispose();
+            body = await InpiBodyStream.OpenAsync(
+                response, options.Value.DocumentReadLimits, logger, operation, ownsResponse: true, ct);
+            ReadOnlyMemory<byte> head = await body.PeekAsync(PdfSignatureWindow, ct);
+            if (!IsPdf(head.Span))
+            {
+                // Page d'erreur HTML (WAF), JSON d'erreur servi en 200… : jamais relayé sous un nom .pdf.
+                InpiResponseReader.LogUnexpectedBody(logger, operation, response, "un PDF (signature %PDF-)");
+                return (Result<AttachmentContent>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            // Les deux routes documentées servent un PDF (« Binary File ») : le type servi est toujours
+            // application/pdf, quel que soit l'en-tête INPI (absent, octet-stream ou autre).
+            var content = new AttachmentContent(body, PdfContentType, FileNameFor(siren, attachment));
+            handedOver = true;
+            return (Result<AttachmentContent>.Ok(content), false);
+        }
+        catch (InpiBodyReadException)
+        {
+            // Pièce annoncée au-delà du plafond, ou INPI muet, trop lent ou coupé avant le premier Kio : journalisé
+            // par le flux. Rien n'a encore été servi : 502 propre.
             return (Result<AttachmentContent>.Fail(InpiErrors.Unavailable), false);
         }
-
-        // Les deux routes documentées servent un PDF (« Binary File ») : le type servi est toujours application/pdf,
-        // quel que soit l'en-tête INPI (absent, octet-stream ou autre).
-        var content = new AttachmentContent(stream, PdfContentType, FileNameFor(siren, attachment));
-        return (Result<AttachmentContent>.Ok(content), false);
+        finally
+        {
+            // Rejet ou exception (annulation comprise) : le flux — qui possède la réponse — ou, s'il n'a pas pu
+            // s'ouvrir, la réponse est libéré ici. Une pièce remise au caller reste ouverte.
+            if (!handedOver)
+            {
+                if (body is not null)
+                {
+                    await body.DisposeAsync();
+                }
+                else
+                {
+                    response.Dispose();
+                }
+            }
+        }
     }
 
     private const string PdfContentType = "application/pdf";
@@ -375,36 +409,8 @@ internal sealed class RneCompanyProvider(
     /// <summary>Fenêtre de recherche de la signature PDF : les lecteurs tolèrent un préfixe parasite ≤ 1 Kio.</summary>
     private const int PdfSignatureWindow = 1024;
 
-    /// <summary>Flux relisible du corps (déjà en mémoire) ; recopié en mémoire dans le cas contraire.</summary>
-    private static async Task<Stream> BufferedContentAsync(HttpResponseMessage response, CancellationToken ct)
-    {
-        Stream stream = await response.Content.ReadAsStreamAsync(ct);
-        if (stream.CanSeek)
-        {
-            return stream;
-        }
-
-        var buffered = new MemoryStream();
-        await using (stream)
-        {
-            await stream.CopyToAsync(buffered, ct);
-        }
-
-        buffered.Position = 0;
-        return buffered;
-    }
-
-    /// <summary>
-    /// Vrai si le corps est un PDF : signature <c>%PDF-</c> dans le premier Kio (tolérance des lecteurs PDF).
-    /// Le flux (relisible) est rembobiné.
-    /// </summary>
-    private static async Task<bool> IsPdfAsync(Stream stream, CancellationToken ct)
-    {
-        byte[] head = new byte[PdfSignatureWindow];
-        int read = await stream.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct);
-        stream.Position = 0;
-        return head.AsSpan(0, read).IndexOf("%PDF-"u8) >= 0;
-    }
+    /// <summary>Vrai si le début du corps porte la signature <c>%PDF-</c> (lecteurs PDF : premier Kio).</summary>
+    private static bool IsPdf(ReadOnlySpan<byte> head) => head.IndexOf("%PDF-"u8) >= 0;
 
     /// <summary>
     /// Nom de fichier déterministe, indépendant des en-têtes INPI (non documentés) :
@@ -429,7 +435,9 @@ internal sealed class RneCompanyProvider(
 
     /// <summary>
     /// Envoie une requête authentifiée. Retourne (réponse, unauthorized, erreur transport) — un seul est significatif.
-    /// Le corps est lu en mémoire (<see cref="HttpCompletionOption.ResponseContentRead"/>, défaut de HttpClient).
+    /// Seuls les en-têtes sont attendus (<see cref="HttpCompletionOption.ResponseHeadersRead"/>, couverts par le
+    /// pipeline de résilience) : le corps est lu ensuite sous les bornes de <see cref="InpiOptions"/>
+    /// (<see cref="InpiBodyStream"/>), jamais par HttpClient sans délai ni limite de taille.
     /// </summary>
     private async Task<(HttpResponseMessage? Response, bool Unauthorized, Error? TransportError)> SendAsync(
         HttpMethod method,
@@ -443,7 +451,7 @@ internal sealed class RneCompanyProvider(
         HttpResponseMessage response;
         try
         {
-            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
+            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (HttpRequestException)
         {

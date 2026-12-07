@@ -9,6 +9,7 @@ using Atlas.Shared.Result;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Polly;
 
 namespace Atlas.Infrastructure.Inpi.Pi;
 
@@ -19,7 +20,11 @@ namespace Atlas.Infrastructure.Inpi.Pi;
 /// doivent être validés contre l'API réelle. Les identifiants ne sont jamais loggés. Multi-tenant : les
 /// cookies sont gérés manuellement (handler configuré avec UseCookies=false). Une réponse 2xx inexploitable
 /// (corps illisible — vide, HTML, JSON tronqué — ou notice <c>null</c>) donne <see cref="InpiErrors.Unavailable"/>,
-/// jamais une exception, et est journalisée sans son contenu (<see cref="InpiResponseReader"/>).
+/// jamais une exception, et est journalisée sans son contenu (<see cref="InpiResponseReader"/>). Comme côté RNE, seuls
+/// les en-têtes sont attendus sous le pipeline de résilience — dont un rejet (délai, circuit ouvert) donne aussi
+/// <see cref="InpiErrors.Unavailable"/> — et les corps sont lus sous les bornes de <see cref="InpiOptions"/>
+/// (docs/17 §17). Une image n'est servie que si l'INPI annonce et envoie une image d'un format accepté
+/// (<see cref="TrademarkImageFormat"/>).
 /// </summary>
 internal sealed class InpiPiTrademarkProvider(
     HttpClient httpClient,
@@ -37,6 +42,7 @@ internal sealed class InpiPiTrademarkProvider(
     // Opérations journalisées : routes PI sans aucune valeur (ni terme recherché, ni numéro).
     private const string SearchOperation = "POST " + SearchPath;
     private const string NoticeOperation = "GET " + NoticePath + "{numeroDepot}";
+    private const string ImageOperation = "GET " + ImagePath + "{numeroDepot}";
     private const string PatentSearchOperation = "POST " + PatentSearchPath;
     private const string PatentNoticeOperation = "GET " + PatentNoticePath + "{numeroPublication}";
 
@@ -149,7 +155,7 @@ internal sealed class InpiPiTrademarkProvider(
             // exception qui remonterait en 500.
             (bool readable, PiTrademarkSearchResponse? body) =
                 await InpiResponseReader.TryReadJsonAsync<PiTrademarkSearchResponse>(
-                    response, logger, SearchOperation, ct);
+                    response, options.Value.JsonReadLimits, logger, SearchOperation, ct);
             if (!readable)
             {
                 return (Result<PagedResult<TrademarkSummary>>.Fail(InpiErrors.Unavailable), false);
@@ -188,8 +194,8 @@ internal sealed class InpiPiTrademarkProvider(
                 return (Result<TrademarkDetail>.Fail(InpiErrors.Unavailable), false);
             }
 
-            (bool readable, PiTrademarkNotice? body) =
-                await InpiResponseReader.TryReadJsonAsync<PiTrademarkNotice>(response, logger, NoticeOperation, ct);
+            (bool readable, PiTrademarkNotice? body) = await InpiResponseReader.TryReadJsonAsync<PiTrademarkNotice>(
+                response, options.Value.JsonReadLimits, logger, NoticeOperation, ct);
             if (!readable)
             {
                 return (Result<TrademarkDetail>.Fail(InpiErrors.Unavailable), false);
@@ -210,7 +216,8 @@ internal sealed class InpiPiTrademarkProvider(
         PiSession session,
         CancellationToken ct)
     {
-        using HttpRequestMessage request = Authenticated(HttpMethod.Get, ImagePath + depositNumber.Value, session);
+        using HttpRequestMessage request = Authenticated(
+            HttpMethod.Get, ImagePath + depositNumber.Value, session, accept: TrademarkImageFormat.AcceptHeader);
 
         (HttpResponseMessage? response, bool unauthorized, Error? transportError) = await SendAsync(request, ct);
         if (response is null)
@@ -220,7 +227,8 @@ internal sealed class InpiPiTrademarkProvider(
 
         using (response)
         {
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            // 204 : la marque n'a pas d'image — comme un 404, et non une image vide.
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent)
             {
                 return (Result<TrademarkImage>.Fail(TrademarkErrors.ImageNotFound), false);
             }
@@ -230,9 +238,31 @@ internal sealed class InpiPiTrademarkProvider(
                 return (Result<TrademarkImage>.Fail(InpiErrors.Unavailable), false);
             }
 
-            byte[] content = await response.Content.ReadAsByteArrayAsync(ct);
-            string contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
-            return (Result<TrademarkImage>.Ok(new TrademarkImage(content, contentType)), false);
+            // Le type annoncé était jusqu'ici relayé sans contrôle : une page HTML de WAF reçue en 200 aurait été
+            // servie en text/html depuis l'origine de l'API. Type d'image attendu, sinon rien n'est lu (docs/17 §17).
+            if (!TrademarkImageFormat.IsAcceptedMediaType(response.Content.Headers.ContentType?.MediaType))
+            {
+                InpiResponseReader.LogUnexpectedBody(logger, ImageOperation, response, TrademarkImageFormat.Expected);
+                return (Result<TrademarkImage>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            (bool read, byte[]? content) = await InpiResponseReader.TryReadBytesAsync(
+                response, options.Value.ImageReadLimits, logger, ImageOperation, ct);
+            if (!read)
+            {
+                return (Result<TrademarkImage>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            // Signature vérifiée aussi : un corps HTML sous « image/png » n'est pas une image. Le type servi est celui
+            // de la signature (jamais l'en-tête INPI) — nosniff côté API, le navigateur s'y fie.
+            string? mediaType = TrademarkImageFormat.DetectMediaType(content);
+            if (mediaType is null)
+            {
+                InpiResponseReader.LogUnexpectedBody(logger, ImageOperation, response, TrademarkImageFormat.Expected);
+                return (Result<TrademarkImage>.Fail(InpiErrors.Unavailable), false);
+            }
+
+            return (Result<TrademarkImage>.Ok(new TrademarkImage(content!, mediaType)), false);
         }
     }
 
@@ -277,7 +307,7 @@ internal sealed class InpiPiTrademarkProvider(
             // Lot 13 — robustesse face à body vide / non-JSON (cf. trademark search).
             (bool readable, PiPatentSearchResponse? body) =
                 await InpiResponseReader.TryReadJsonAsync<PiPatentSearchResponse>(
-                    response, logger, PatentSearchOperation, ct);
+                    response, options.Value.JsonReadLimits, logger, PatentSearchOperation, ct);
             if (!readable)
             {
                 return (Result<PagedResult<PatentSummary>>.Fail(InpiErrors.Unavailable), false);
@@ -319,8 +349,8 @@ internal sealed class InpiPiTrademarkProvider(
                 return (Result<PatentDetail>.Fail(InpiErrors.Unavailable), false);
             }
 
-            (bool readable, PiPatentNotice? body) =
-                await InpiResponseReader.TryReadJsonAsync<PiPatentNotice>(response, logger, PatentNoticeOperation, ct);
+            (bool readable, PiPatentNotice? body) = await InpiResponseReader.TryReadJsonAsync<PiPatentNotice>(
+                response, options.Value.JsonReadLimits, logger, PatentNoticeOperation, ct);
             if (!readable)
             {
                 return (Result<PatentDetail>.Fail(InpiErrors.Unavailable), false);
@@ -336,6 +366,11 @@ internal sealed class InpiPiTrademarkProvider(
         }
     }
 
+    /// <summary>
+    /// Envoie une requête de diffusion. Seuls les en-têtes sont attendus
+    /// (<see cref="HttpCompletionOption.ResponseHeadersRead"/>, couverts par le pipeline de résilience) ; le corps est
+    /// lu ensuite sous les bornes de <see cref="InpiOptions"/>.
+    /// </summary>
     private async Task<(HttpResponseMessage? Response, bool Unauthorized, Error? TransportError)> SendAsync(
         HttpRequestMessage request,
         CancellationToken ct)
@@ -343,7 +378,7 @@ internal sealed class InpiPiTrademarkProvider(
         HttpResponseMessage response;
         try
         {
-            response = await httpClient.SendAsync(request, ct);
+            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (HttpRequestException)
         {
@@ -351,6 +386,12 @@ internal sealed class InpiPiTrademarkProvider(
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
         {
+            return (null, false, InpiErrors.Unavailable);
+        }
+        catch (ExecutionRejectedException)
+        {
+            // Rejet du pipeline de résilience (ADR-007) : délai par tentative ou total dépassé, circuit ouvert,
+            // limiteur saturé. Jusqu'ici non capturé côté PI : HTTP 500 au lieu du 502 documenté.
             return (null, false, InpiErrors.Unavailable);
         }
 
@@ -399,13 +440,18 @@ internal sealed class InpiPiTrademarkProvider(
         HttpResponseMessage response;
         try
         {
-            response = await httpClient.SendAsync(request, ct);
+            // Login : seuls les en-têtes (cookies) comptent, le corps n'est jamais lu.
+            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (HttpRequestException)
         {
             return Result<PiSession>.Fail(InpiErrors.Unavailable);
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Result<PiSession>.Fail(InpiErrors.Unavailable);
+        }
+        catch (ExecutionRejectedException)
         {
             return Result<PiSession>.Fail(InpiErrors.Unavailable);
         }
@@ -466,13 +512,18 @@ internal sealed class InpiPiTrademarkProvider(
         HttpResponseMessage primerResponse;
         try
         {
-            primerResponse = await httpClient.SendAsync(primer, ct);
+            // Primer : seul le cookie XSRF-TOKEN compte, le corps n'est jamais lu.
+            primerResponse = await httpClient.SendAsync(primer, HttpCompletionOption.ResponseHeadersRead, ct);
         }
         catch (HttpRequestException)
         {
             return Result<string>.Fail(InpiErrors.Unavailable);
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Result<string>.Fail(InpiErrors.Unavailable);
+        }
+        catch (ExecutionRejectedException)
         {
             return Result<string>.Fail(InpiErrors.Unavailable);
         }
@@ -496,7 +547,8 @@ internal sealed class InpiPiTrademarkProvider(
         HttpMethod method,
         string url,
         PiSession session,
-        HttpContent? content = null)
+        HttpContent? content = null,
+        string accept = "application/json")
     {
         var request = new HttpRequestMessage(method, url) { Content = content };
         // Doc technique API PI (§3.8, exemples §4.x/§5.x) : les appels `apidiffusion` portent
@@ -513,8 +565,9 @@ internal sealed class InpiPiTrademarkProvider(
         // Doc §4.4.5 / §5.4.5 : `x-forwarded-for` est « indispensable pour la gestion des quotas
         // utilisateurs ». On l'envoie systématiquement sur les appels de diffusion.
         request.Headers.TryAddWithoutValidation("x-forwarded-for", "127.0.0.1");
-        // Réponse par défaut en XML ; on impose Accept JSON pour rester homogène côté mapping.
-        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        // Réponse par défaut en XML ; on impose Accept JSON pour rester homogène côté mapping — sauf pour l'image, qui
+        // demande les seuls formats d'image servis (TrademarkImageFormat).
+        request.Headers.TryAddWithoutValidation("Accept", accept);
         return request;
     }
 

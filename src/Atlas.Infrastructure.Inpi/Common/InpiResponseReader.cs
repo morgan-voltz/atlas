@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -19,6 +18,11 @@ namespace Atlas.Infrastructure.Inpi.Common;
 /// l'erreur JSON (<c>JsonPath</c>) est fait de noms de propriétés et d'index — ceux du contrat, ou le nom d'une
 /// propriété inconnue d'un DTO typé quand l'erreur survient dans sa valeur. Les identifiants INPI ne transitent pas
 /// par ici.
+/// </para>
+/// <para>
+/// Les corps sont lus par <see cref="InpiBodyStream"/>, sous les bornes de l'appelant (<see cref="InpiReadLimits"/> :
+/// taille, inactivité, budget) : une borne atteinte ou un transport coupé en cours de lecture rend aussi le corps
+/// illisible (docs/17 §17), journalisé par le flux.
 /// </para>
 /// </summary>
 internal static class InpiResponseReader
@@ -42,18 +46,24 @@ internal static class InpiResponseReader
         + "attendu : {Expected}) — INPI traité comme indisponible.";
 
     /// <summary>
-    /// Désérialise le corps JSON d'une réponse INPI. <c>Readable</c> vaut <c>false</c> si le corps est illisible (rejet
-    /// déjà journalisé) ; sinon <c>Body</c> porte la valeur lue — <c>null</c> pour un JSON <c>null</c>, que l'appelant
-    /// juge selon son contrat. Un <see cref="JsonElement"/> n'a pas encore décodé ses chaînes : son mapping passe par
+    /// Désérialise le corps JSON d'une réponse INPI, lu sous les bornes <paramref name="limits"/>. <c>Readable</c>
+    /// vaut <c>false</c> si le corps est illisible ou hors bornes (rejet déjà journalisé) ; sinon <c>Body</c> porte la
+    /// valeur lue — <c>null</c> pour un JSON <c>null</c>, que l'appelant juge selon son contrat. Un
+    /// <see cref="JsonElement"/> n'a pas encore décodé ses chaînes : son mapping passe par
     /// <see cref="TryMap{TResult}"/>.
+    /// <para>
+    /// Même décodage que <c>HttpContent.ReadFromJsonAsync</c> (System.Net.Http.Json) : options
+    /// <see cref="JsonSerializerOptions.Web"/>, corps transcodé en UTF-8 depuis le jeu de caractères annoncé.
+    /// </para>
     /// </summary>
     public static async Task<(bool Readable, T? Body)> TryReadJsonAsync<T>(
         HttpResponseMessage response,
+        InpiReadLimits limits,
         ILogger logger,
         string operation,
         CancellationToken ct)
     {
-        if (!HasDecodableCharSet(response))
+        if (!TryGetEncoding(response, out Encoding? encoding))
         {
             if (logger.IsEnabled(LogLevel.Warning))
             {
@@ -70,7 +80,18 @@ internal static class InpiResponseReader
 
         try
         {
-            return (true, await response.Content.ReadFromJsonAsync<T>(ct));
+            await using InpiBodyStream body =
+                await InpiBodyStream.OpenAsync(response, limits, logger, operation, ownsResponse: false, ct);
+            // Déjà en UTF-8 : le flux lui-même (le disposer deux fois est sans effet).
+            await using Stream utf8 = encoding is null || encoding.CodePage == Encoding.UTF8.CodePage
+                ? body
+                : Encoding.CreateTranscodingStream(body, encoding, Encoding.UTF8, leaveOpen: true);
+            return (true, await JsonSerializer.DeserializeAsync<T>(utf8, JsonSerializerOptions.Web, ct));
+        }
+        catch (InpiBodyReadException)
+        {
+            // Borne atteinte ou transport coupé : déjà journalisé par le flux.
+            return (false, default);
         }
         catch (JsonException exception)
         {
@@ -90,6 +111,33 @@ internal static class InpiResponseReader
             }
 
             return (false, default);
+        }
+    }
+
+    /// <summary>
+    /// Lit en mémoire un corps binaire (image de marque) sous les bornes <paramref name="limits"/>. <c>Read</c> vaut
+    /// <c>false</c> si une borne est atteinte ou le transport coupé (déjà journalisé par <see cref="InpiBodyStream"/>).
+    /// </summary>
+    public static async Task<(bool Read, byte[]? Content)> TryReadBytesAsync(
+        HttpResponseMessage response,
+        InpiReadLimits limits,
+        ILogger logger,
+        string operation,
+        CancellationToken ct)
+    {
+        try
+        {
+            await using InpiBodyStream body =
+                await InpiBodyStream.OpenAsync(response, limits, logger, operation, ownsResponse: false, ct);
+            // Content-Length déjà vérifié sous le plafond par OpenAsync : capacité exacte quand il est annoncé.
+            int capacity = (int)Math.Min(response.Content.Headers.ContentLength ?? 0, limits.MaxBytes);
+            using var content = new MemoryStream(capacity);
+            await body.CopyToAsync(content, ct);
+            return (true, content.ToArray());
+        }
+        catch (InpiBodyReadException)
+        {
+            return (false, null);
         }
     }
 
@@ -158,16 +206,17 @@ internal static class InpiResponseReader
     }
 
     /// <summary>
-    /// Vrai si le Content-Type n'annonce aucun jeu de caractères, ou un jeu que .NET sait décoder. Même résolution que
-    /// System.Net.Http.Json — au plus une paire de guillemets retirée, puis
-    /// <see cref="Encoding.GetEncoding(string)"/> —, qui lèverait sinon en pleine lecture : une
-    /// <see cref="InvalidOperationException"/> pour un nom inconnu (<c>x-inconnu</c>, <c>windows-1252</c> sans
-    /// fournisseur de pages de codes), une <see cref="NotSupportedException"/> pour UTF-7 (désactivé depuis .NET 5).
+    /// Résout le jeu de caractères annoncé par le Content-Type : <paramref name="encoding"/> vaut <c>null</c> s'il n'en
+    /// annonce aucun (UTF-8 par défaut). Faux pour un jeu que .NET ne sait pas décoder. Même résolution que
+    /// System.Net.Http.Json — au plus une paire de guillemets retirée, puis <see cref="Encoding.GetEncoding(string)"/>
+    /// —, qui lève une <see cref="ArgumentException"/> pour un nom inconnu (<c>x-inconnu</c>, <c>windows-1252</c> sans
+    /// fournisseur de pages de codes) et une <see cref="NotSupportedException"/> pour UTF-7 (désactivé depuis .NET 5).
     /// Le contrôle préalable évite de capturer ces exceptions autour de la désérialisation, où elles pourraient
     /// signaler un bug.
     /// </summary>
-    private static bool HasDecodableCharSet(HttpResponseMessage response)
+    private static bool TryGetEncoding(HttpResponseMessage response, out Encoding? encoding)
     {
+        encoding = null;
         string? charSet = CharSet(response);
         if (charSet is null)
         {
@@ -179,7 +228,7 @@ internal static class InpiResponseReader
             : charSet;
         try
         {
-            _ = Encoding.GetEncoding(name);
+            encoding = Encoding.GetEncoding(name);
             return true;
         }
         catch (ArgumentException)

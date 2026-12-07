@@ -436,6 +436,146 @@ public class BulkDownloadHandlersTests
             Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Run_skips_a_piece_whose_stream_breaks_midway_and_keeps_the_archive_intact()
+    {
+        // docs/17 §17 : la pièce arrive en flux, borné par le provider (taille, délais) — sa lecture peut échouer en
+        // cours de route. Elle est lue en entier avant d'entrer dans l'archive : une coupure n'écarte qu'elle, jamais
+        // une entrée tronquée sous un nom valide, et le job continue.
+        (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
+        CompanyAttachment broken = Piece("acte-coupe", AttachmentType.Acte);
+        CompanyAttachment complete = Piece("bilan-ok", AttachmentType.Bilan);
+        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        StubList(companyProvider, Siren1, broken, complete);
+        byte[] beforeTheBreak = [.. "%PDF-1.7\n"u8, .. new byte[5_000]];
+        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), broken, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Result<AttachmentContent>.Ok(new AttachmentContent(
+                new BreakingStream(beforeTheBreak, new IOException("INPI muet après 5 Ko")), "application/pdf", "acte-coupe.pdf")));
+        byte[] pdf = [.. "%PDF-1.7\n"u8, .. new byte[200_000]];
+        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), complete, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Result<AttachmentContent>.Ok(new AttachmentContent(new MemoryStream(pdf), "application/pdf", "bilan-ok.pdf")));
+
+        Func<byte[]?> captured = CaptureSavedArchive();
+        var logger = new CapturingLogger<RunBulkDownloadHandler>();
+
+        Result result = await CreateRunHandler(credentials, crypto, companyProvider, logger)
+            .Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        job.Status.Should().Be(BulkDownloadStatus.Ready);
+        ZipEntries(captured()).Should().Equal($"{Siren1}/bilan-ok.pdf");
+        ZipEntryContent(captured(), $"{Siren1}/bilan-ok.pdf").Should().Equal(pdf);
+        logger.Entries.Should().ContainSingle(entry =>
+            entry.Level == LogLevel.Warning && entry.Exception is IOException
+            && entry.Message.Contains("acte-coupe", StringComparison.Ordinal)
+            && entry.Message.Contains("lecture interrompue après 5009 octets", StringComparison.Ordinal));
+        logger.Messages(LogLevel.Information).Should().Contain(
+            $"Bulk download : SIREN {Siren1} — 1 pièce(s) archivée(s), 0 confidentielle(s) écartée(s), 1 en échec.");
+    }
+
+    [Fact]
+    public async Task Run_marks_the_job_failed_when_every_piece_breaks_midway()
+    {
+        // Même règle que pour les autres échecs : rien d'archivé et au moins un échec → Failed, pas d'archive vide.
+        (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
+        CompanyAttachment broken = Piece("acte-coupe", AttachmentType.Acte);
+        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        StubList(companyProvider, Siren1, broken);
+        companyProvider.DownloadAttachmentAsync(Arg.Any<Siren>(), broken, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Result<AttachmentContent>.Ok(new AttachmentContent(
+                new BreakingStream([0x25, 0x50], new IOException("coupure")), "application/pdf", "acte-coupe.pdf")));
+
+        Result result = await CreateRunHandler(credentials, crypto, companyProvider)
+            .Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        job.Status.Should().Be(BulkDownloadStatus.Failed);
+        // Échec de la pièce (bilan du job), et non exception sortie de la boucle qui ferait échouer tout le job.
+        job.ErrorMessage.Should().Be("Aucun document n'a pu être téléchargé depuis l'INPI (1 échec(s)).");
+        await _storage.DidNotReceive().SaveAsync(
+            Arg.Any<string>(), Arg.Any<Stream>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Run_names_archive_entries_with_a_platform_independent_allow_list()
+    {
+        // Path.GetInvalidFileNameChars() ne couvre sous Linux que '\0' et '/' : un antislash ou ':' passait dans le
+        // nom d'entrée — séparateur ou lecteur pour un extracteur Windows (« zip slip »).
+        (BulkDownloadJob job, IInpiCredentialsRepository credentials, ICryptoService crypto) = ArrangeConnectedJob(Siren1);
+        CompanyAttachment traversal = Piece("piece-1", AttachmentType.Acte);
+        CompanyAttachment drive = Piece("piece-2", AttachmentType.Bilan);
+        var companyProvider = Substitute.For<ICompanyDataProvider>();
+        StubList(companyProvider, Siren1, traversal, drive);
+        StubPdfNamed(companyProvider, traversal, "..\\..\\Windows\\System32\\evil.pdf");
+        StubPdfNamed(companyProvider, drive, "C:\\Users\\Public\\bilan 2025.pdf");
+
+        Func<byte[]?> captured = CaptureSavedArchive();
+
+        await CreateRunHandler(credentials, crypto, companyProvider)
+            .Handle(new RunBulkDownloadCommand(job.Id.Value), CancellationToken.None);
+
+        ZipEntries(captured()).Should().BeEquivalentTo(
+            $"{Siren1}/_.._Windows_System32_evil.pdf",
+            $"{Siren1}/C__Users_Public_bilan_2025.pdf");
+    }
+
+    [Theory]
+    [InlineData("552032534_acte_2026-08-13_6a8c2d0c78bc80869c012039.pdf", "552032534_acte_2026-08-13_6a8c2d0c78bc80869c012039.pdf")]
+    [InlineData("../../etc/passwd", "_.._etc_passwd")]
+    [InlineData("..\\..\\evil.pdf", "_.._evil.pdf")]
+    [InlineData("C:\\evil.pdf", "C__evil.pdf")]
+    [InlineData("a:b|c?d*e<f>g\"h.pdf", "a_b_c_d_e_f_g_h.pdf")]
+    [InlineData("bilan\u0000.pdf", "bilan_.pdf")]
+    [InlineData("comptes–2025€ été.pdf", "comptes_2025___t_.pdf")]
+    [InlineData(".bashrc", "bashrc")]
+    [InlineData("evil.pdf.", "evil.pdf")]
+    [InlineData("..", "document.pdf")]
+    [InlineData("...", "document.pdf")]
+    [InlineData("   ", "document.pdf")]
+    [InlineData("", "document.pdf")]
+    public void SanitizeFileName_keeps_only_allow_listed_characters(string raw, string expected)
+    {
+        RunBulkDownloadHandler.SanitizeFileName(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void SanitizeFileName_truncates_a_long_name_but_keeps_its_extension()
+    {
+        string sanitized = RunBulkDownloadHandler.SanitizeFileName(new string('a', 300) + ".pdf");
+
+        sanitized.Should().HaveLength(RunBulkDownloadHandler.MaxEntryNameLength).And.EndWith("aaa.pdf");
+    }
+
+    [Theory]
+    [InlineData("NUL.pdf", "_NUL.pdf")]
+    [InlineData("con", "_con")]
+    [InlineData("Aux.pdf", "_Aux.pdf")]
+    [InlineData("prn.txt", "_prn.txt")]
+    [InlineData("COM1.pdf", "_COM1.pdf")]
+    [InlineData("com0", "_com0")]
+    [InlineData("lpt9.tar.gz", "_lpt9.tar.gz")]
+    [InlineData("nul..pdf", "_nul..pdf")]
+    [InlineData(".NUL.pdf", "_NUL.pdf")] // point de tête retiré d'abord : le radical redevient « NUL »
+    [InlineData("CON .pdf", "CON_.pdf")] // l'espace devenu « _ » : plus un nom de périphérique
+    [InlineData("COM10.pdf", "COM10.pdf")]
+    [InlineData("CONSOLE.pdf", "CONSOLE.pdf")]
+    [InlineData("rapport.aux", "rapport.aux")]
+    [InlineData("552032534_acte_nul.pdf", "552032534_acte_nul.pdf")]
+    public void SanitizeFileName_prefixes_windows_device_names(string raw, string expected)
+    {
+        // Sous Windows, CON, PRN, AUX, NUL, COM0-9 et LPT0-9 désignent un périphérique, même suivis d'une extension :
+        // l'extraction échouerait ou écrirait dans le périphérique.
+        RunBulkDownloadHandler.SanitizeFileName(raw).Should().Be(expected);
+    }
+
+    [Fact]
+    public void SanitizeFileName_keeps_the_device_name_prefix_when_it_truncates()
+    {
+        string sanitized = RunBulkDownloadHandler.SanitizeFileName("NUL" + new string('.', 200) + "x.pdf");
+
+        sanitized.Should().Be("_NUL.pdf");
+    }
+
     private (BulkDownloadJob Job, IInpiCredentialsRepository Credentials, ICryptoService Crypto) ArrangeConnectedJob(
         params string[] sirens)
     {
@@ -466,6 +606,21 @@ public class BulkDownloadHandlersTests
             .Returns(_ => Result<AttachmentContent>.Ok(
                 new AttachmentContent(new MemoryStream([0x25, 0x50]), "application/pdf", $"{attachment.Id}.pdf")));
 
+    /// <summary>Le provider sert la pièce sous le nom donné (tel que l'INPI ou un autre provider pourrait le produire).</summary>
+    private static void StubPdfNamed(ICompanyDataProvider provider, CompanyAttachment attachment, string fileName) =>
+        provider.DownloadAttachmentAsync(Arg.Any<Siren>(), attachment, Arg.Any<InpiAccessCredentials>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Result<AttachmentContent>.Ok(
+                new AttachmentContent(new MemoryStream([0x25, 0x50]), "application/pdf", fileName)));
+
+    private static byte[] ZipEntryContent(byte[]? archive, string entryName)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(archive!));
+        using Stream entry = zip.GetEntry(entryName)!.Open();
+        using var content = new MemoryStream();
+        entry.CopyTo(content);
+        return content.ToArray();
+    }
+
     private static List<string> ZipEntries(byte[]? archive)
     {
         archive.Should().NotBeNull("l'archive doit avoir été transmise au stockage");
@@ -480,6 +635,51 @@ public class BulkDownloadHandlersTests
         ILogger<RunBulkDownloadHandler>? logger = null) =>
         new(_jobs, inpiCredentials, crypto, companyProvider, _storage, _clock, _unitOfWork,
             logger ?? NullLogger<RunBulkDownloadHandler>.Instance);
+
+    /// <summary>Flux de pièce qui se coupe : rend <c>prefix</c>, puis lève <c>failure</c> (INPI muet, plafond franchi…).</summary>
+    private sealed class BreakingStream(byte[] prefix, Exception failure) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position == prefix.Length)
+            {
+                throw failure;
+            }
+
+            int count = Math.Min(buffer.Length, prefix.Length - _position);
+            prefix.AsSpan(_position, count).CopyTo(buffer.Span);
+            _position += count;
+            return ValueTask.FromResult(count);
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 
     /// <summary>Logger de test : capture niveau, message formaté et exception.</summary>
     private sealed class CapturingLogger<T> : ILogger<T>
