@@ -5,17 +5,21 @@ namespace Atlas.App.Models;
 /// <summary>
 /// Libellés d'une fiche en diffusion restreinte (doc 04 §12.5, doc 12 §4). L'API envoie une fiche déjà masquée : ce
 /// client n'ajoute ni ne retire aucune donnée, il dit pourquoi une information manque, <b>sans en affirmer la cause</b>
-/// (un statut partiel peut venir d'une opposition comme d'une mesure de sécurité du siège). Même logique que
-/// <c>Atlas.Web.Client.Models.DiffusionPresentation</c> (client Blazor transitoire).
+/// (une opposition peut porter sur l'identité de la personne — al. 2 de l'art. R. 123-232-1 du code de commerce — ou
+/// sur le siège ou un établissement — al. 3). Même logique que <c>Atlas.Web.Client.Models.DiffusionPresentation</c>
+/// (client Blazor transitoire) ; tests dans <c>Atlas.Clients.UnitTests</c>, qui compilent les deux copies.
 /// </summary>
 public static class DiffusionPresentation
 {
     /// <summary>
-    /// Texte statique de la recherche par nom, vrai dans les deux modes et indépendant de la requête.
+    /// Fait de couverture de la recherche par nom (doc 12 §7) : statique, indépendant de la requête et vrai dans les
+    /// deux modes (en mode strict, aucune entreprise restreinte n'est listée ; en mode minimal, aucun entrepreneur
+    /// individuel restreint). La recherche par SIREN reste possible dans les deux têtes.
     /// </summary>
     public const string SearchCoverageNote =
-        "Les entrepreneurs individuels en diffusion partielle, ou dont le statut de diffusion n'est pas communiqué, "
-        + "n'apparaissent pas dans la recherche par nom. Recherchez-les par leur SIREN.";
+        "Les entreprises en diffusion restreinte — dont les entrepreneurs individuels en diffusion partielle ou au "
+        + "statut de diffusion non communiqué — peuvent ne pas apparaître dans la recherche par nom. "
+        + "Recherchez-les par leur SIREN.";
 
     /// <summary>Niveau appliqué par l'API ; à défaut de bloc (API antérieure), déduit de l'ancien booléen.</summary>
     public static string Niveau(CompanyResponse company) =>
@@ -44,7 +48,10 @@ public static class DiffusionPresentation
             ? name
             : $"Entreprise {FormatSiren(company.Siren)}";
 
-    /// <summary>Puce de statut (texte, jamais la couleur seule — doc 06).</summary>
+    /// <summary>
+    /// Puce de statut (texte, jamais la couleur seule — doc 06) : le statut tel que l'API le communique, un statut
+    /// inconnu se disant comme tel (doc 12 §4), quel que soit le niveau.
+    /// </summary>
     public static string? StatusChip(CompanyResponse company)
     {
         if (!IsRestricted(company))
@@ -52,12 +59,12 @@ public static class DiffusionPresentation
             return null;
         }
 
-        if (Niveau(company) == "SirenSeul")
+        return company.Diffusion?.Statut switch
         {
-            return "Diffusion restreinte";
-        }
-
-        return company.Diffusion?.Statut == "Inconnu" ? "Statut de diffusion inconnu" : "Diffusion partielle";
+            "Inconnu" => "Statut de diffusion inconnu",
+            "Partielle" => "Diffusion partielle",
+            _ => "Diffusion restreinte", // API antérieure : seul l'ancien booléen est connu.
+        };
     }
 
     /// <summary>Puce d'un résultat de recherche (personne morale restreinte listée en mode minimal).</summary>
@@ -71,7 +78,8 @@ public static class DiffusionPresentation
     /// <summary>Note toujours visible (non repliable) expliquant ce qui n'est pas affiché.</summary>
     public static string? Caveat(CompanyResponse company)
     {
-        bool partielle = company.Diffusion?.Statut == "Partielle";
+        string? statut = company.Diffusion?.Statut;
+        bool partielle = statut == "Partielle";
         string entreprise = company.Diffusion?.TypePersonne == "Physique"
             ? "cet entrepreneur individuel"
             : "cette entreprise";
@@ -91,10 +99,25 @@ public static class DiffusionPresentation
             "IdentiteMasquee" =>
                 "Statut de diffusion non communiqué par le registre : par précaution, Atlas n'affiche ni "
                 + "l'identité, ni l'adresse précise, ni les dirigeants de cette entreprise.",
+            _ when partielle =>
+                "Diffusion partielle : les données de cette entreprise ne sont pas diffusées par Atlas. "
+                + "Seul le SIREN est affiché.",
+            _ when statut == "Inconnu" =>
+                "Statut de diffusion non communiqué par le registre : par précaution, Atlas n'affiche que le SIREN "
+                + "de cette entreprise.",
             _ => "Diffusion restreinte : les données de cette entreprise ne sont pas diffusées par Atlas. "
                 + "Seul le SIREN est affiché.",
         };
     }
+
+    /// <summary>Puce de l'opposition à la prospection (fait affiché, jamais exploité — doc 12 §4).</summary>
+    public const string OppositionProspectionChip = "Opposition à la prospection";
+
+    /// <summary>
+    /// Référence légale affichée à côté de la puce d'opposition à la prospection : visible, jamais dans une seule
+    /// infobulle (inaccessible au clavier et au tactile — doc 06).
+    /// </summary>
+    public const string OppositionProspectionReference = "art. R. 123-320 C. com.";
 
     /// <summary>
     /// Libellé du fait « adresse » : « Siège » en général, « Commune » quand seule la commune est diffusée.
@@ -150,6 +173,12 @@ public static class DiffusionPresentation
     /// <summary>Libellé accessible d'un favori sans nom : SIREN épelé par groupes.</summary>
     public static string FavoriteAccessibleName(string siren, string? name) =>
         string.IsNullOrWhiteSpace(name) ? $"Entreprise SIREN {FormatSiren(siren)}, nom non affiché" : name;
+
+    /// <summary>Libellé accessible du bouton de retrait d'un favori (phrase complète, nom absent compris).</summary>
+    public static string RemoveFavoriteLabel(string siren, string? name) =>
+        string.IsNullOrWhiteSpace(name)
+            ? $"Retirer du suivi l'entreprise SIREN {FormatSiren(siren)} (nom non affiché)"
+            : $"Retirer {name} du suivi";
 
     public static string FormatSiren(string siren) =>
         siren.Length == 9 ? $"{siren[..3]} {siren[3..6]} {siren[6..]}" : siren;

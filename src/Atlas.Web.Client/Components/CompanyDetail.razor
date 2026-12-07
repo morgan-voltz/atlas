@@ -82,7 +82,10 @@
                     }
                     @if (company.Diffusion?.OppositionProspection == true)
                     {
-                        <Chip Tone="Chip.ChipTone.Neutral" Title="Art. R. 123-320 du code de commerce">Opposition à la prospection</Chip>
+                        @* Référence légale visible, jamais dans la seule infobulle (inaccessible au clavier et
+                           au tactile). *@
+                        <Chip Tone="Chip.ChipTone.Neutral">@DiffusionPresentation.OppositionProspectionChip</Chip>
+                        <span class="id-ref">@DiffusionPresentation.OppositionProspectionReference</span>
                     }
                 </p>
 

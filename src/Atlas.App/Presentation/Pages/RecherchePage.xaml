@@ -16,9 +16,12 @@
                FontSize="24"
                Foreground="{ThemeResource AtlasOnSurfaceBrush}" />
 
+    <!-- Champ unique intelligent (doc 12 §7) : 9 chiffres validés par Luhn = SIREN (accès direct proposé),
+         sinon recherche par nom. -->
     <TextBox x:Name="Query"
              Grid.Row="1"
-             PlaceholderText="Nom d'entreprise…"
+             PlaceholderText="Nom d'entreprise ou SIREN…"
+             AutomationProperties.Name="Rechercher une entreprise (nom ou SIREN)"
              TextChanged="OnQueryChanged"
              MaxWidth="520"
              HorizontalAlignment="Left" />
@@ -40,6 +43,23 @@
                   Foreground="{ThemeResource AtlasOnPrimaryBrush}"
                   Background="{ThemeResource AtlasPrimaryBrush}" />
         </StackPanel>
+        <!-- SIREN détecté : carte d'accès direct, proposée (un tap), jamais ouverte automatiquement (doc 12 §7). -->
+        <Button x:Name="DirectAccess"
+                Visibility="Collapsed"
+                Click="OnDirectAccess"
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Left"
+                Padding="12,10"
+                Background="Transparent"
+                BorderBrush="{ThemeResource AtlasOutlineBrush}"
+                BorderThickness="1">
+          <StackPanel Spacing="2">
+            <TextBlock x:Name="DirectAccessTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
+                       Foreground="{ThemeResource AtlasOnSurfaceBrush}" />
+            <TextBlock Text="Ouvrir la fiche ›" FontSize="13"
+                       Foreground="{ThemeResource AtlasOnSurfaceVariantBrush}" />
+          </StackPanel>
+        </Button>
         <!-- Résultats / squelettes -->
         <StackPanel x:Name="Results" Spacing="2" />
         <!-- Fait de couverture (doc 04 §12.5) : statique, indépendant de la requête, toujours affiché. -->

@@ -23,6 +23,7 @@
     <Project Path="tests/Atlas.Api.IntegrationTests/Atlas.Api.IntegrationTests.csproj" />
     <Project Path="tests/Atlas.Application.UnitTests/Atlas.Application.UnitTests.csproj" />
     <Project Path="tests/Atlas.Architecture.Tests/Atlas.Architecture.Tests.csproj" />
+    <Project Path="tests/Atlas.Clients.UnitTests/Atlas.Clients.UnitTests.csproj" />
     <Project Path="tests/Atlas.Domain.UnitTests/Atlas.Domain.UnitTests.csproj" />
     <Project Path="tests/Atlas.Infrastructure.Cache.UnitTests/Atlas.Infrastructure.Cache.UnitTests.csproj" />
     <Project Path="tests/Atlas.Infrastructure.Inpi.IntegrationTests/Atlas.Infrastructure.Inpi.IntegrationTests.csproj" />

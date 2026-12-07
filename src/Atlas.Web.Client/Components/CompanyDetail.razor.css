@@ -92,6 +92,12 @@
     margin: 0.7rem 0 0;
 }
 
+/* Référence légale à côté d'une puce (opposition à la prospection) : visible, discrète. */
+.id-ref {
+    font-size: 0.78rem;
+    color: var(--on-surface-variant);
+}
+
 .id-siren {
     font-size: 0.95rem;
     color: var(--on-surface);

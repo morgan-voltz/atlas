@@ -310,6 +310,9 @@ atlas/                                            (racine du repository git)
 │   ├── Atlas.Api.IntegrationTests/
 │   │   └── Atlas.Api.IntegrationTests.csproj
 │   │
+│   ├── Atlas.Clients.UnitTests/
+│   │   └── Atlas.Clients.UnitTests.csproj       (logique de présentation pure des deux têtes clientes)
+│   │
 │   └── Atlas.Architecture.Tests/
 │       └── Atlas.Architecture.Tests.csproj       (tests NetArchTest)
 │
@@ -457,6 +460,8 @@ Le projet `Atlas.Infrastructure.Inpi.IntegrationTests` cible `net10.0`, référe
 Le projet `Atlas.Infrastructure.Persistence.IntegrationTests` cible `net10.0`, référence `Atlas.Infrastructure.Persistence`, et utilise `Testcontainers.PostgreSql` pour démarrer une instance PostgreSQL réelle dans un conteneur éphémère le temps des tests (Docker, ou Podman rootless via son socket compatible Docker et `DOCKER_HOST` — cf. `docs/13-harness-test-local-e2e.md`). C'est aujourd'hui la méthode standard pour tester EF Core de manière fidèle, infiniment plus fiable que les anciens providers in-memory qui ne reflétaient pas le comportement réel.
 
 Le projet `Atlas.Api.IntegrationTests` cible `net10.0`, référence `Atlas.Api`, et utilise `Microsoft.AspNetCore.Mvc.Testing` pour démarrer une instance de l'API en mémoire et tester les endpoints HTTP de bout en bout. C'est le niveau de test le plus large mais aussi le plus lent ; on en garde quelques uns pour vérifier les flows critiques, mais le gros des tests reste au niveau unitaire et intégration ciblée.
+
+Le projet `Atlas.Clients.UnitTests` cible `net10.0` et teste la **logique de présentation pure** des clients (libellés de la diffusion restreinte, `DiffusionPresentation`, doc 04 §12.5) : les projets clients (Uno multi-cible, Blazor WebAssembly) ne se référencent pas proprement depuis un projet de test, si bien que leurs fichiers de modèles y sont **compilés par lien** (`<Compile Include=… Link=…>`). Les mêmes tests (classe de contrat abstraite) s'exécutent sur la copie Uno et sur la copie Blazor transitoire, qui ne peuvent donc pas diverger en silence. Aucune entrée-sortie ; aucun code d'interface (XAML, Razor) n'y entre.
 
 Le projet `Atlas.Architecture.Tests` cible `net10.0`, référence tous les projets de production, et utilise `NetArchTest.Rules` ou `ArchUnitNET` pour exécuter les tests d'architecture présentés dans la doc 09. Ces tests garantissent que les règles de dépendances ne sont pas violées, que les conventions de nommage sont respectées, et que les classes ont les modificateurs d'accès attendus.
 

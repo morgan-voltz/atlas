@@ -62,7 +62,7 @@
                                 </span>
                             </a>
                             <button type="button" class="fav-remove" title="Retirer du suivi"
-                                    aria-label="Retirer @DiffusionPresentation.FavoriteAccessibleName(fav.Siren, fav.Name) du suivi"
+                                    aria-label="@DiffusionPresentation.RemoveFavoriteLabel(fav.Siren, fav.Name)"
                                     @onclick="() => RemoveAsync(fav.Siren)" disabled="@(removingSiren == fav.Siren)">
                                 @(removingSiren == fav.Siren ? "…" : "✕")
                             </button>

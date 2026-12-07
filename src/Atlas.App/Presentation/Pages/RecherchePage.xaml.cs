@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Atlas.App.Models;
@@ -7,18 +8,24 @@ using Atlas.App.Presentation.Controls;
 using Atlas.App.Services;
 using Atlas.Shared.Result;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using DomainSiren = Atlas.Domain.Companies.Siren;
 
 namespace Atlas.App.Presentation.Pages;
 
 /// <summary>
 /// Destination Recherche (doc 12 §7 / doc 14 §3). U4.1 : câblée à <c>GET /companies?name=</c> via
-/// <see cref="AtlasApiClient"/> (données réelles), avec états chargement / vide / erreur (doc 12 §14).
+/// <see cref="AtlasApiClient"/> (données réelles), avec états chargement / vide / erreur (doc 12 §14). Champ unique
+/// intelligent : 9 chiffres validés par Luhn = SIREN, proposé en accès direct à la fiche
+/// (<c>GET /companies/{siren}</c>, via <see cref="CompanyDetail"/>) — seul accès à un entrepreneur individuel en
+/// diffusion restreinte, que la recherche par nom ne liste jamais (doc 04 §12.5).
 /// </summary>
 public sealed partial class RecherchePage : Page
 {
     private const int MinQueryLength = 2;
+    private const string IdleMessage = "Tapez un nom d'entreprise ou un SIREN pour lancer une recherche.";
 
     private readonly AtlasApiClient _api = AppServices.Get<AtlasApiClient>();
     private readonly Dictionary<CompanySummaryCard, CompanySummaryResponse> _cards = new();
@@ -29,6 +36,7 @@ public sealed partial class RecherchePage : Page
 
     private CancellationTokenSource? _cts;
     private string _lastQuery = string.Empty;
+    private string? _directSiren;
 
     public RecherchePage()
     {
@@ -39,7 +47,7 @@ public sealed partial class RecherchePage : Page
         {
             ListDetail.BackRequested += (_, _) => ClearSelection();
             Detail.ProfilRequested += (_, _) => this.Frame?.Navigate(typeof(ProfilPage));
-            ShowMessage("Tapez un nom d'entreprise pour lancer une recherche.");
+            ShowMessage(IdleMessage);
         };
     }
 
@@ -71,7 +79,14 @@ public sealed partial class RecherchePage : Page
         {
             ClearSelection();
             ResetCards();
-            ShowMessage("Tapez un nom d'entreprise pour lancer une recherche.");
+            ShowMessage(IdleMessage);
+            return;
+        }
+
+        // Champ unique intelligent (doc 12 §7) : un SIREN valide n'est jamais cherché comme un nom.
+        if (AsSiren(query) is { } siren)
+        {
+            ShowDirectAccess(siren);
             return;
         }
 
@@ -120,6 +135,45 @@ public sealed partial class RecherchePage : Page
             _cards[card] = company;
             Results.Children.Add(card);
         }
+    }
+
+    /// <summary>
+    /// SIREN reconnu : chiffres et espaces seulement, 9 chiffres, clé de Luhn valide. Sinon <c>null</c> — un nombre qui
+    /// échoue à Luhn n'est pas présenté comme un SIREN (repli sur la recherche par nom, doc 12 §7).
+    /// </summary>
+    private static string? AsSiren(string query)
+    {
+        if (!query.All(c => char.IsAsciiDigit(c) || c == ' '))
+        {
+            return null;
+        }
+
+        string digits = query.Replace(" ", string.Empty, StringComparison.Ordinal);
+        return digits.Length == 9 && DomainSiren.Create(digits).IsSuccess ? digits : null;
+    }
+
+    private void ShowDirectAccess(string siren)
+    {
+        ClearSelection();
+        ResetCards();
+        _directSiren = siren;
+        string title = $"Entreprise {DiffusionPresentation.FormatSiren(siren)}";
+        DirectAccessTitle.Text = title;
+        AutomationProperties.SetName(DirectAccess, $"{title} : ouvrir la fiche");
+        DirectAccess.Visibility = Visibility.Visible;
+        // L'app montre ce qu'elle a compris (doc 12 §7).
+        ShowMessage("SIREN détecté — accès direct à la fiche.");
+    }
+
+    private void OnDirectAccess(object sender, RoutedEventArgs e)
+    {
+        if (_directSiren is null)
+        {
+            return;
+        }
+
+        Detail.Siren = _directSiren;
+        ListDetail.HasSelection = true;
     }
 
     private void OnResultTapped(object sender, TappedRoutedEventArgs e)
@@ -176,6 +230,8 @@ public sealed partial class RecherchePage : Page
     {
         Results.Children.Clear();
         _cards.Clear();
+        _directSiren = null;
+        DirectAccess.Visibility = Visibility.Collapsed;
     }
 
     private void ClearSelection()

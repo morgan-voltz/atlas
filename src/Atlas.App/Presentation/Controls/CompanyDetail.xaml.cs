@@ -21,6 +21,9 @@ public sealed partial class CompanyDetail : UserControl
 {
     private static readonly CultureInfo Culture = new("fr-FR");
 
+    /// <summary>Espacement des puces du <c>WrapPanel</c> (horizontal et entre deux lignes).</summary>
+    private static readonly Thickness MetaSpacing = new(0, 0, 8, 6);
+
     private readonly AtlasApiClient _api = AppServices.Get<AtlasApiClient>();
     private ActionMode _actionMode = ActionMode.None;
     private string _loadedSiren = string.Empty;
@@ -134,23 +137,45 @@ public sealed partial class CompanyDetail : UserControl
         MetaPanel.Children.Clear();
         if (!string.IsNullOrWhiteSpace(company.FormeJuridique))
         {
-            MetaPanel.Children.Add(new Chip { Text = company.FormeJuridique!, Tone = ChipTone.Info });
+            MetaPanel.Children.Add(new Chip
+            {
+                Text = company.FormeJuridique!,
+                Tone = ChipTone.Info,
+                Margin = MetaSpacing,
+            });
         }
 
         if (DiffusionPresentation.StatusChip(company) is { } statusChip)
         {
-            MetaPanel.Children.Add(new Chip { Text = statusChip, Tone = ChipTone.Neutral });
+            MetaPanel.Children.Add(new Chip { Text = statusChip, Tone = ChipTone.Neutral, Margin = MetaSpacing });
         }
 
         if (company.Diffusion?.OppositionProspection == true)
         {
-            MetaPanel.Children.Add(new Chip { Text = "Opposition à la prospection", Tone = ChipTone.Neutral });
+            MetaPanel.Children.Add(new Chip
+            {
+                Text = DiffusionPresentation.OppositionProspectionChip,
+                Tone = ChipTone.Neutral,
+                Margin = MetaSpacing,
+            });
+
+            // Référence légale visible (jamais une infobulle seule, doc 06), qui passe à la ligne avec les puces.
+            MetaPanel.Children.Add(new TextBlock
+            {
+                Text = DiffusionPresentation.OppositionProspectionReference,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = MetaSpacing,
+                Opacity = 0.8,
+            });
         }
 
         string? caveat = DiffusionPresentation.Caveat(company);
         CaveatText.Text = caveat ?? string.Empty;
         CaveatPanel.Visibility = caveat is null ? Visibility.Collapsed : Visibility.Visible;
-        AutomationProperties.SetName(CaveatPanel, caveat is null ? string.Empty : $"Note : {caveat}");
+        // Nom porté par le TextBlock (un Border n'a pas de pair d'automatisation) : la note est lue une fois, annoncée
+        // comme telle.
+        AutomationProperties.SetName(CaveatText, caveat is null ? string.Empty : $"Note : {caveat}");
 
         FactsPanel.Children.Clear();
         if (!string.IsNullOrWhiteSpace(company.NafCode))

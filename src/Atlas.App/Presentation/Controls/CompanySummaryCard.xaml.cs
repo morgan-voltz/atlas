@@ -47,6 +47,8 @@ public sealed partial class CompanySummaryCard : UserControl
         VisualStateManager.GoToState(this, Selected ? "RowSelected" : "RowDefault", false);
 
         SubText.Inlines.Clear();
+        StatusText.Text = string.Empty;
+        StatusText.Visibility = Visibility.Collapsed;
         if (Company is null)
         {
             NameText.Text = string.Empty;
@@ -74,10 +76,12 @@ public sealed partial class CompanySummaryCard : UserControl
             SubText.Inlines.Add(new Run { Text = $" · NAF {Company.NafCode}" });
         }
 
-        // Personne morale en diffusion restreinte listée (mode minimal) : statut dit en texte (doc 06).
+        // Personne morale en diffusion restreinte listée (mode minimal) : statut dit en texte (doc 06), sur sa propre
+        // ligne — en fin de sous-ligne, l'ellipse le remplaçait dans le volet liste (352 px).
         if (DiffusionPresentation.StatusChip(Company) is { } statusChip)
         {
-            SubText.Inlines.Add(new Run { Text = $" · {statusChip}" });
+            StatusText.Text = statusChip;
+            StatusText.Visibility = Visibility.Visible;
         }
     }
 
